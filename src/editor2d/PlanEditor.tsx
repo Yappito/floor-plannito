@@ -1,0 +1,537 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent } from 'react';
+import { useStore } from 'zustand';
+import type { StoreApi } from 'zustand';
+import { createId } from '../domain/defaults';
+import { ORIGINAL_CATALOG, type CatalogItem } from '../domain/catalog';
+import { areEntitiesEditable, isEntityEditable } from '../domain/entityEditability';
+import { furnitureName } from '../domain/furniture';
+import { indexProjectDocument } from '../domain/documentIndexes';
+import type { CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Vertex, Wall } from '../domain/model';
+import { formatLength, parseLength } from '../geometry/units';
+import { closestPointOnSegment, distance, normalize, perpendicular, type Vec2 } from '../geometry/vector';
+import { planToSource } from '../geometry/transforms';
+import { validateOpeningIntervals } from '../geometry/walls';
+import { getAssetForProject, type FloorPlanDatabase } from '../persistence/database';
+import type { DocumentState } from '../state/documentStore';
+import { useWorkspaceStore } from '../state/workspaceStore';
+import { ImportDialog } from '../ui/ImportDialog';
+import { calibrateBackground } from './calibration';
+import { constrainOrthogonal, snapPoint, type SnapResult } from './snapping';
+import { cameraViewBox, clientToWorld, fitCamera, zoomAroundClient, type ViewportCamera } from './viewport';
+import { pointAtWallOffset, wallPlanSegments } from './wallGeometry';
+import { FurnitureDialog } from './FurnitureDialog';
+import { FurnitureSymbol } from './FurnitureSymbol';
+import { boundsForDocument } from './documentBounds';
+
+type Tool = ReturnType<typeof useWorkspaceStore.getState>['tool'];
+type DraftLine = { start: Vec2; startVertexId?: string; current: Vec2; snap: SnapResult };
+type DragState = { start: Vec2; current: Vec2; ids: string[] };
+type FurnitureChoice = Pick<PlanItem, 'category' | 'catalogItemId' | 'customItemId' | 'width' | 'depth' | 'height'>;
+
+const TOOL_BUTTONS: { tool: Tool; icon: string; label: string; key?: string }[] = [
+  { tool: 'select', icon: '↖', label: 'Select', key: 'V' },
+  { tool: 'wall', icon: '╱', label: 'Wall', key: 'W' },
+  { tool: 'door', icon: '◔', label: 'Door' },
+  { tool: 'window', icon: '═', label: 'Window' },
+  { tool: 'item', icon: '▣', label: 'Furniture' },
+  { tool: 'dimension', icon: '↔', label: 'Dimension' },
+  { tool: 'label', icon: 'T', label: 'Label' },
+  { tool: 'measure', icon: '⌁', label: 'Measure' },
+];
+const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'door', 'window', 'item', 'dimension', 'label', 'calibrate']);
+
+function useAssetUrls(db: FloorPlanDatabase, document: ProjectDocument): { urls: Map<string, string>; error: string | null } {
+  const [urls, setUrls] = useState(new Map<string, string>());
+  const [error, setError] = useState<string | null>(null);
+  const assetKey = document.backgrounds.map((background) => background.assetId).join(':');
+  useEffect(() => {
+    let disposed = false;
+    let failed = false;
+    const created: string[] = [];
+    Promise.all(document.backgrounds.map(async (background) => {
+      const asset = await getAssetForProject(db, document.id, background.assetId);
+      if (!asset) throw new Error(`A local background asset is missing (${background.assetId}).`);
+      if (disposed || failed) return null;
+      const url = URL.createObjectURL(asset.blob);
+      created.push(url);
+      return [background.assetId, url] as const;
+    })).then((entries) => {
+      if (!disposed) { setUrls(new Map(entries.filter((entry): entry is readonly [string, string] => entry !== null))); setError(null); }
+    }).catch((assetError: unknown) => {
+      failed = true;
+      created.forEach((url) => URL.revokeObjectURL(url));
+      if (!disposed) { setUrls(new Map()); setError(assetError instanceof Error ? assetError.message : 'Local backgrounds could not be loaded.'); }
+    });
+    return () => {
+      disposed = true;
+      created.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [assetKey, db, document.backgrounds, document.id]);
+  return { urls, error };
+}
+
+function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | null {
+  if (document.walls.some((entry) => entry.id === id)) return 'wall';
+  if (document.openings.some((entry) => entry.id === id)) return 'opening';
+  if (document.items.some((entry) => entry.id === id)) return 'item';
+  if (document.labels.some((entry) => entry.id === id)) return 'label';
+  if (document.dimensions.some((entry) => entry.id === id)) return 'dimension';
+  if (document.backgrounds.some((entry) => entry.id === id)) return 'background';
+  return null;
+}
+
+function PropertyField({ label, value, suffix, disabled, onCommit }: { label: string; value: number; suffix?: string; disabled?: boolean; onCommit: (value: number) => void }) {
+  return <label className="property-field"><span>{label}</span><div><input key={value} disabled={disabled} defaultValue={Number(value.toFixed(4))} inputMode="decimal" onBlur={(event) => onCommit(Number(event.target.value))} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />{suffix && <small>{suffix}</small>}</div></label>;
+}
+
+function LengthField({ label, value, unit, disabled, onCommit }: { label: string; value: number; unit: ProjectDocument['settings']['displayUnit']; disabled?: boolean; onCommit: (value: number) => void }) {
+  return <label className="property-field"><span>{label}</span><div><input key={value} disabled={disabled} defaultValue={unit === 'metric' ? Number(value.toFixed(4)) : formatLength(value, unit)} onBlur={(event) => { const parsed = parseLength(event.target.value, unit); if (parsed !== null && Number.isFinite(parsed) && parsed > 0) onCommit(parsed); else event.currentTarget.value = unit === 'metric' ? String(Number(value.toFixed(4))) : formatLength(value, unit); }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} /><small>{unit === 'metric' ? 'm' : 'unit'}</small></div></label>;
+}
+
+function OpeningSymbol({ opening, wall, start, end, selected, onPointerDown }: { opening: Opening; wall: Wall; start: Vertex; end: Vertex; selected: boolean; onPointerDown: (event: ReactPointerEvent<SVGGElement>) => void }) {
+  const direction = normalize({ x: end.x - start.x, y: end.y - start.y });
+  const normal = perpendicular(direction);
+  const begin = pointAtWallOffset(start, end, opening.offset);
+  const finish = pointAtWallOffset(start, end, opening.offset + opening.width);
+  const angle = Math.atan2(direction.y, direction.x) * 180 / Math.PI;
+  return <g className={`opening-symbol ${selected ? 'is-selected' : ''}`} onPointerDown={onPointerDown}>
+    <line className="entity-hit" x1={begin.x} y1={begin.y} x2={finish.x} y2={finish.y} />
+    {opening.kind === 'door' ? <>
+      <line className="opening-line" x1={begin.x} y1={begin.y} x2={begin.x + normal.x * opening.width} y2={begin.y + normal.y * opening.width} />
+      <path className="door-swing" d={`M ${finish.x} ${finish.y} A ${opening.width} ${opening.width} 0 0 0 ${begin.x + normal.x * opening.width} ${begin.y + normal.y * opening.width}`} />
+    </> : <g transform={`translate(${begin.x} ${begin.y}) rotate(${angle})`}>
+      <line className="opening-line" x1="0" y1={-wall.thickness * 0.28} x2={opening.width} y2={-wall.thickness * 0.28} />
+      <line className="opening-line" x1="0" y1={wall.thickness * 0.28} x2={opening.width} y2={wall.thickness * 0.28} />
+    </g>}
+  </g>;
+}
+
+interface PlanEditorProps { db: FloorPlanDatabase; store: StoreApi<DocumentState>; onSave: () => Promise<void> }
+
+export function PlanEditor({ db, store, onSave }: PlanEditorProps) {
+  const document = useStore(store, (state) => state.document);
+  const undoCount = useStore(store, (state) => state.undoStack.length);
+  const redoCount = useStore(store, (state) => state.redoStack.length);
+  const activeLayerId = useWorkspaceStore((state) => state.activeLayerId) ?? document.layers[0].id;
+  const selectedIds = useWorkspaceStore((state) => state.selectedIds);
+  const tool = useWorkspaceStore((state) => state.tool);
+  const select = useWorkspaceStore((state) => state.select);
+  const setTool = useWorkspaceStore((state) => state.setTool);
+  const setActiveLayer = useWorkspaceStore((state) => state.setActiveLayer);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [camera, setCamera] = useState<ViewportCamera>({ x: 400, y: 280, zoom: 50 });
+  const [viewport, setViewport] = useState({ width: 800, height: 600 });
+  const [draft, setDraft] = useState<DraftLine | null>(null);
+  const [measure, setMeasure] = useState<DraftLine | null>(null);
+  const [measureFixed, setMeasureFixed] = useState(false);
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const [pan, setPan] = useState<{ client: Vec2; camera: ViewportCamera } | null>(null);
+  const [spaceDown, setSpaceDown] = useState(false);
+  const [message, setMessage] = useState<string>('Select a tool to begin. All changes stay on this device.');
+  const [importOpen, setImportOpen] = useState(false);
+  const [furnitureOpen, setFurnitureOpen] = useState(false);
+  const [furnitureChoice, setFurnitureChoice] = useState<FurnitureChoice | null>(null);
+  const [placementPoint, setPlacementPoint] = useState<Vec2 | null>(null);
+  const [labelPoint, setLabelPoint] = useState<Vec2 | null>(null);
+  const [labelText, setLabelText] = useState('');
+  const [calibrationPoints, setCalibrationPoints] = useState<Vec2[]>([]);
+  const [calibrationDistance, setCalibrationDistance] = useState('');
+  const [calibrationUnit, setCalibrationUnit] = useState(document.settings.displayUnit === 'metric' ? 'm' : 'ft');
+  const assets = useAssetUrls(db, document);
+  const urls = assets.urls;
+  const indexes = useMemo(() => indexProjectDocument(document), [document]);
+
+  useEffect(() => {
+    if (!useWorkspaceStore.getState().activeLayerId || !document.layers.some((layer) => layer.id === useWorkspaceStore.getState().activeLayerId)) setActiveLayer(document.layers[0].id);
+  }, [document.layers, setActiveLayer]);
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const observer = new ResizeObserver(([entry]) => setViewport({ width: entry.contentRect.width, height: entry.contentRect.height }));
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, []);
+
+  const worldPoint = useCallback((clientX: number, clientY: number) => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    return clientToWorld({ x: clientX, y: clientY }, camera, { x: rect?.left ?? 0, y: rect?.top ?? 0 });
+  }, [camera]);
+
+  const activeVertices = useMemo(() => document.vertices.filter((vertex) => vertex.layerId === activeLayerId), [activeLayerId, document.vertices]);
+  const activeWalls = useMemo(() => document.walls.filter((wall) => wall.layerId === activeLayerId), [activeLayerId, document.walls]);
+  const activeLayer = document.layers.find((layer) => layer.id === activeLayerId) ?? document.layers[0];
+  const wallSnapEntries = useMemo(() => activeWalls.flatMap((wall) => {
+    const start = indexes.verticesById.get(wall.startVertexId);
+    const end = indexes.verticesById.get(wall.endVertexId);
+    return start && end ? [{ id: wall.id, start, end }] : [];
+  }), [activeWalls, indexes]);
+  const snapped = useCallback((point: Vec2) => snapPoint({
+    point, gridSpacing: document.settings.grid.spacing, tolerance: Math.max(document.settings.snap.tolerance, 10 / camera.zoom),
+    vertices: activeVertices, walls: wallSnapEntries, grid: document.settings.snap.enabled && document.settings.snap.grid,
+    snapVertices: document.settings.snap.enabled && document.settings.snap.vertices,
+    snapWalls: document.settings.snap.enabled && document.settings.snap.walls,
+  }), [activeVertices, camera.zoom, document.settings, wallSnapEntries]);
+
+  const reportError = (error: unknown) => setMessage(error instanceof Error ? error.message : 'The edit could not be completed.');
+  const reportLockedLayer = () => setMessage('Unlock the layer before editing its entities.');
+  const canEditEntities = (ids: readonly string[]) => {
+    if (areEntitiesEditable(store.getState().document, ids)) return true;
+    reportLockedLayer();
+    return false;
+  };
+
+  const commitWall = (line: DraftLine, endSnap: SnapResult) => {
+    if (activeLayer.locked) { reportLockedLayer(); return; }
+    if (distance(line.start, endSnap.point) < 0.01) return;
+    const state = store.getState();
+    const startExisting = line.startVertexId ? indexes.verticesById.get(line.startVertexId) : undefined;
+    const endExisting = endSnap.targetId ? indexes.verticesById.get(endSnap.targetId) : undefined;
+    const start: Vertex = startExisting ?? { id: createId(), layerId: activeLayerId, ...line.start };
+    const end: Vertex = endExisting ?? { id: createId(), layerId: activeLayerId, ...endSnap.point };
+    const wall: Wall = { id: createId(), layerId: activeLayerId, startVertexId: start.id, endVertexId: end.id, thickness: 0.2, height: document.layers.find((layer) => layer.id === activeLayerId)?.height ?? 2.7 };
+    try {
+      state.addWall(wall, [startExisting ? null : start, endExisting ? null : end].filter((vertex): vertex is Vertex => vertex !== null));
+      select([wall.id]);
+      setMessage(`Wall added · ${formatLength(distance(start, end), document.settings.displayUnit)}`);
+      setDraft({ start: endSnap.point, startVertexId: end.id, current: endSnap.point, snap: endSnap });
+    } catch (error) { reportError(error); }
+  };
+
+  const placeOpening = (wall: Wall, point: Vec2, kind: Opening['kind']) => {
+    if (!canEditEntities([wall.id])) return;
+    const start = indexes.verticesById.get(wall.startVertexId);
+    const end = indexes.verticesById.get(wall.endVertexId);
+    if (!start || !end) return;
+    const projection = closestPointOnSegment(point, start, end);
+    const wallLength = distance(start, end);
+    const width = kind === 'door' ? 0.9 : 1.2;
+    const opening: Opening = {
+      id: createId(), layerId: wall.layerId, wallId: wall.id, kind,
+      offset: Math.max(0, Math.min(wallLength - width, projection.t * wallLength - width / 2)), width,
+      sillHeight: kind === 'door' ? 0 : 0.9, height: kind === 'door' ? 2.1 : 1.2,
+    };
+    const validation = validateOpeningIntervals([...(indexes.openingsByWallId.get(wall.id) ?? []), opening], wallLength, wall.height);
+    if (!validation.valid) { setMessage(validation.errors.join(' · ')); return; }
+    try { store.getState().addOpening(opening); select([opening.id]); setTool('select'); setMessage(`${kind === 'door' ? 'Door' : 'Window'} added.`); } catch (error) { reportError(error); }
+  };
+
+  const addPointTool = (point: Vec2) => {
+    if (tool !== 'measure' && activeLayer.locked) { reportLockedLayer(); return; }
+    if (tool === 'item') {
+      if (!furnitureChoice) { setFurnitureOpen(true); return; }
+      const id = createId();
+      store.getState().addItem({ id, layerId: activeLayerId, ...furnitureChoice, transform: { ...point, elevation: 0, rotation: 0 } });
+      select([id]); setTool('select'); setPlacementPoint(null);
+      setMessage(`${furnitureName(furnitureChoice, document.customFurnitureDefinitions, ORIGINAL_CATALOG)} added. Drag it to position it.`);
+    } else if (tool === 'label') {
+      setLabelPoint(point); setLabelText('');
+    } else if (tool === 'dimension') {
+      if (!draft) setDraft({ start: point, current: point, snap: { point, kind: 'none' } });
+      else { store.getState().addAnnotation({ kind: 'dimension', value: { id: createId(), layerId: activeLayerId, start: draft.start, end: point, offset: 0, labelOverride: null } }); setDraft(null); setTool('select'); }
+    } else if (tool === 'measure') {
+      if (!measure || measureFixed) { setMeasure({ start: point, current: point, snap: { point, kind: 'none' } }); setMeasureFixed(false); }
+      else { setMeasure({ ...measure, current: point }); setMeasureFixed(true); }
+    }
+  };
+
+  const finishDrag = () => {
+    if (!drag) return;
+    if (!canEditEntities(drag.ids)) { setDrag(null); return; }
+    const delta = { x: drag.current.x - drag.start.x, y: drag.current.y - drag.start.y };
+    if (distance(drag.start, drag.current) > 0.001) {
+      try {
+        store.getState().execute('Move selection', (draftDocument) => {
+          draftDocument.items.filter((item) => drag.ids.includes(item.id)).forEach((item) => { item.transform.x += delta.x; item.transform.y += delta.y; });
+          draftDocument.labels.filter((label) => drag.ids.includes(label.id)).forEach((label) => { label.position.x += delta.x; label.position.y += delta.y; });
+          draftDocument.backgrounds.filter((background) => drag.ids.includes(background.id)).forEach((background) => { background.transform.x += delta.x; background.transform.y += delta.y; });
+        });
+      } catch (error) { reportError(error); }
+    }
+    setDrag(null);
+  };
+
+  const deleteSelection = useCallback(() => {
+    if (!selectedIds.length) return;
+    if (!areEntitiesEditable(store.getState().document, selectedIds)) { setMessage('Unlock every selected entity layer before editing the selection.'); return; }
+    try {
+      store.getState().execute('Delete selection', (draftDocument) => {
+        const selectedIdSet = new Set(selectedIds);
+        const wallIds = new Set(draftDocument.walls.filter((wall) => selectedIdSet.has(wall.id)).map((wall) => wall.id));
+        const endpointCandidates = draftDocument.walls.filter((wall) => wallIds.has(wall.id)).flatMap((wall) => [wall.startVertexId, wall.endVertexId]);
+        draftDocument.walls = draftDocument.walls.filter((wall) => !wallIds.has(wall.id));
+        draftDocument.openings = draftDocument.openings.filter((opening) => !selectedIdSet.has(opening.id) && !wallIds.has(opening.wallId));
+        draftDocument.items = draftDocument.items.filter((item) => !selectedIdSet.has(item.id));
+        draftDocument.labels = draftDocument.labels.filter((label) => !selectedIdSet.has(label.id));
+        draftDocument.dimensions = draftDocument.dimensions.filter((dimension) => !selectedIdSet.has(dimension.id));
+        draftDocument.backgrounds = draftDocument.backgrounds.filter((background) => !selectedIdSet.has(background.id));
+        const usedVertices = new Set(draftDocument.walls.flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
+        const endpointCandidateSet = new Set(endpointCandidates);
+        draftDocument.vertices = draftDocument.vertices.filter((vertex) => !endpointCandidateSet.has(vertex.id) || usedVertices.has(vertex.id));
+      });
+      select([]);
+    } catch (error) { reportError(error); }
+  }, [select, selectedIds, store]);
+
+  const nudgeSelection = useCallback((delta: Vec2) => {
+    if (!selectedIds.length) return;
+    if (!areEntitiesEditable(store.getState().document, selectedIds)) { setMessage('Unlock every selected entity layer before editing the selection.'); return; }
+    try {
+      store.getState().execute('Nudge selection', (draftDocument) => {
+        const selectedIdSet = new Set(selectedIds);
+        const verticesById = new Map(draftDocument.vertices.map((vertex) => [vertex.id, vertex]));
+        const wallsById = new Map(draftDocument.walls.map((wall) => [wall.id, wall]));
+        draftDocument.items.filter((item) => selectedIdSet.has(item.id)).forEach((item) => { item.transform.x += delta.x; item.transform.y += delta.y; });
+        draftDocument.labels.filter((label) => selectedIdSet.has(label.id)).forEach((label) => { label.position.x += delta.x; label.position.y += delta.y; });
+        draftDocument.backgrounds.filter((background) => selectedIdSet.has(background.id)).forEach((background) => { background.transform.x += delta.x; background.transform.y += delta.y; });
+        draftDocument.dimensions.filter((dimension) => selectedIdSet.has(dimension.id)).forEach((dimension) => { dimension.start.x += delta.x; dimension.start.y += delta.y; dimension.end.x += delta.x; dimension.end.y += delta.y; });
+        const vertexIds = new Set(draftDocument.walls.filter((wall) => selectedIdSet.has(wall.id)).flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
+        draftDocument.vertices.filter((vertex) => vertexIds.has(vertex.id)).forEach((vertex) => { vertex.x += delta.x; vertex.y += delta.y; });
+        draftDocument.openings.filter((opening) => selectedIdSet.has(opening.id)).forEach((opening) => {
+          const wall = wallsById.get(opening.wallId);
+          const start = wall && verticesById.get(wall.startVertexId);
+          const end = wall && verticesById.get(wall.endVertexId);
+          if (start && end) {
+            const tangent = normalize({ x: end.x - start.x, y: end.y - start.y });
+            opening.offset += tangent.x * delta.x + tangent.y * delta.y;
+          }
+        });
+      });
+    } catch (error) { reportError(error); }
+  }, [selectedIds, store]);
+
+  const duplicateSelection = useCallback(() => {
+    if (!selectedIds.length) return;
+    if (!areEntitiesEditable(store.getState().document, selectedIds)) { setMessage('Unlock every selected entity layer before editing the selection.'); return; }
+    try {
+      const newIds: string[] = [];
+      store.getState().execute('Duplicate selection', (draftDocument) => {
+        const shift = 0.25;
+        const selectedIdSet = new Set(selectedIds);
+        const verticesById = new Map(draftDocument.vertices.map((vertex) => [vertex.id, vertex]));
+        const wallsById = new Map(draftDocument.walls.map((wall) => [wall.id, wall]));
+        const openingsByWallId = new Map<string, typeof draftDocument.openings>();
+        for (const opening of draftDocument.openings) {
+          const openings = openingsByWallId.get(opening.wallId);
+          if (openings) openings.push(opening);
+          else openingsByWallId.set(opening.wallId, [opening]);
+        }
+        for (const wall of [...draftDocument.walls].filter((entry) => selectedIdSet.has(entry.id))) {
+          const start = verticesById.get(wall.startVertexId);
+          const end = verticesById.get(wall.endVertexId);
+          if (!start || !end) continue;
+          const newStart = { ...start, id: createId(), x: start.x + shift, y: start.y + shift };
+          const newEnd = { ...end, id: createId(), x: end.x + shift, y: end.y + shift };
+          const newWall = { ...wall, id: createId(), startVertexId: newStart.id, endVertexId: newEnd.id };
+          draftDocument.vertices.push(newStart, newEnd); draftDocument.walls.push(newWall); newIds.push(newWall.id);
+          for (const opening of openingsByWallId.get(wall.id) ?? []) draftDocument.openings.push({ ...opening, id: createId(), wallId: newWall.id });
+        }
+        draftDocument.items.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), transform: { ...entry.transform, x: entry.transform.x + shift, y: entry.transform.y + shift } }; draftDocument.items.push(copy); newIds.push(copy.id); });
+        draftDocument.labels.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), position: { x: entry.position.x + shift, y: entry.position.y + shift } }; draftDocument.labels.push(copy); newIds.push(copy.id); });
+        draftDocument.dimensions.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), start: { x: entry.start.x + shift, y: entry.start.y + shift }, end: { x: entry.end.x + shift, y: entry.end.y + shift } }; draftDocument.dimensions.push(copy); newIds.push(copy.id); });
+        draftDocument.backgrounds.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), transform: { ...entry.transform, x: entry.transform.x + shift, y: entry.transform.y + shift } }; draftDocument.backgrounds.push(copy); newIds.push(copy.id); });
+        const selectedWallIds = new Set(draftDocument.walls.filter((entry) => selectedIdSet.has(entry.id)).map((entry) => entry.id));
+        for (const opening of [...draftDocument.openings].filter((entry) => selectedIdSet.has(entry.id) && !selectedWallIds.has(entry.wallId))) {
+          const wall = wallsById.get(opening.wallId);
+          const start = wall && verticesById.get(wall.startVertexId);
+          const end = wall && verticesById.get(wall.endVertexId);
+          if (!wall || !start || !end) continue;
+          const wallLength = distance(start, end);
+          const others = openingsByWallId.get(wall.id) ?? [];
+          const positions = Array.from({ length: Math.max(1, Math.floor((wallLength - opening.width) / 0.1) + 1) }, (_, index) => index * 0.1)
+            .sort((a, b) => Math.abs(a - opening.offset - shift) - Math.abs(b - opening.offset - shift));
+          const offset = positions.find((candidate) => validateOpeningIntervals([...others, { ...opening, id: createId(), offset: candidate }], wallLength, wall.height).valid);
+          if (offset === undefined) throw new Error('There is no free space on the wall for a duplicate opening.');
+          const copy = { ...opening, id: createId(), offset }; draftDocument.openings.push(copy); others.push(copy); newIds.push(copy.id);
+        }
+      });
+      select(newIds);
+    } catch (error) { reportError(error); }
+  }, [select, selectedIds, store]);
+
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.matches('input, textarea, select, [contenteditable="true"]') || target?.closest('[role="dialog"], .guided-tour') || globalThis.document.querySelector('.guided-tour')) return;
+      if (event.code === 'Space') { event.preventDefault(); setSpaceDown(true); }
+      if (event.key === 'Escape') { setDraft(null); setMeasure(null); setMeasureFixed(false); setCalibrationPoints([]); select([]); setTool('select'); }
+      if (event.key.toLowerCase() === 'v' && !event.ctrlKey && !event.metaKey) setTool('select');
+      if (event.key.toLowerCase() === 'w' && !event.ctrlKey && !event.metaKey) { if (activeLayer.locked) reportLockedLayer(); else setTool('wall'); }
+      const command = event.ctrlKey || event.metaKey;
+      if (command && event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) store.getState().redo(); else store.getState().undo(); }
+      if (command && event.key.toLowerCase() === 'd') { event.preventDefault(); duplicateSelection(); }
+      if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); deleteSelection(); }
+      const amount = event.shiftKey ? 0.1 : 0.01;
+      if (event.key.startsWith('Arrow')) { event.preventDefault(); nudgeSelection({ x: event.key === 'ArrowLeft' ? -amount : event.key === 'ArrowRight' ? amount : 0, y: event.key === 'ArrowUp' ? -amount : event.key === 'ArrowDown' ? amount : 0 }); }
+      if (event.key === 'Enter' && tool === 'wall') { setDraft(null); setTool('select'); }
+    };
+    const keyup = (event: KeyboardEvent) => { if (event.code === 'Space') setSpaceDown(false); };
+    window.addEventListener('keydown', keydown); window.addEventListener('keyup', keyup);
+    return () => { window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup); };
+  }, [activeLayer.locked, deleteSelection, duplicateSelection, nudgeSelection, select, setTool, store, tool]);
+
+  const entityPointerDown = (id: string, event: ReactPointerEvent<SVGElement>) => {
+    const kind = entityKind(document, id);
+    if (tool !== 'select') return;
+    event.stopPropagation();
+    const next = event.shiftKey ? (selectedIds.includes(id) ? selectedIds.filter((entry) => entry !== id) : [...selectedIds, id]) : selectedIds.includes(id) ? selectedIds : [id];
+    select(next);
+    if (kind === 'item' || kind === 'label' || kind === 'background') {
+      if (!areEntitiesEditable(document, next)) { reportLockedLayer(); return; }
+      setDrag({ start: worldPoint(event.clientX, event.clientY), current: worldPoint(event.clientX, event.clientY), ids: next });
+    }
+  };
+
+  const svgPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const point = worldPoint(event.clientX, event.clientY);
+    if (event.button === 1 || spaceDown) { event.preventDefault(); setPan({ client: { x: event.clientX, y: event.clientY }, camera }); event.currentTarget.setPointerCapture(event.pointerId); return; }
+    if (event.button !== 0) return;
+    if (tool === 'select') { select([]); return; }
+    if (tool !== 'measure' && activeLayer.locked) { reportLockedLayer(); return; }
+    const result = snapped(point);
+    if (tool === 'item') setPlacementPoint(result.point);
+    const constrained = event.shiftKey && draft ? { ...result, point: constrainOrthogonal(draft.start, result.point), kind: 'orthogonal' as const } : result;
+    if (tool === 'wall') {
+      if (!draft) setDraft({ start: constrained.point, startVertexId: constrained.kind === 'vertex' ? constrained.targetId : undefined, current: constrained.point, snap: constrained });
+      else commitWall(draft, constrained);
+      return;
+    }
+    if (tool === 'calibrate') {
+      const background = document.backgrounds.find((entry) => selectedIds.includes(entry.id));
+      if (!background) { setMessage('Select an unlocked background before calibrating.'); return; }
+      const source = planToSource(point, background);
+      if (source.x < 0 || source.y < 0 || source.x > background.pixelWidth || source.y > background.pixelHeight) { setMessage('Calibration points must be on the visible image.'); return; }
+      setCalibrationPoints((points) => points.length === 0 ? [point] : [points[0], point]);
+      return;
+    }
+    addPointTool(constrained.point);
+  };
+
+  const svgPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (pan) { setCamera({ ...pan.camera, x: pan.camera.x + event.clientX - pan.client.x, y: pan.camera.y + event.clientY - pan.client.y }); return; }
+    const point = worldPoint(event.clientX, event.clientY);
+    if (drag) { setDrag({ ...drag, current: point }); return; }
+    const result = snapped(point);
+    if (draft) setDraft({ ...draft, current: event.shiftKey ? constrainOrthogonal(draft.start, result.point) : result.point, snap: result });
+    if (measure && !measureFixed) setMeasure({ ...measure, current: result.point });
+  };
+
+  const onWheel = (event: WheelEvent<SVGSVGElement>) => {
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    setCamera((value) => zoomAroundClient(value, { x: event.clientX, y: event.clientY }, Math.exp(-event.deltaY * 0.0015), { x: rect.left, y: rect.top }));
+  };
+
+  const selected = selectedIds.length === 1 ? selectedIds[0] : null;
+  const selectedWall = document.walls.find((wall) => wall.id === selected);
+  const selectedOpening = document.openings.find((opening) => opening.id === selected);
+  const selectedBackground = document.backgrounds.find((background) => background.id === selected);
+  const selectedItem = document.items.find((item) => item.id === selected);
+  const selectedLabel = document.labels.find((label) => label.id === selected);
+  const selectedDimension = document.dimensions.find((dimension) => dimension.id === selected);
+  const selectedEditable = selected !== null && isEntityEditable(document, selected);
+  const dragDelta = drag ? { x: drag.current.x - drag.start.x, y: drag.current.y - drag.start.y } : { x: 0, y: 0 };
+  const gridMinor = document.settings.grid.spacing / document.settings.grid.subdivisions;
+  const viewBox = cameraViewBox(camera, viewport);
+
+  const updateSelectedWallEndpoint = (vertexId: string, axis: 'x' | 'y', value: number) => {
+    if (!Number.isFinite(value)) return;
+    try { store.getState().execute('Update wall endpoint', (draftDocument) => { const vertex = draftDocument.vertices.find((entry) => entry.id === vertexId); if (!vertex) throw new Error('Wall endpoint not found.'); vertex[axis] = value; }); } catch (error) { reportError(error); }
+  };
+
+  const addLayer = () => {
+    const id = createId();
+    try { store.getState().addLayer({ id, levelId: createId(), name: `Floor ${document.layers.length + 1}`, elevation: activeLayer.elevation + activeLayer.height, height: activeLayer.height, visible: true, locked: false }); setActiveLayer(id); } catch (error) { reportError(error); }
+  };
+  const renameLayer = () => {
+    const name = window.prompt('Layer name', activeLayer.name)?.trim();
+    if (!name || name === activeLayer.name) return;
+    try { store.getState().updateLayer(activeLayer.id, { name }); } catch (error) { reportError(error); }
+  };
+  const removeLayer = () => {
+    if (document.layers.length === 1) { setMessage('A project must keep at least one layer.'); return; }
+    if (!window.confirm(`Delete “${activeLayer.name}” and all entities on it?`)) return;
+    const next = document.layers.find((layer) => layer.id !== activeLayer.id)!;
+    try { store.getState().deleteLayer(activeLayer.id); setActiveLayer(next.id); } catch (error) { reportError(error); }
+  };
+
+  return <div className="editor-layout">
+    <nav className="tool-rail" data-tour="editor-tools" aria-label="Drawing tools">
+      {TOOL_BUTTONS.map((entry) => <button key={entry.tool} disabled={activeLayer.locked && LAYER_EDITING_TOOLS.has(entry.tool)} className={tool === entry.tool ? 'is-active' : ''} aria-pressed={tool === entry.tool} title={`${entry.label}${entry.key ? ` (${entry.key})` : ''}`} onClick={() => { setTool(entry.tool); if (entry.tool === 'item') setFurnitureOpen(true); setDraft(null); setMeasure(null); setMeasureFixed(false); }}><span aria-hidden="true">{entry.icon}</span><small>{entry.label}</small></button>)}
+      <button data-tour="editor-import" title={activeLayer.locked ? 'Unlock the active layer before importing' : 'Import local plan'} disabled={activeLayer.locked} onClick={() => setImportOpen(true)}><span aria-hidden="true">⇧</span><small>Import plan</small></button>
+    </nav>
+    <section className="plan-stage" data-tour="editor-canvas">
+      <div className="view-actions" aria-label="View actions">
+        <button disabled={!undoCount} onClick={() => store.getState().undo()} title="Undo">↶</button>
+        <button disabled={!redoCount} onClick={() => store.getState().redo()} title="Redo">↷</button>
+        <button onClick={() => setCamera(fitCamera(boundsForDocument(document), viewport))}>Fit</button>
+        <button onClick={() => setCamera((value) => ({ ...value, zoom: Math.min(800, value.zoom * 1.25) }))}>+</button>
+        <button onClick={() => setCamera((value) => ({ ...value, zoom: Math.max(4, value.zoom / 1.25) }))}>−</button>
+        <button onClick={() => void onSave()}>Save now</button>
+      </div>
+      <svg ref={svgRef} className={`plan-svg ${pan || spaceDown ? 'is-panning' : ''}`} viewBox={viewBox.join(' ')} preserveAspectRatio="none" aria-label="2D floor plan editor" role="application" onPointerDown={svgPointerDown} onPointerMove={svgPointerMove} onPointerUp={() => { setPan(null); finishDrag(); }} onPointerCancel={() => { setPan(null); setDrag(null); }} onWheel={onWheel} onDoubleClick={() => { if (tool === 'wall') { setDraft(null); setTool('select'); } }}>
+        <defs>
+          <pattern id="minorGrid" width={gridMinor} height={gridMinor} patternUnits="userSpaceOnUse"><path d={`M ${gridMinor} 0 L 0 0 0 ${gridMinor}`} fill="none" stroke="#d9d8d2" strokeWidth={0.5 / camera.zoom} /></pattern>
+          <pattern id="majorGrid" width={document.settings.grid.spacing} height={document.settings.grid.spacing} patternUnits="userSpaceOnUse"><rect width={document.settings.grid.spacing} height={document.settings.grid.spacing} fill="url(#minorGrid)" /><path d={`M ${document.settings.grid.spacing} 0 L 0 0 0 ${document.settings.grid.spacing}`} fill="none" stroke="#c3c5bd" strokeWidth={0.8 / camera.zoom} /></pattern>
+        </defs>
+        <g>
+          <rect x={-10000} y={-10000} width={20000} height={20000} fill={document.settings.grid.enabled ? 'url(#majorGrid)' : '#f3f2ed'} />
+          {document.layers.filter((layer) => layer.visible).map((layer) => <g key={layer.id} opacity={layer.id === activeLayerId ? 1 : 0.25} pointerEvents={layer.id === activeLayerId && !layer.locked ? 'auto' : 'none'}>
+            {document.backgrounds.filter((background) => background.layerId === layer.id).map((background) => {
+              const url = urls.get(background.assetId); const selectedBackgroundNow = selectedIds.includes(background.id); const dragging = drag?.ids.includes(background.id);
+              return url && <image key={background.id} href={url} width={background.pixelWidth} height={background.pixelHeight} opacity={background.opacity} className={selectedBackgroundNow ? 'is-selected' : ''} transform={`translate(${background.transform.x + (dragging ? dragDelta.x : 0)} ${background.transform.y + (dragging ? dragDelta.y : 0)}) rotate(${background.transform.rotation * 180 / Math.PI}) scale(${background.metresPerPixel * background.transform.scaleX} ${background.metresPerPixel * background.transform.scaleY})`} onPointerDown={(event) => entityPointerDown(background.id, event)} />;
+            })}
+            {document.walls.filter((wall) => wall.layerId === layer.id).map((wall) => {
+              const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId); if (!start || !end) return null;
+              const openings = indexes.openingsByWallId.get(wall.id) ?? []; const isSelected = selectedIds.includes(wall.id);
+              return <g key={wall.id} className={isSelected ? 'is-selected' : ''}>
+                {wallPlanSegments(wall, start, end, openings).map((segment, index) => <line key={index} className="wall-line" x1={segment.start.x} y1={segment.start.y} x2={segment.end.x} y2={segment.end.y} strokeWidth={wall.thickness} />)}
+                <line className="entity-hit" x1={start.x} y1={start.y} x2={end.x} y2={end.y} onPointerDown={(event) => { if (tool === 'door' || tool === 'window') { event.stopPropagation(); placeOpening(wall, worldPoint(event.clientX, event.clientY), tool); } else entityPointerDown(wall.id, event); }} />
+                {isSelected && <><circle className="entity-handle" cx={start.x} cy={start.y} r={6 / camera.zoom} /><circle className="entity-handle" cx={end.x} cy={end.y} r={6 / camera.zoom} /></>}
+                {openings.map((opening) => <OpeningSymbol key={opening.id} opening={opening} wall={wall} start={start} end={end} selected={selectedIds.includes(opening.id)} onPointerDown={(event) => entityPointerDown(opening.id, event)} />)}
+              </g>;
+            })}
+            {document.items.filter((item) => item.layerId === layer.id).map((item) => { const dragging = drag?.ids.includes(item.id); return <g key={item.id} transform={`translate(${item.transform.x + (dragging ? dragDelta.x : 0)} ${item.transform.y + (dragging ? dragDelta.y : 0)}) rotate(${item.transform.rotation * 180 / Math.PI})`} className={`plan-item ${selectedIds.includes(item.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(item.id, event)}><FurnitureSymbol item={item} /></g>; })}
+            {document.labels.filter((label) => label.layerId === layer.id).map((label) => { const dragging = drag?.ids.includes(label.id); return <text key={label.id} className={`plan-label ${selectedIds.includes(label.id) ? 'is-selected' : ''}`} x={label.position.x + (dragging ? dragDelta.x : 0)} y={label.position.y + (dragging ? dragDelta.y : 0)} fontSize={label.fontSize} transform={`rotate(${label.rotation * 180 / Math.PI} ${label.position.x} ${label.position.y})`} onPointerDown={(event) => entityPointerDown(label.id, event)}>{label.text}</text>; })}
+            {document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => <g key={dimension.id} className={`dimension ${selectedIds.includes(dimension.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(dimension.id, event)}><line x1={dimension.start.x} y1={dimension.start.y} x2={dimension.end.x} y2={dimension.end.y} /><circle cx={dimension.start.x} cy={dimension.start.y} r={2.5 / camera.zoom} /><circle cx={dimension.end.x} cy={dimension.end.y} r={2.5 / camera.zoom} /><text x={(dimension.start.x + dimension.end.x) / 2} y={(dimension.start.y + dimension.end.y) / 2 - 8 / camera.zoom} fontSize={12 / camera.zoom}>{dimension.labelOverride ?? formatLength(distance(dimension.start, dimension.end), document.settings.displayUnit)}</text></g>)}
+          </g>)}
+          {tool === 'item' && furnitureChoice && placementPoint && <g transform={`translate(${placementPoint.x} ${placementPoint.y})`} className="placement-preview" pointerEvents="none"><FurnitureSymbol item={furnitureChoice} preview /></g>}
+          {draft && <g className="draft-line"><line x1={draft.start.x} y1={draft.start.y} x2={draft.current.x} y2={draft.current.y} /><circle cx={draft.current.x} cy={draft.current.y} r={5 / camera.zoom} /><text x={(draft.start.x + draft.current.x) / 2} y={(draft.start.y + draft.current.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(draft.start, draft.current), document.settings.displayUnit)}</text></g>}
+          {measure && <g className="measure-line"><line x1={measure.start.x} y1={measure.start.y} x2={measure.current.x} y2={measure.current.y} /><text x={(measure.start.x + measure.current.x) / 2} y={(measure.start.y + measure.current.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(measure.start, measure.current), document.settings.displayUnit)}</text></g>}
+          {calibrationPoints.length > 0 && <g className="calibration-line"><circle cx={calibrationPoints[0].x} cy={calibrationPoints[0].y} r={6 / camera.zoom} />{calibrationPoints[1] && <><line x1={calibrationPoints[0].x} y1={calibrationPoints[0].y} x2={calibrationPoints[1].x} y2={calibrationPoints[1].y} /><circle cx={calibrationPoints[1].x} cy={calibrationPoints[1].y} r={6 / camera.zoom} /></>}</g>}
+        </g>
+      </svg>
+      <div className="editor-status" role="status"><span>{assets.error ?? message}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${draft?.snap.kind !== 'none' ? ` · ${draft?.snap.kind}` : ''}` : 'Snap off'}</span></div>
+    </section>
+    <aside className="inspector" data-tour="editor-inspector" aria-label="Layers and properties">
+       <section><div className="panel-heading"><div><span className="eyebrow">Structure</span><h2>Layers</h2></div><button className="top-action" onClick={addLayer} title="Create floor layer">＋ Add</button></div>
+         <div className="layers-list">{document.layers.map((layer) => <div key={layer.id} className={`inspector-layer ${layer.id === activeLayerId ? 'is-active' : ''}`}><button className="layer-name" onClick={() => setActiveLayer(layer.id)}><strong>{layer.name}</strong><small>{layer.elevation} m · {layer.height} m</small></button><button aria-label={`${layer.visible ? 'Hide' : 'Show'} ${layer.name}`} onClick={() => store.getState().updateLayer(layer.id, { visible: !layer.visible })}>{layer.visible ? '◉' : '○'}</button><button aria-label={`${layer.locked ? 'Unlock' : 'Lock'} ${layer.name}`} onClick={() => store.getState().updateLayer(layer.id, { locked: !layer.locked })}>{layer.locked ? '▣' : '▢'}</button></div>)}</div>
+         <div className="layer-controls"><button onClick={renameLayer}>Rename</button><button className="danger-link" disabled={document.layers.length === 1} onClick={removeLayer}>Delete</button><PropertyField label="Elevation" value={activeLayer.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) { try { store.getState().updateLayer(activeLayer.id, { elevation: value }); } catch (error) { reportError(error); } } }} /><PropertyField label="Height" value={activeLayer.height} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0) { try { store.getState().updateLayer(activeLayer.id, { height: value }); } catch (error) { reportError(error); } } }} /></div>
+       </section>
+       <section className="settings-section"><span className="eyebrow">Project</span><h2>Settings</h2><label className="property-field"><span>Units</span><select value={document.settings.displayUnit} onChange={(event) => store.getState().updateSettings({ displayUnit: event.target.value as ProjectDocument['settings']['displayUnit'] })}><option value="metric">Metric</option><option value="imperial">Imperial</option></select></label><label className="check-row"><input type="checkbox" checked={document.settings.grid.enabled} onChange={(event) => store.getState().updateSettings({ grid: { enabled: event.target.checked } })} /> Show grid</label><PropertyField label="Grid spacing" value={document.settings.grid.spacing} suffix="m" onCommit={(value) => { if (value > 0) store.getState().updateSettings({ grid: { spacing: value } }); }} /><label className="check-row"><input type="checkbox" checked={document.settings.snap.enabled} onChange={(event) => store.getState().updateSettings({ snap: { enabled: event.target.checked } })} /> Enable snapping</label></section>
+      <section className="properties-section"><span className="eyebrow">Selection</span><h2>Properties</h2>
+        {!selected && selectedIds.length === 0 && <p className="panel-empty">Select an entity in the plan or from the accessible list below.</p>}
+        {selectedIds.length > 1 && <p>{selectedIds.length} entities selected</p>}
+        {selectedWall && (() => { const start = indexes.verticesById.get(selectedWall.startVertexId)!; const end = indexes.verticesById.get(selectedWall.endVertexId)!; return <div className="property-grid"><strong>Wall · {formatLength(distance(start, end), document.settings.displayUnit)}</strong><PropertyField disabled={!selectedEditable} label="Thickness" value={selectedWall.thickness} suffix="m" onCommit={(value) => { try { store.getState().updateWall(selectedWall.id, { thickness: value }); } catch (error) { reportError(error); } }} /><PropertyField disabled={!selectedEditable} label="Height" value={selectedWall.height} suffix="m" onCommit={(value) => { try { store.getState().updateWall(selectedWall.id, { height: value }); } catch (error) { reportError(error); } }} /><h3>Start point</h3><PropertyField disabled={!selectedEditable} label="X" value={start.x} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(start.id, 'x', value)} /><PropertyField disabled={!selectedEditable} label="Y" value={start.y} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(start.id, 'y', value)} /><h3>End point</h3><PropertyField disabled={!selectedEditable} label="X" value={end.x} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(end.id, 'x', value)} /><PropertyField disabled={!selectedEditable} label="Y" value={end.y} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(end.id, 'y', value)} /></div>; })()}
+        {selectedOpening && <div className="property-grid"><strong>{selectedOpening.kind === 'door' ? 'Door' : 'Window'}</strong>{(['offset', 'width', 'height', 'sillHeight'] as const).map((key) => <PropertyField key={key} disabled={!selectedEditable} label={key === 'sillHeight' ? 'Sill' : key[0].toUpperCase() + key.slice(1)} value={selectedOpening[key]} suffix="m" onCommit={(value) => { if (!Number.isFinite(value)) return; try { store.getState().updateOpening(selectedOpening.id, { [key]: value }); } catch (error) { reportError(error); } }} />)}</div>}
+        {selectedBackground && <div className="property-grid"><strong>{document.assets.find((asset) => asset.id === selectedBackground.assetId)?.fileName ?? 'Background'}</strong><span className={`calibration-badge ${selectedBackground.calibrated ? 'is-calibrated' : ''}`}>{selectedBackground.calibrated ? `Calibrated · ${selectedBackground.metresPerPixel.toPrecision(4)} m/px` : 'Uncalibrated · measurements are provisional'}</span><PropertyField disabled={!selectedEditable} label="Opacity" value={selectedBackground.opacity * 100} suffix="%" onCommit={(value) => { try { store.getState().updateBackground(selectedBackground.id, { opacity: Math.max(0, Math.min(1, value / 100)) }); } catch (error) { reportError(error); } }} /><button className="button button--secondary" disabled={!selectedEditable} onClick={() => { setTool('calibrate'); setCalibrationPoints([]); setMessage('Calibration: click two known points on the image.'); }}>Calibrate scale</button></div>}
+        {selectedItem && <div className="property-grid"><strong>{furnitureName(selectedItem, document.customFurnitureDefinitions, ORIGINAL_CATALOG)}</strong><small>Type · {selectedItem.category}</small><PropertyField disabled={!selectedEditable} label="X" value={selectedItem.transform.x} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, x: value } }); }} /><PropertyField disabled={!selectedEditable} label="Y" value={selectedItem.transform.y} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, y: value } }); }} />{(['width', 'depth', 'height'] as const).map((key) => <LengthField key={key} disabled={!selectedEditable} label={key[0].toUpperCase() + key.slice(1)} value={selectedItem[key]} unit={document.settings.displayUnit} onCommit={(value) => { try { store.getState().updateItem(selectedItem.id, { [key]: value }); } catch (error) { reportError(error); } }} />)}<PropertyField disabled={!selectedEditable} label="Elevation" value={selectedItem.transform.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, elevation: value } }); }} /><PropertyField disabled={!selectedEditable} label="Rotation" value={selectedItem.transform.rotation * 180 / Math.PI} suffix="°" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, rotation: value * Math.PI / 180 } }); }} /><button className="button button--secondary" disabled={!selectedEditable} onClick={duplicateSelection}>Duplicate</button></div>}
+        {selectedLabel && <div className="property-grid"><strong>Label</strong><label className="property-field"><span>Text</span><input disabled={!selectedEditable} defaultValue={selectedLabel.text} onBlur={(event) => store.getState().updateAnnotation('label', selectedLabel.id, { text: event.target.value })} /></label></div>}
+        {selectedDimension && <div className="property-grid"><strong>Dimension · {formatLength(distance(selectedDimension.start, selectedDimension.end), document.settings.displayUnit)}</strong></div>}
+        {selected && <button className="danger-button" disabled={!selectedEditable} onClick={deleteSelection}>Delete selection</button>}
+      </section>
+      <section className="entity-section"><span className="eyebrow">Accessible selection</span><h2>Entities</h2><div className="entity-list">{([
+        ...activeWalls.map((entry, index) => ({ id: entry.id, label: `Wall ${index + 1}` })),
+        ...document.openings.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `${entry.kind === 'door' ? 'Door' : 'Window'} ${index + 1}` })),
+        ...document.items.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `${entry.category} ${index + 1}` })),
+        ...document.labels.filter((entry) => entry.layerId === activeLayerId).map((entry) => ({ id: entry.id, label: `Label: ${entry.text}` })),
+        ...document.dimensions.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Dimension ${index + 1}` })),
+        ...document.backgrounds.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Background ${index + 1}${entry.calibrated ? '' : ' (uncalibrated)'}` })),
+      ]).map((entry) => <button key={entry.id} className={selectedIds.includes(entry.id) ? 'is-selected' : ''} aria-pressed={selectedIds.includes(entry.id)} onClick={(event) => select(event.shiftKey ? [...selectedIds.filter((id) => id !== entry.id), ...(selectedIds.includes(entry.id) ? [] : [entry.id])] : [entry.id])}>{entry.label}</button>)}</div></section>
+    </aside>
+    {importOpen && <ImportDialog db={db} store={store} activeLayerId={activeLayerId} onActiveLayer={setActiveLayer} onCalibrate={(backgroundId, layerId) => { setActiveLayer(layerId); select([backgroundId]); setTool('calibrate'); setCalibrationPoints([]); setMessage('Click two points with a known real-world distance'); setImportOpen(false); }} onClose={() => setImportOpen(false)} />}
+    {furnitureOpen && <FurnitureDialog displayUnit={document.settings.displayUnit} onChoose={(item: CatalogItem) => { setFurnitureChoice({ category: item.category, catalogItemId: item.id, customItemId: null, width: item.width, depth: item.depth, height: item.height }); setFurnitureOpen(false); setTool('item'); setMessage(`Click the plan to place ${item.name}.`); }} onCustom={(definition: Omit<CustomFurnitureDefinition, 'id'>) => { const fullDefinition = { ...definition, id: createId() }; store.getState().execute('Create custom furniture', (draftDocument) => { draftDocument.customFurnitureDefinitions.push(fullDefinition); }); setFurnitureChoice({ category: definition.category, catalogItemId: null, customItemId: fullDefinition.id, width: definition.width, depth: definition.depth, height: definition.height }); setFurnitureOpen(false); setTool('item'); setMessage(`Click the plan to place ${definition.name}.`); }} onClose={() => { setFurnitureOpen(false); if (!furnitureChoice) setTool('select'); }} />}
+    {labelPoint && <div className="dialog-backdrop"><form className="editor-dialog editor-dialog--small" role="dialog" aria-modal="true" aria-labelledby="label-title" onSubmit={(event) => { event.preventDefault(); if (labelText.trim()) { try { store.getState().addAnnotation({ kind: 'label', value: { id: createId(), layerId: activeLayerId, text: labelText.trim(), position: labelPoint, rotation: 0, fontSize: 0.24 } }); setLabelPoint(null); setTool('select'); } catch (error) { reportError(error); } } }}><h2 id="label-title">Add label</h2><label>Label text<input autoFocus value={labelText} maxLength={500} onChange={(event) => setLabelText(event.target.value)} /></label><div className="dialog-actions"><button type="button" className="button button--secondary" onClick={() => setLabelPoint(null)}>Cancel</button><button className="button button--primary" disabled={!labelText.trim()}>Add label</button></div></form></div>}
+    {calibrationPoints.length === 2 && selectedBackground && <div className="dialog-backdrop"><form className="editor-dialog editor-dialog--small" role="dialog" aria-modal="true" aria-labelledby="calibration-title" onSubmit={(event) => { event.preventDefault(); if (!isEntityEditable(store.getState().document, selectedBackground.id)) { reportLockedLayer(); return; } const known = parseLength(`${calibrationDistance} ${calibrationUnit}`, calibrationUnit === 'm' ? 'metric' : 'imperial'); if (!known || known <= 0) { setMessage('Enter a positive known distance.'); return; } try { const result = calibrateBackground(selectedBackground, calibrationPoints[0], calibrationPoints[1], known); store.getState().updateBackground(selectedBackground.id, { ...result, calibrated: true }); setMessage(`Scale calibrated · line measures ${formatLength(known, document.settings.displayUnit)}.`); setCalibrationPoints([]); setTool('select'); } catch (error) { reportError(error); } }}><h2 id="calibration-title">Known distance</h2><p>The first point will remain fixed while the image scale is corrected.</p><label>Distance<div className="input-with-unit"><input autoFocus required inputMode="decimal" value={calibrationDistance} onChange={(event) => setCalibrationDistance(event.target.value)} /><select value={calibrationUnit} onChange={(event) => setCalibrationUnit(event.target.value)}><option value="m">metres</option><option value="cm">centimetres</option><option value="mm">millimetres</option><option value="ft">feet</option><option value="in">inches</option></select></div></label><div className="dialog-actions"><button type="button" className="button button--secondary" onClick={() => setCalibrationPoints([])}>Cancel</button><button className="button button--primary">Calibrate</button></div></form></div>}
+  </div>;
+}

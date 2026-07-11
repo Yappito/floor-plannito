@@ -1,0 +1,120 @@
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+
+const appOrigin = new URL(process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:4173').origin;
+
+async function rejectExternalRequests(context: BrowserContext): Promise<string[]> {
+  const externalRequests: string[] = [];
+  await context.route('**/*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== appOrigin) {
+      externalRequests.push(url.href);
+      await route.abort('blockedbyclient');
+      return;
+    }
+    await route.continue();
+  });
+  return externalRequests;
+}
+
+async function trackCspViolations(page: Page): Promise<string[]> {
+  const violations: string[] = [];
+  await page.exposeFunction('reportCspViolation', (directive: string, blockedUri: string) => {
+    // Playwright's protocol-injected locator scripts exercise eval and are correctly blocked by the app CSP.
+    if (blockedUri !== 'eval') violations.push(`${directive}: ${blockedUri}`);
+  });
+  await page.addInitScript(`document.addEventListener('securitypolicyviolation', (event) => {
+    window.reportCspViolation(event.violatedDirective, event.blockedURI);
+  });`);
+  return violations;
+}
+
+async function completeOnboarding(page: Page): Promise<void> {
+  await expect(page.getByRole('dialog', { name: 'Set up a local profile' })).toBeVisible();
+  await expect(page.getByText('There is no account or password')).toBeVisible();
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
+  await page.getByLabel('Display name').fill('Local planner');
+  await page.getByRole('button', { name: 'Enter local workspace' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Welcome back, Local planner' })).toBeVisible();
+}
+
+async function completeTour(page: Page, name: 'Project library tour' | 'Editor tour'): Promise<void> {
+  const dialog = page.getByRole('dialog', { name });
+  await expect(dialog).toBeVisible();
+  while (await dialog.getByRole('button', { name: 'Next' }).isVisible().catch(() => false)) {
+    await dialog.getByRole('button', { name: 'Next' }).click();
+  }
+  await dialog.getByRole('button', { name: 'Finish' }).click();
+  await expect(dialog).not.toBeVisible();
+}
+
+test('creates, edits, persists, previews, and exposes portable backup controls', async ({ context, page }) => {
+  const externalRequests = await rejectExternalRequests(context);
+  const cspViolations = await trackCspViolations(page);
+  await page.goto('/');
+  await completeOnboarding(page);
+  await completeTour(page, 'Project library tour');
+
+  await page.getByRole('button', { name: 'New project' }).click();
+  await expect(page.getByLabel('Project name')).toHaveValue('Untitled plan');
+  await completeTour(page, 'Editor tour');
+
+  await page.getByRole('button', { name: 'Wall' }).click();
+  const editor = page.getByRole('application', { name: '2D floor plan editor' });
+  const bounds = await editor.boundingBox();
+  expect(bounds).not.toBeNull();
+  await editor.click({ position: { x: 180, y: 180 } });
+  await editor.click({ position: { x: 380, y: 180 } });
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Wall 1' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Save now' }).first().click();
+  await expect(page.getByRole('status').filter({ hasText: 'Saved locally' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to projects' }).click();
+  await expect(page.getByRole('button', { name: 'Open Untitled plan' })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Open Untitled plan' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Project library tour' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Export backup' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show tour' }).click();
+  await expect(page.getByRole('dialog', { name: 'Project library tour' })).toBeVisible();
+  await page.getByRole('dialog', { name: 'Project library tour' }).getByRole('button', { name: 'Skip tour' }).click();
+  await page.getByRole('button', { name: 'Open Untitled plan' }).click();
+  await expect(page.getByRole('dialog', { name: 'Editor tour' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Tour', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Editor tour' })).toBeVisible();
+  await page.getByRole('dialog', { name: 'Editor tour' }).getByRole('button', { name: 'Skip tour' }).click();
+  await expect(page.getByRole('button', { name: 'Wall 1' })).toBeVisible();
+
+  await page.getByRole('button', { name: '3D' }).click();
+  await expect(page.getByRole('region', { name: 'Interactive 3D floor plan preview' })).toBeVisible();
+  await expect(page.getByText('Preview mode—return to 2D to edit.')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Export plan' })).toBeVisible();
+  await expect(page.getByLabel('Editable project backup')).toBeChecked();
+  await expect(page.getByLabel('Clean SVG')).toBeVisible();
+  await expect(page.getByLabel('PNG image')).toBeVisible();
+  expect(externalRequests).toEqual([]);
+  expect(cspViolations).toEqual([]);
+});
+
+test('onboarding and project library expose a semantic local-only workflow', async ({ context, page }) => {
+  const externalRequests = await rejectExternalRequests(context);
+  const cspViolations = await trackCspViolations(page);
+  await page.goto('/');
+
+  const dialog = page.getByRole('dialog', { name: 'Set up a local profile' });
+  await expect(dialog).toHaveAttribute('aria-modal', 'true');
+  await expect(dialog.getByRole('heading', { level: 1 })).toHaveText('Set up a local profile');
+  await expect(page.getByRole('radio', { name: /Metric/ })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /Imperial/ })).not.toBeChecked();
+  await page.getByRole('button', { name: 'Enter local workspace' }).click();
+  await completeTour(page, 'Project library tour');
+
+  await expect(page.getByRole('main')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Projects' })).toBeVisible();
+  await expect(page.getByLabel('Local storage notice')).toContainText('No cloud, account, or telemetry');
+  expect(externalRequests).toEqual([]);
+  expect(cspViolations).toEqual([]);
+});

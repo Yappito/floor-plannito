@@ -1,0 +1,137 @@
+import { MAX_PROJECT_ENTITIES, type Background, type PlanItem, type ProjectDocument } from '../domain/model';
+import { formatLength } from '../geometry/units';
+import { normalize, perpendicular } from '../geometry/vector';
+import { sourceToPlan } from '../geometry/transforms';
+import { pointAtWallOffset, wallPlanSegments } from '../editor2d/wallGeometry';
+import { conservativeTextCorners } from '../editor2d/textBounds';
+import { indexProjectDocument } from '../domain/documentIndexes';
+
+export interface PlanExportOptions {
+  layerMode: 'active' | 'visible';
+  activeLayerId: string;
+  includeBackground: boolean;
+}
+
+export interface PlanSvgResult { svg: string; width: number; height: number; viewBox: [number, number, number, number] }
+type Point = { x: number; y: number };
+const MAX_EXPORT_EXTENT = 1_000_000;
+const n = (value: number) => String(Number(value.toFixed(5)));
+export const escapeXml = (value: string): string => value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[character]!);
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let result = '';
+  for (let index = 0; index < bytes.length; index += 3) {
+    const value = (bytes[index] << 16) | ((bytes[index + 1] ?? 0) << 8) | (bytes[index + 2] ?? 0);
+    result += alphabet[(value >>> 18) & 63] + alphabet[(value >>> 12) & 63] + (index + 1 < bytes.length ? alphabet[(value >>> 6) & 63] : '=') + (index + 2 < bytes.length ? alphabet[value & 63] : '=');
+  }
+  return result;
+}
+
+function rotatedCorners(item: PlanItem): Point[] {
+  const cosine = Math.cos(item.transform.rotation); const sine = Math.sin(item.transform.rotation);
+  return [[-item.width / 2, -item.depth / 2], [item.width / 2, -item.depth / 2], [item.width / 2, item.depth / 2], [-item.width / 2, item.depth / 2]].map(([x, y]) => ({ x: item.transform.x + x * cosine - y * sine, y: item.transform.y + x * sine + y * cosine }));
+}
+
+function backgroundCorners(background: Background): Point[] {
+  return [{ x: 0, y: 0 }, { x: background.pixelWidth, y: 0 }, { x: background.pixelWidth, y: background.pixelHeight }, { x: 0, y: background.pixelHeight }].map((point) => sourceToPlan(point, background));
+}
+
+function furnitureMarkup(item: PlanItem): string {
+  const transform = `translate(${n(item.transform.x)} ${n(item.transform.y)}) rotate(${n(item.transform.rotation * 180 / Math.PI)})`;
+  const footprint = `<rect x="${n(-item.width / 2)}" y="${n(-item.depth / 2)}" width="${n(item.width)}" height="${n(item.depth)}" rx="${n(Math.min(item.width, item.depth) * 0.05)}"/>`;
+  const detail = item.category === 'bed' ? `<line x1="${n(-item.width / 2)}" y1="${n(-item.depth * .12)}" x2="${n(item.width / 2)}" y2="${n(-item.depth * .12)}"/>`
+    : item.category === 'chair' || item.category === 'plant' ? `<circle r="${n(Math.min(item.width, item.depth) * .25)}"/>`
+      : item.category === 'stairs' ? Array.from({ length: 7 }, (_, index) => `<line x1="${n(-item.width / 2)}" y1="${n(-item.depth / 2 + item.depth * index / 6)}" x2="${n(item.width / 2)}" y2="${n(-item.depth / 2 + item.depth * index / 6)}"/>`).join('')
+        : `<line x1="${n(-item.width * .35)}" y1="0" x2="${n(item.width * .35)}" y2="0"/>`;
+  return `<g class="furniture furniture-${escapeXml(item.category)}" transform="${transform}">${footprint}${detail}</g>`;
+}
+
+export async function generatePlanSvg(document: ProjectDocument, options: PlanExportOptions, assetBlobs = new Map<string, Blob>()): Promise<PlanSvgResult> {
+  const entityCount = document.walls.length + document.openings.length + document.items.length + document.labels.length + document.dimensions.length + document.backgrounds.length;
+  if (entityCount > MAX_PROJECT_ENTITIES) throw new Error('The plan contains too many entities to export safely.');
+  const indexes = indexProjectDocument(document);
+  const layerIds = new Set(document.layers.filter((layer) => options.layerMode === 'active' ? layer.id === options.activeLayerId : layer.visible).map((layer) => layer.id));
+  if (!layerIds.size) throw new Error('There are no layers selected for export.');
+  const points: Point[] = [];
+  const markup: string[] = [];
+  for (const layer of document.layers.filter((entry) => layerIds.has(entry.id))) {
+    const layerMarkup: string[] = [];
+    if (options.includeBackground) {
+      for (const background of document.backgrounds.filter((entry) => entry.layerId === layer.id)) {
+        const blob = assetBlobs.get(background.assetId);
+        if (!blob) throw new Error('A local background asset needed for export is missing.');
+        if (!['image/png', 'image/jpeg', 'image/webp'].includes(blob.type)) throw new Error('An unsupported background type cannot be embedded.');
+        const href = `data:${blob.type};base64,${bytesToBase64(new Uint8Array(await blob.arrayBuffer()))}`;
+        const transform = `translate(${n(background.transform.x)} ${n(background.transform.y)}) rotate(${n(background.transform.rotation * 180 / Math.PI)}) scale(${n(background.metresPerPixel * background.transform.scaleX)} ${n(background.metresPerPixel * background.transform.scaleY)})`;
+        layerMarkup.push(`<image class="background" href="${href}" width="${background.pixelWidth}" height="${background.pixelHeight}" opacity="${n(background.opacity)}" transform="${transform}"/>`);
+        points.push(...backgroundCorners(background));
+      }
+    }
+    for (const wall of document.walls.filter((entry) => entry.layerId === layer.id)) {
+      const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId);
+      if (!start || !end) continue;
+      const openings = indexes.openingsByWallId.get(wall.id) ?? [];
+      for (const segment of wallPlanSegments(wall, start, end, openings)) layerMarkup.push(`<line class="wall" x1="${n(segment.start.x)}" y1="${n(segment.start.y)}" x2="${n(segment.end.x)}" y2="${n(segment.end.y)}" stroke-width="${n(wall.thickness)}"/>`);
+      const halfThickness = wall.thickness / 2;
+      for (const endpoint of [start, end]) points.push(
+        { x: endpoint.x - halfThickness, y: endpoint.y - halfThickness }, { x: endpoint.x + halfThickness, y: endpoint.y - halfThickness },
+        { x: endpoint.x + halfThickness, y: endpoint.y + halfThickness }, { x: endpoint.x - halfThickness, y: endpoint.y + halfThickness },
+      );
+      const direction = normalize({ x: end.x - start.x, y: end.y - start.y }); const normal = perpendicular(direction);
+      for (const opening of openings) {
+        const begin = pointAtWallOffset(start, end, opening.offset); const finish = pointAtWallOffset(start, end, opening.offset + opening.width);
+        if (opening.kind === 'door') {
+          const leaf = { x: begin.x + normal.x * opening.width, y: begin.y + normal.y * opening.width };
+          layerMarkup.push(`<g class="opening door"><line x1="${n(begin.x)}" y1="${n(begin.y)}" x2="${n(leaf.x)}" y2="${n(leaf.y)}"/><path d="M ${n(finish.x)} ${n(finish.y)} A ${n(opening.width)} ${n(opening.width)} 0 0 0 ${n(leaf.x)} ${n(leaf.y)}"/></g>`);
+          points.push(begin, finish, leaf);
+        } else {
+          const angle = Math.atan2(direction.y, direction.x) * 180 / Math.PI;
+          layerMarkup.push(`<g class="opening window" transform="translate(${n(begin.x)} ${n(begin.y)}) rotate(${n(angle)})"><line x1="0" y1="${n(-wall.thickness * .28)}" x2="${n(opening.width)}" y2="${n(-wall.thickness * .28)}"/><line x1="0" y1="${n(wall.thickness * .28)}" x2="${n(opening.width)}" y2="${n(wall.thickness * .28)}"/></g>`);
+          points.push(begin, finish);
+        }
+      }
+    }
+    for (const item of document.items.filter((entry) => entry.layerId === layer.id)) { layerMarkup.push(furnitureMarkup(item)); points.push(...rotatedCorners(item)); }
+    for (const label of document.labels.filter((entry) => entry.layerId === layer.id)) {
+      layerMarkup.push(`<text class="label" x="${n(label.position.x)}" y="${n(label.position.y)}" font-size="${n(label.fontSize)}" transform="rotate(${n(label.rotation * 180 / Math.PI)} ${n(label.position.x)} ${n(label.position.y)})">${escapeXml(label.text)}</text>`);
+      points.push(...conservativeTextCorners({ text: label.text, position: label.position, rotation: label.rotation, fontSize: label.fontSize }));
+    }
+    for (const dimension of document.dimensions.filter((entry) => entry.layerId === layer.id)) {
+      const delta = { x: dimension.end.x - dimension.start.x, y: dimension.end.y - dimension.start.y };
+      const normal = delta.x === 0 && delta.y === 0 ? { x: 0, y: -1 } : perpendicular(normalize(delta));
+      const start = { x: dimension.start.x + normal.x * dimension.offset, y: dimension.start.y + normal.y * dimension.offset }; const end = { x: dimension.end.x + normal.x * dimension.offset, y: dimension.end.y + normal.y * dimension.offset };
+      const label = dimension.labelOverride ?? formatLength(Math.hypot(dimension.end.x - dimension.start.x, dimension.end.y - dimension.start.y), document.settings.displayUnit);
+      const labelPosition = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - .08 };
+      layerMarkup.push(`<g class="dimension"><line x1="${n(dimension.start.x)}" y1="${n(dimension.start.y)}" x2="${n(start.x)}" y2="${n(start.y)}"/><line x1="${n(dimension.end.x)}" y1="${n(dimension.end.y)}" x2="${n(end.x)}" y2="${n(end.y)}"/><line x1="${n(start.x)}" y1="${n(start.y)}" x2="${n(end.x)}" y2="${n(end.y)}"/><text x="${n(labelPosition.x)}" y="${n(labelPosition.y)}" text-anchor="middle">${escapeXml(label)}</text></g>`);
+      points.push(dimension.start, dimension.end, start, end);
+      points.push(...conservativeTextCorners({ text: label, position: labelPosition, rotation: 0, fontSize: .16, anchor: 'middle' }));
+    }
+    markup.push(`<g class="layer" data-layer="${escapeXml(layer.id)}">${layerMarkup.join('')}</g>`);
+  }
+  if (!points.length) points.push({ x: -1, y: -1 }, { x: 1, y: 1 });
+  const bounds = points.reduce((value, point) => ({ minX: Math.min(value.minX, point.x), minY: Math.min(value.minY, point.y), maxX: Math.max(value.maxX, point.x), maxY: Math.max(value.maxY, point.y) }), { minX: points[0].x, minY: points[0].y, maxX: points[0].x, maxY: points[0].y });
+  const { minX, minY, maxX, maxY } = bounds;
+  if (![minX, minY, maxX, maxY].every(Number.isFinite) || maxX - minX > MAX_EXPORT_EXTENT || maxY - minY > MAX_EXPORT_EXTENT) throw new Error('The plan bounds are too large to export safely.');
+  const margin = Math.max(.25, Math.max(maxX - minX, maxY - minY) * .04); const viewBox: [number, number, number, number] = [minX - margin, minY - margin, Math.max(.5, maxX - minX + margin * 2), Math.max(.5, maxY - minY + margin * 2)];
+  const width = Math.ceil(viewBox[2] * 100); const height = Math.ceil(viewBox[3] * 100);
+  const style = '.wall{stroke:#263d34;stroke-linecap:square}.opening{fill:none;stroke:#375449;stroke-width:.025}.door path{stroke-dasharray:.08 .05}.furniture rect,.furniture circle{fill:#e1e7e2;stroke:#557064;stroke-width:.02}.furniture line{stroke:#71887d;stroke-width:.018}.label{fill:#24312c;font-family:serif}.dimension{fill:none;stroke:#46715e;stroke-width:.015}.dimension text{fill:#345245;stroke:none;font-family:sans-serif;font-size:.16px;text-anchor:middle}';
+  const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewBox.map(n).join(' ')}"><title>${escapeXml(document.metadata.name)}</title><style>${style}</style>${markup.join('')}</svg>`;
+  return { svg, width, height, viewBox };
+}
+
+export async function rasterizePlanSvg(result: PlanSvgResult, scale: number, background: 'white' | 'transparent'): Promise<Blob> {
+  if (![1, 2, 4].includes(scale)) throw new Error('Choose a supported PNG scale.');
+  const width = Math.ceil(result.width * scale); const height = Math.ceil(result.height * scale);
+  if (width > 16_384 || height > 16_384 || width * height > 40_000_000) throw new Error('The requested PNG exceeds the safe 40 megapixel limit.');
+  const svgBlob = new Blob([result.svg], { type: 'image/svg+xml' }); const url = URL.createObjectURL(svgBlob); const image = new Image();
+  try {
+    await new Promise<void>((resolve, reject) => { image.onload = () => resolve(); image.onerror = () => reject(new Error('The browser could not decode the generated SVG.')); image.src = url; });
+    const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
+    const context = canvas.getContext('2d'); if (!context) throw new Error('Canvas export is unavailable in this browser.');
+    if (background === 'white') { context.fillStyle = '#fff'; context.fillRect(0, 0, width, height); }
+    context.drawImage(image, 0, 0, width, height);
+    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error('The browser could not encode the PNG.')), 'image/png'));
+    canvas.width = 0; canvas.height = 0; return blob;
+  } finally { URL.revokeObjectURL(url); }
+}

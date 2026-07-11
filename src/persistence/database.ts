@@ -1,0 +1,244 @@
+import Dexie, { type EntityTable } from 'dexie';
+import { z } from 'zod';
+import { createDefaultProject, createId } from '../domain/defaults';
+import { assetMetadataSchema, displayUnitSchema, validateProjectDocument, type AssetMetadata, type ProjectDocument } from '../domain/model';
+
+export interface ProjectRow {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  persistedRevision: number;
+  document: ProjectDocument;
+}
+
+export type ProjectSummary = Omit<ProjectRow, 'document'>;
+
+export interface AssetRow {
+  id: string;
+  projectId: string;
+  metadata: AssetMetadata;
+  blob: Blob;
+}
+
+interface SettingRow {
+  key: 'app';
+  value: AppSettings;
+}
+
+const appSettingsSchema = z.object({
+  onboardingComplete: z.boolean(),
+  localProfile: z.object({
+    displayName: z.string().trim().min(1).max(120).nullable(),
+    displayUnit: displayUnitSchema,
+  }).strict(),
+  tours: z.object({
+    homeCompleted: z.boolean(),
+    editorCompleted: z.boolean(),
+  }).strict().default({ homeCompleted: false, editorCompleted: false }),
+}).strict();
+
+export type AppSettings = z.infer<typeof appSettingsSchema>;
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  onboardingComplete: false,
+  localProfile: { displayName: null, displayUnit: 'metric' },
+  tours: { homeCompleted: false, editorCompleted: false },
+};
+
+export class ProjectConflictError extends Error {
+  constructor(
+    public readonly projectId: string,
+    public readonly expectedRevision: number,
+    public readonly actualRevision: number,
+  ) {
+    super(`Project changed in another tab (expected revision ${expectedRevision}, found ${actualRevision})`);
+    this.name = 'ProjectConflictError';
+  }
+}
+
+export class FloorPlanDatabase extends Dexie {
+  projects!: EntityTable<ProjectRow, 'id'>;
+  assets!: EntityTable<AssetRow, 'id'>;
+  settings!: EntityTable<SettingRow, 'key'>;
+
+  constructor(name = 'floor-plannito') {
+    super(name);
+    this.version(1).stores({
+      projects: 'id, name, updatedAt',
+      assets: 'id, projectId',
+      settings: 'key',
+    });
+  }
+}
+
+export const database = new FloorPlanDatabase();
+
+const toRow = (document: ProjectDocument, persistedRevision: number): ProjectRow => ({
+  id: document.id,
+  name: document.metadata.name,
+  createdAt: document.metadata.createdAt,
+  updatedAt: document.metadata.updatedAt,
+  persistedRevision,
+  document,
+});
+
+export async function createProject(
+  db: FloorPlanDatabase,
+  name: string,
+  displayUnit: AppSettings['localProfile']['displayUnit'] = 'metric',
+): Promise<ProjectRow> {
+  const document = validateProjectDocument(createDefaultProject(name, displayUnit));
+  const row = toRow(document, 0);
+  await db.projects.add(row);
+  return row;
+}
+
+export async function listProjects(db: FloorPlanDatabase): Promise<ProjectSummary[]> {
+  const rows = await db.projects.orderBy('updatedAt').reverse().toArray();
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    persistedRevision: row.persistedRevision,
+  }));
+}
+
+export async function loadProject(db: FloorPlanDatabase, id: string): Promise<ProjectRow | undefined> {
+  const row = await db.projects.get(id);
+  if (!row) return undefined;
+  return { ...row, document: validateProjectDocument(row.document) };
+}
+
+export async function saveProject(
+  db: FloorPlanDatabase,
+  documentInput: ProjectDocument,
+  expectedRevision: number,
+): Promise<ProjectRow> {
+  const document = validateProjectDocument(documentInput);
+  return db.transaction('rw', db.projects, async () => {
+    const current = await db.projects.get(document.id);
+    if (!current) throw new Error(`Project not found: ${document.id}`);
+    if (current.persistedRevision !== expectedRevision) {
+      throw new ProjectConflictError(document.id, expectedRevision, current.persistedRevision);
+    }
+    const row = toRow(document, expectedRevision + 1);
+    await db.projects.put(row);
+    return row;
+  });
+}
+
+export async function renameProject(
+  db: FloorPlanDatabase,
+  id: string,
+  name: string,
+  expectedRevision: number,
+): Promise<ProjectRow> {
+  const row = await loadProject(db, id);
+  if (!row) throw new Error(`Project not found: ${id}`);
+  const document = structuredClone(row.document);
+  document.metadata.name = name.trim();
+  document.metadata.updatedAt = new Date().toISOString();
+  return saveProject(db, document, expectedRevision);
+}
+
+export async function duplicateProject(db: FloorPlanDatabase, id: string): Promise<ProjectRow> {
+  return db.transaction('rw', db.projects, db.assets, async () => {
+    const source = await db.projects.get(id);
+    if (!source) throw new Error(`Project not found: ${id}`);
+    const document = structuredClone(validateProjectDocument(source.document));
+    const now = new Date().toISOString();
+    document.id = createId();
+    document.metadata.name = `${document.metadata.name} copy`;
+    document.metadata.createdAt = now;
+    document.metadata.updatedAt = now;
+
+    const sourceAssets = await db.assets.where('projectId').equals(id).toArray();
+    const assetIds = new Map<string, string>();
+    document.assets = document.assets.map((metadata) => {
+      const newId = createId();
+      assetIds.set(metadata.id, newId);
+      return { ...metadata, id: newId, createdAt: now };
+    });
+    document.backgrounds = document.backgrounds.map((background) => ({
+      ...background,
+      assetId: assetIds.get(background.assetId) ?? background.assetId,
+    }));
+
+    const row = toRow(validateProjectDocument(document), 0);
+    await db.projects.add(row);
+    if (sourceAssets.length > 0) {
+      await db.assets.bulkAdd(sourceAssets.map((asset) => {
+        const newId = assetIds.get(asset.id);
+        if (!newId) throw new Error(`Asset metadata not found: ${asset.id}`);
+        const metadata = document.assets.find((entry) => entry.id === newId);
+        if (!metadata) throw new Error(`Duplicated asset metadata not found: ${newId}`);
+        return { id: newId, projectId: document.id, metadata, blob: asset.blob };
+      }));
+    }
+    return row;
+  });
+}
+
+export async function deleteProject(db: FloorPlanDatabase, id: string): Promise<void> {
+  await db.transaction('rw', db.projects, db.assets, async () => {
+    await db.assets.where('projectId').equals(id).delete();
+    await db.projects.delete(id);
+  });
+}
+
+export async function addImportedProject(
+  db: FloorPlanDatabase,
+  documentInput: ProjectDocument,
+  assetsInput: readonly AssetRow[],
+): Promise<ProjectRow> {
+  const document = validateProjectDocument(documentInput);
+  const metadata = new Map(document.assets.map((asset) => [asset.id, asset]));
+  if (metadata.size !== assetsInput.length) throw new Error('Imported asset rows do not match the project document.');
+  for (const asset of assetsInput) {
+    const expected = metadata.get(asset.id);
+    if (!expected || asset.projectId !== document.id || asset.metadata.id !== asset.id || asset.blob.size !== expected.byteSize || asset.blob.type !== expected.mimeType) {
+      throw new Error('An imported asset row is inconsistent with the project document.');
+    }
+  }
+  const row = toRow(document, 0);
+  return db.transaction('rw', db.projects, db.assets, async () => {
+    await db.projects.add(row);
+    if (assetsInput.length) await db.assets.bulkAdd([...assetsInput]);
+    return row;
+  });
+}
+
+export async function putAsset(db: FloorPlanDatabase, projectId: string, metadata: AssetMetadata, blob: Blob): Promise<void> {
+  const validatedMetadata = assetMetadataSchema.parse(metadata);
+  if (validatedMetadata.byteSize !== blob.size || validatedMetadata.mimeType !== blob.type) throw new Error('Asset metadata does not match the blob');
+  if (!(await db.projects.get(projectId))) throw new Error(`Project not found: ${projectId}`);
+  await db.assets.put({ id: validatedMetadata.id, projectId, metadata: validatedMetadata, blob });
+}
+
+export async function getAssetForProject(db: FloorPlanDatabase, projectId: string, id: string): Promise<AssetRow | undefined> {
+  const row = await db.assets.get(id);
+  if (!row || row.projectId !== projectId) return undefined;
+  const parsedMetadata = assetMetadataSchema.safeParse(row.metadata);
+  if (!parsedMetadata.success || row.id !== id || parsedMetadata.data.id !== id || row.blob.size !== parsedMetadata.data.byteSize || row.blob.type !== parsedMetadata.data.mimeType) {
+    throw new Error(`Stored asset metadata is invalid (${id}).`);
+  }
+  return { ...row, metadata: parsedMetadata.data };
+}
+
+export async function deleteAsset(db: FloorPlanDatabase, projectId: string, id: string): Promise<void> {
+  const asset = await db.assets.get(id);
+  if (asset?.projectId === projectId) await db.assets.delete(id);
+}
+
+export async function getAppSettings(db: FloorPlanDatabase): Promise<AppSettings> {
+  const row = await db.settings.get('app');
+  if (!row) return structuredClone(DEFAULT_APP_SETTINGS);
+  const parsed = appSettingsSchema.safeParse(row.value);
+  return parsed.success ? parsed.data : structuredClone(DEFAULT_APP_SETTINGS);
+}
+
+export async function saveAppSettings(db: FloorPlanDatabase, settings: AppSettings): Promise<void> {
+  await db.settings.put({ key: 'app', value: appSettingsSchema.parse(settings) });
+}

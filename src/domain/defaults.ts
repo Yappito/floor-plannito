@@ -1,0 +1,31 @@
+import type { DisplayUnit, ProjectDocument } from './model';
+
+export const createId = (): string => crypto.randomUUID();
+
+export function createDefaultProject(name = 'Untitled plan', displayUnit: DisplayUnit = 'metric'): ProjectDocument {
+  const now = new Date().toISOString();
+  const layerId = createId();
+
+  return {
+    schemaVersion: 1,
+    id: createId(),
+    metadata: { name, description: '', createdAt: now, updatedAt: now },
+    settings: {
+      displayUnit,
+      grid: { enabled: true, spacing: 0.5, subdivisions: 5 },
+      snap: { enabled: true, grid: true, vertices: true, walls: true, tolerance: 0.12 },
+    },
+    layers: [
+      { id: layerId, levelId: createId(), name: 'Ground floor', elevation: 0, height: 2.7, visible: true, locked: false },
+    ],
+    vertices: [],
+    walls: [],
+    openings: [],
+    items: [],
+    customFurnitureDefinitions: [],
+    labels: [],
+    dimensions: [],
+    backgrounds: [],
+    assets: [],
+  };
+}

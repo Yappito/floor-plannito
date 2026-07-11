@@ -1,0 +1,14 @@
+.git
+.gitignore
+Dockerfile
+README.md
+SECURITY.md
+dist
+node_modules
+npm-debug.log*
+playwright-report
+test-results
+coverage
+*.local
+*.tsbuildinfo
+tests

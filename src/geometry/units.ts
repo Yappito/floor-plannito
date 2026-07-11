@@ -1,0 +1,58 @@
+import type { DisplayUnit } from '../domain/model';
+
+const METRES_PER_FOOT = 0.3048;
+const METRES_PER_INCH = 0.0254;
+
+function parseFraction(value: string): number | null {
+  const parts = value.trim().split(/\s+/);
+  let total = 0;
+  for (const part of parts) {
+    if (/^\d+(?:\.\d+)?$/.test(part)) total += Number(part);
+    else if (/^\d+\/\d+$/.test(part)) {
+      const [numerator, denominator] = part.split('/').map(Number);
+      if (denominator === 0) return null;
+      total += numerator / denominator;
+    } else return null;
+  }
+  return Number.isFinite(total) ? total : null;
+}
+
+export function parseLength(input: string, defaultUnit: DisplayUnit = 'metric'): number | null {
+  const value = input.trim().toLowerCase().replace(/′/g, "'").replace(/[″”]/g, '"');
+  if (!value) return null;
+
+  const metric = value.match(/^([+-]?\d+(?:\.\d+)?)\s*(m|cm|mm)$/);
+  if (metric) {
+    const amount = Number(metric[1]);
+    return amount * (metric[2] === 'm' ? 1 : metric[2] === 'cm' ? 0.01 : 0.001);
+  }
+
+  const imperial = value.match(/^\s*(?:(\d+(?:\.\d+)?)\s*(?:'|ft|feet|foot))?\s*(?:(\d+(?:\.\d+)?(?:\s+\d+\/\d+)?|\d+\/\d+)\s*(?:"|in|inch|inches))?\s*$/);
+  if (imperial && (imperial[1] || imperial[2])) {
+    const feet = imperial[1] ? Number(imperial[1]) : 0;
+    const inches = imperial[2] ? parseFraction(imperial[2]) : 0;
+    if (inches === null) return null;
+    return feet * METRES_PER_FOOT + inches * METRES_PER_INCH;
+  }
+
+  if (!/^[+-]?\d+(?:\.\d+)?$/.test(value)) return null;
+  const amount = Number(value);
+  return defaultUnit === 'metric' ? amount : amount * METRES_PER_FOOT;
+}
+
+const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+
+export function formatLength(metres: number, unit: DisplayUnit, precision = 2): string {
+  if (!Number.isFinite(metres)) throw new RangeError('Length must be finite');
+  if (unit === 'metric') return `${metres.toFixed(precision).replace(/\.?0+$/, '')} m`;
+
+  const sign = metres < 0 ? '−' : '';
+  let totalSixteenths = Math.round((Math.abs(metres) / METRES_PER_INCH) * 16);
+  const feet = Math.floor(totalSixteenths / (12 * 16));
+  totalSixteenths -= feet * 12 * 16;
+  const inches = Math.floor(totalSixteenths / 16);
+  const numerator = totalSixteenths % 16;
+  const divisor = numerator === 0 ? 1 : gcd(numerator, 16);
+  const fraction = numerator === 0 ? '' : ` ${numerator / divisor}/${16 / divisor}`;
+  return `${sign}${feet}' ${inches}${fraction}"`;
+}

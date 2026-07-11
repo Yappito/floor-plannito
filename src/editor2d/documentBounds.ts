@@ -1,0 +1,39 @@
+import type { ProjectDocument } from '../domain/model';
+import { sourceToPlan } from '../geometry/transforms';
+import type { Vec2 } from '../geometry/vector';
+import type { WorldBounds } from './viewport';
+import { conservativeTextCorners } from './textBounds';
+
+function rotatedItemCorners(item: ProjectDocument['items'][number]): Vec2[] {
+  const cosine = Math.cos(item.transform.rotation);
+  const sine = Math.sin(item.transform.rotation);
+  return [
+    [-item.width / 2, -item.depth / 2],
+    [item.width / 2, -item.depth / 2],
+    [item.width / 2, item.depth / 2],
+    [-item.width / 2, item.depth / 2],
+  ].map(([x, y]) => ({
+    x: item.transform.x + x * cosine - y * sine,
+    y: item.transform.y + x * sine + y * cosine,
+  }));
+}
+
+export function boundsForDocument(document: ProjectDocument): WorldBounds {
+  const points: Vec2[] = document.vertices.map((vertex) => ({ x: vertex.x, y: vertex.y }));
+  document.items.forEach((item) => points.push(...rotatedItemCorners(item)));
+  document.labels.forEach((label) => points.push(...conservativeTextCorners({ text: label.text, position: label.position, rotation: label.rotation, fontSize: label.fontSize })));
+  document.dimensions.forEach((dimension) => points.push(dimension.start, dimension.end));
+  document.backgrounds.forEach((background) => {
+    points.push(...[
+      { x: 0, y: 0 },
+      { x: background.pixelWidth, y: 0 },
+      { x: background.pixelWidth, y: background.pixelHeight },
+      { x: 0, y: background.pixelHeight },
+    ].map((point) => sourceToPlan(point, background)));
+  });
+  if (!points.length) return { minX: -5, minY: -3, maxX: 5, maxY: 3 };
+  return points.reduce<WorldBounds>((bounds, point) => ({
+    minX: Math.min(bounds.minX, point.x), minY: Math.min(bounds.minY, point.y),
+    maxX: Math.max(bounds.maxX, point.x), maxY: Math.max(bounds.maxY, point.y),
+  }), { minX: points[0].x, minY: points[0].y, maxX: points[0].x, maxY: points[0].y });
+}

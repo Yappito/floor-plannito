@@ -1,0 +1,186 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { DisplayUnit } from '../domain/model';
+import {
+  createProject,
+  deleteProject,
+  duplicateProject,
+  listProjects,
+  loadProject,
+  renameProject,
+  type FloorPlanDatabase,
+  type ProjectRow,
+  type ProjectSummary,
+} from '../persistence/database';
+import { PrivacyNotice } from '../ui/PrivacyNotice';
+import { createProjectArchive, importProjectArchive } from '../portable/projectArchive';
+import { downloadBlob, sanitizeDownloadName } from '../exports/download';
+import { getStorageEstimate, requestPersistentStorage, type StorageEstimate } from '../persistence/storage';
+import { GuidedTour, type GuidedTourStep } from '../ui/GuidedTour';
+
+interface ProjectHomeProps {
+  db: FloorPlanDatabase;
+  displayName: string | null;
+  displayUnit: DisplayUnit;
+  showTour: boolean;
+  onTourComplete: () => Promise<void>;
+  onOpen: (project: ProjectRow) => void;
+}
+
+const formatDate = (date: string) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(date));
+
+const HOME_TOUR_STEPS: GuidedTourStep[] = [
+  { dataTour: 'home-project-actions', title: 'Start with a plan', body: 'Create a new project or restore an exported .floorplannito project file.', placement: 'bottom' },
+  { dataTour: 'home-local-storage', title: 'Private, browser-local storage', body: 'Plans stay in this browser. This status shows how much local storage is available.', placement: 'bottom' },
+  { dataTour: 'home-project-backups', title: 'Keep exported backups', body: 'Open project cards here and export a backup after important changes. Clearing browser data can remove local plans.', placement: 'top' },
+];
+
+export function ProjectHome({ db, displayName, displayUnit, showTour, onTourComplete, onOpen }: ProjectHomeProps) {
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [storage, setStorage] = useState<StorageEstimate | null>(null);
+  const [replayTour, setReplayTour] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      setProjects(await listProjects(db));
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not read local projects.');
+    } finally {
+      setLoading(false);
+    }
+  }, [db]);
+
+  useEffect(() => { void refresh(); void getStorageEstimate().then(setStorage).catch(() => setStorage(null)); }, [refresh]);
+
+  const run = async (operation: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await operation();
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The local operation failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const create = () => run(async () => {
+    const row = await createProject(db, 'Untitled plan', displayUnit);
+    onOpen(row);
+  });
+
+  const open = (project: ProjectSummary) => run(async () => {
+    const row = await loadProject(db, project.id);
+    if (!row) throw new Error('Project no longer exists.');
+    onOpen(row);
+  });
+
+  const rename = (project: ProjectSummary) => {
+    const name = window.prompt('Project name', project.name)?.trim();
+    if (!name || name === project.name) return;
+    void run(async () => { await renameProject(db, project.id, name, project.persistedRevision); });
+  };
+
+  const remove = (project: ProjectSummary) => {
+    if (!window.confirm(`Delete “${project.name}” and its local assets? This cannot be undone.`)) return;
+    void run(async () => { await deleteProject(db, project.id); });
+  };
+
+  const openFile = (file: File) => run(async () => {
+    setProgress('Validating and restoring the project locally…');
+    const row = await importProjectArchive(db, file);
+    setProgress('Project restored as an independent local copy.');
+    try { await requestPersistentStorage(); } catch { setProgress('Project restored. The browser did not grant persistent storage; keep an exported backup.'); }
+    onOpen(row);
+  });
+
+  const exportBackup = (project: ProjectSummary) => run(async () => {
+    setProgress(`Preparing “${project.name}” locally…`);
+    const row = await loadProject(db, project.id);
+    if (!row) throw new Error('Project no longer exists.');
+    downloadBlob(await createProjectArchive(db, row.document), `${sanitizeDownloadName(row.name)}.floorplannito`);
+    setProgress('Backup downloaded.');
+  });
+
+  const formatBytes = (bytes: number | null) => bytes === null ? 'Unavailable' : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+
+  return (
+    <main className="home-shell">
+      <header className="topbar">
+        <a className="brand" href="/" aria-label="Floor Plannito home">
+          <span className="brand-mark" aria-hidden="true"><i /><i /></span>
+          <span>Floor <strong>Plannito</strong></span>
+        </a>
+        <div className="home-header-actions">
+          <button className="top-action" onClick={() => setReplayTour(true)}>Show tour</button>
+          <div className="profile-chip" title="Stored only in this browser">
+            <span aria-hidden="true">{displayName?.charAt(0).toUpperCase() || 'L'}</span>
+            <div><strong>{displayName || 'Local profile'}</strong><small>On this device</small></div>
+          </div>
+        </div>
+      </header>
+
+      <section className="hero-row">
+        <div>
+          <div className="eyebrow">Your project library</div>
+          <h1>{displayName ? `Welcome back, ${displayName}` : 'Shape a space that works.'}</h1>
+          <p>Create measured floor plans in a focused workspace. Everything remains locally stored in your browser.</p>
+        </div>
+        <div className="hero-actions" data-tour="home-project-actions" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const file = event.dataTransfer.files[0]; if (file && !busy) void openFile(file); }}><button className="button button--primary button--new" disabled={busy} onClick={() => void create()}><span aria-hidden="true">＋</span> New project</button><label className={`button button--secondary file-button ${busy ? 'is-disabled' : ''}`} title="Choose or drop a .floorplannito file">Open project file<input type="file" accept=".floorplannito,application/vnd.floor-plannito+zip" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) void openFile(file); event.currentTarget.value = ''; }} /></label></div>
+      </section>
+
+      <div data-tour="home-local-storage">
+        <PrivacyNotice compact />
+        <div className="storage-status" role="status"><strong>Browser storage</strong><span>{storage ? `${formatBytes(storage.usage)} used${storage.quota === null ? '' : ` of ${formatBytes(storage.quota)}`} · ${storage.persisted === true ? 'Persistent storage granted' : storage.persisted === false ? 'Persistence not guaranteed' : 'Persistence status unavailable'}` : 'Storage estimate unavailable'}</span></div>
+      </div>
+
+      <section className="projects-section" data-tour="home-project-backups" aria-labelledby="projects-title">
+        <div className="section-heading">
+          <h2 id="projects-title">Projects</h2>
+          <span>{projects.length} {projects.length === 1 ? 'plan' : 'plans'}</span>
+        </div>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        {progress && !error && <p className="import-progress" role="status">{progress}</p>}
+        {loading ? <p className="empty-state">Reading this browser’s project library…</p> : projects.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-state__drawing" aria-hidden="true"><span /><span /><span /></div>
+            <h3>No plans here yet</h3>
+            <p>Start with a blank ground floor. You can add more levels and measurements in the planner.</p>
+            <button className="button button--secondary" disabled={busy} onClick={() => void create()}>Create your first project</button>
+          </div>
+        ) : (
+          <div className="project-grid">
+            {projects.map((project) => (
+              <article className="project-card" key={project.id}>
+                <button className="project-card__preview" onClick={() => void open(project)} disabled={busy} aria-label={`Open ${project.name}`}>
+                  <span className="mini-plan" aria-hidden="true"><i /><i /><i /><i /></span>
+                </button>
+                <div className="project-card__body">
+                  <button className="project-title" onClick={() => void open(project)} disabled={busy}>{project.name}</button>
+                  <p>Updated {formatDate(project.updatedAt)}</p>
+                  <div className="card-actions">
+                    <button onClick={() => rename(project)} disabled={busy}>Rename</button>
+                    <button onClick={() => void run(async () => { await duplicateProject(db, project.id); })} disabled={busy}>Duplicate</button>
+                    <button onClick={() => void exportBackup(project)} disabled={busy}>Export backup</button>
+                    <button className="danger-link" onClick={() => remove(project)} disabled={busy}>Delete</button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <aside className="backup-warning">
+        <div aria-hidden="true">!</div>
+        <p><strong>Exports are your backups.</strong> Clearing site data, resetting this browser, or losing this device can remove local plans. Download a project backup after important changes.</p>
+      </aside>
+      {(showTour || replayTour) && <GuidedTour ariaLabel="Project library tour" steps={HOME_TOUR_STEPS} onComplete={() => { setReplayTour(false); void onTourComplete().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'The tour preference could not be saved.')); }} />}
+    </main>
+  );
+}

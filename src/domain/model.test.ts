@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest';
+import { createDefaultProject, createId } from './defaults';
+import { ORIGINAL_CATALOG } from './catalog';
+import { PROJECT_COLLECTION_LIMITS, assertProjectCollectionLimits, projectDocumentSchema, validateProjectDocument } from './model';
+
+describe('project V1 model', () => {
+  it('creates a valid, JSON-only project with level-aware defaults', () => {
+    const document = createDefaultProject('Studio', 'imperial');
+    expect(validateProjectDocument(JSON.parse(JSON.stringify(document)))).toEqual(document);
+    expect(document.layers[0]).toMatchObject({ elevation: 0, height: 2.7 });
+    expect(document.layers[0].levelId).not.toBe(document.layers[0].id);
+    expect(document.settings.displayUnit).toBe('imperial');
+  });
+
+  it('rejects missing and cross-layer references', () => {
+    const document = createDefaultProject();
+    document.vertices.push({ id: createId(), layerId: createId(), x: 0, y: 0 });
+    const result = projectDocumentSchema.safeParse(document);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.some((issue) => issue.message.includes('Missing layer reference'))).toBe(true);
+  });
+
+  it('requires every collection at the validation boundary', () => {
+    const document = createDefaultProject() as Record<string, unknown>;
+    delete document.customFurnitureDefinitions;
+    expect(() => validateProjectDocument(document)).toThrow(/collections/);
+  });
+
+  it('rejects IDs duplicated across entity collections and layers', () => {
+    const document = createDefaultProject();
+    document.labels.push({ id: document.layers[0].id, layerId: document.layers[0].id, text: 'collision', position: { x: 0, y: 0 }, rotation: 0, fontSize: .2 });
+    const result = projectDocumentSchema.safeParse(document);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.some((issue) => issue.message.includes('Duplicate global ID'))).toBe(true);
+  });
+
+  it('rejects custom items whose definition does not exist', () => {
+    const document = createDefaultProject();
+    document.items.push({
+      id: createId(), layerId: document.layers[0].id, category: 'custom', catalogItemId: null, customItemId: createId(),
+      transform: { x: 0, y: 0, elevation: 0, rotation: 0 }, width: 1, depth: 1, height: 1,
+    });
+    const result = projectDocumentSchema.safeParse(document);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.some((issue) => issue.message.includes('missing custom furniture definition'))).toBe(true);
+  });
+
+  it('rejects excessive entity collections and unsupported asset MIME values', () => {
+    const document = createDefaultProject(); const assetId = createId();
+    document.assets.push({ id: assetId, fileName: 'plan.png', mimeType: 'image/png', byteSize: 33, createdAt: new Date().toISOString() });
+    document.backgrounds = Array.from({ length: PROJECT_COLLECTION_LIMITS.backgrounds + 1 }, () => ({
+      id: createId(), layerId: document.layers[0].id, assetId, kind: 'image' as const, pageNumber: null, pixelWidth: 10, pixelHeight: 10,
+      opacity: .5, transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, metresPerPixel: .01,
+    }));
+    expect(projectDocumentSchema.safeParse(document).success).toBe(false);
+    document.backgrounds = [];
+    (document.assets[0] as { mimeType: string }).mimeType = 'text/html';
+    expect(projectDocumentSchema.safeParse(document).success).toBe(false);
+  });
+
+  it('rejects oversized raw arrays without visiting their elements', () => {
+    const document = createDefaultProject();
+    const oversized = new Proxy(new Array(PROJECT_COLLECTION_LIMITS.vertices + 1), {
+      get(target, property, receiver) {
+        if (typeof property === 'string' && /^\d+$/.test(property)) throw new Error('element accessed');
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    (document as unknown as { vertices: unknown[] }).vertices = oversized;
+    expect(() => assertProjectCollectionLimits(document)).toThrow(/vertices limit/);
+    expect(() => validateProjectDocument(document)).toThrow(/vertices limit/);
+  });
+
+  it('rejects an excessive aggregate count before element parsing', () => {
+    const document = createDefaultProject();
+    const untouched = new Proxy(new Array(PROJECT_COLLECTION_LIMITS.vertices), {
+      get(target, property, receiver) {
+        if (typeof property === 'string' && /^\d+$/.test(property)) throw new Error('element accessed');
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    (document as unknown as Record<string, unknown>).vertices = untouched;
+    document.walls = new Array(PROJECT_COLLECTION_LIMITS.walls);
+    document.openings = new Array(PROJECT_COLLECTION_LIMITS.openings);
+    document.items = new Array(PROJECT_COLLECTION_LIMITS.items);
+    document.customFurnitureDefinitions = new Array(PROJECT_COLLECTION_LIMITS.customFurnitureDefinitions);
+    document.labels = new Array(PROJECT_COLLECTION_LIMITS.labels);
+    document.dimensions = new Array(PROJECT_COLLECTION_LIMITS.dimensions);
+    expect(() => validateProjectDocument(document)).toThrow(/total entity limit/);
+  });
+
+  it('validates many wall openings and still detects overlap by wall', () => {
+    const document = createDefaultProject(); const layerId = document.layers[0].id;
+    for (let index = 0; index < 1_000; index += 1) {
+      const startVertexId = createId(); const endVertexId = createId(); const wallId = createId();
+      document.vertices.push({ id: startVertexId, layerId, x: 0, y: index }, { id: endVertexId, layerId, x: 10, y: index });
+      document.walls.push({ id: wallId, layerId, startVertexId, endVertexId, thickness: .2, height: 2.7 });
+      document.openings.push({ id: createId(), layerId, wallId, kind: 'window', offset: 2, width: 1, sillHeight: 1, height: 1 });
+    }
+    expect(projectDocumentSchema.safeParse(document).success).toBe(true);
+    document.openings.push({ id: createId(), layerId, wallId: document.walls.at(-1)!.id, kind: 'door', offset: 2.5, width: 1, sillHeight: 0, height: 2 });
+    const result = projectDocumentSchema.safeParse(document);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.some((issue) => issue.message.includes('overlap'))).toBe(true);
+  });
+
+  it('ships the required original catalog categories without treating openings as furniture', () => {
+    const categories = new Set(ORIGINAL_CATALOG.map((item) => item.category));
+    for (const category of ['desk', 'chair', 'table', 'sofa', 'bed', 'storage', 'shelf', 'kitchen', 'appliance', 'bath', 'plant', 'stairs']) {
+      expect(categories.has(category as never)).toBe(true);
+    }
+    expect(categories.has('custom')).toBe(false);
+  });
+});

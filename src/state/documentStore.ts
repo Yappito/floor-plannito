@@ -1,0 +1,224 @@
+import { applyPatches, enablePatches, produceWithPatches, type Draft, type Patch } from 'immer';
+import { createStore, type StoreApi } from 'zustand/vanilla';
+import type {
+  Background,
+  Dimension,
+  Label,
+  Layer,
+  Opening,
+  PlanItem,
+  ProjectDocument,
+  Vertex,
+  Wall,
+} from '../domain/model';
+import { validateProjectDocument } from '../domain/model';
+import { assertLockedLayerEntitiesUnchanged } from '../domain/entityEditability';
+
+enablePatches();
+
+export type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error' | 'conflict';
+
+type SettingsChanges = {
+  displayUnit?: ProjectDocument['settings']['displayUnit'];
+  grid?: Partial<ProjectDocument['settings']['grid']>;
+  snap?: Partial<ProjectDocument['settings']['snap']>;
+};
+
+interface HistoryItem {
+  name: string;
+  forward: Patch[];
+  inverse: Patch[];
+}
+
+type Annotation = { kind: 'label'; value: Label } | { kind: 'dimension'; value: Dimension };
+
+export interface DocumentState {
+  document: ProjectDocument;
+  undoStack: HistoryItem[];
+  redoStack: HistoryItem[];
+  saveStatus: SaveStatus;
+  saveError: string | null;
+  persistedRevision: number;
+  execute: (name: string, recipe: (document: Draft<ProjectDocument>) => void) => void;
+  undo: () => void;
+  redo: () => void;
+  markSaving: () => void;
+  markSaved: (persistedRevision: number) => void;
+  markSaveError: (error: unknown, conflict?: boolean) => void;
+  addWall: (wall: Wall, vertices?: Vertex[]) => void;
+  updateWall: (id: string, changes: Partial<Omit<Wall, 'id'>>) => void;
+  deleteWall: (id: string) => void;
+  addOpening: (opening: Opening) => void;
+  updateOpening: (id: string, changes: Partial<Omit<Opening, 'id'>>) => void;
+  deleteOpening: (id: string) => void;
+  addItem: (item: PlanItem) => void;
+  updateItem: (id: string, changes: Partial<Omit<PlanItem, 'id'>>) => void;
+  deleteItem: (id: string) => void;
+  addAnnotation: (annotation: Annotation) => void;
+  updateAnnotation: (kind: Annotation['kind'], id: string, changes: Partial<Omit<Label, 'id'>> | Partial<Omit<Dimension, 'id'>>) => void;
+  deleteAnnotation: (kind: Annotation['kind'], id: string) => void;
+  addBackground: (background: Background) => void;
+  updateBackground: (id: string, changes: Partial<Omit<Background, 'id'>>) => void;
+  deleteBackground: (id: string) => void;
+  addLayer: (layer: Layer) => void;
+  updateLayer: (id: string, changes: Partial<Omit<Layer, 'id'>>) => void;
+  deleteLayer: (id: string) => void;
+  updateSettings: (changes: SettingsChanges) => void;
+}
+
+const MAX_HISTORY = 100;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Unable to save the project';
+}
+
+function removeOrphanVertices(document: Draft<ProjectDocument>, candidates: readonly string[]): void {
+  const used = new Set(document.walls.flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
+  const candidateSet = new Set(candidates);
+  document.vertices = document.vertices.filter((vertex) => !candidateSet.has(vertex.id) || used.has(vertex.id));
+}
+
+export function createDocumentStore(document: ProjectDocument, persistedRevision = 0): StoreApi<DocumentState> {
+  return createStore<DocumentState>((set, get) => {
+    const executeCommand = (name: string, recipe: (document: Draft<ProjectDocument>) => void, allowLockedLayerDeletion = false) => {
+      const current = get();
+      const [nextDocument, forward, inverse] = produceWithPatches(current.document, (draft) => {
+        recipe(draft);
+        draft.metadata.updatedAt = new Date().toISOString();
+      });
+      if (forward.length === 0) return;
+      if (!allowLockedLayerDeletion) assertLockedLayerEntitiesUnchanged(current.document, nextDocument);
+      validateProjectDocument(nextDocument);
+      set({
+        document: nextDocument,
+        undoStack: [...current.undoStack, { name, forward, inverse }].slice(-MAX_HISTORY),
+        redoStack: [],
+        saveStatus: 'dirty',
+        saveError: null,
+      });
+    };
+
+    return ({
+    document,
+    undoStack: [],
+    redoStack: [],
+    saveStatus: 'saved',
+    saveError: null,
+    persistedRevision,
+    execute: (name, recipe) => executeCommand(name, recipe),
+    undo: () => {
+      const current = get();
+      const item = current.undoStack.at(-1);
+      if (!item) return;
+      set({
+        document: applyPatches(current.document, item.inverse),
+        undoStack: current.undoStack.slice(0, -1),
+        redoStack: [...current.redoStack, item],
+        saveStatus: 'dirty',
+        saveError: null,
+      });
+    },
+    redo: () => {
+      const current = get();
+      const item = current.redoStack.at(-1);
+      if (!item) return;
+      set({
+        document: applyPatches(current.document, item.forward),
+        undoStack: [...current.undoStack, item].slice(-MAX_HISTORY),
+        redoStack: current.redoStack.slice(0, -1),
+        saveStatus: 'dirty',
+        saveError: null,
+      });
+    },
+    markSaving: () => set({ saveStatus: 'saving', saveError: null }),
+    markSaved: (revision) => set({ saveStatus: 'saved', saveError: null, persistedRevision: revision }),
+    markSaveError: (error, conflict = false) => set({ saveStatus: conflict ? 'conflict' : 'error', saveError: errorMessage(error) }),
+    addWall: (wall, vertices = []) => get().execute('Add wall', (draft) => {
+      draft.vertices.push(...vertices);
+      draft.walls.push(wall);
+    }),
+    updateWall: (id, changes) => get().execute('Update wall', (draft) => {
+      const wall = draft.walls.find((entry) => entry.id === id);
+      if (!wall) throw new Error(`Wall not found: ${id}`);
+      Object.assign(wall, changes);
+    }),
+    deleteWall: (id) => get().execute('Delete wall', (draft) => {
+      const wall = draft.walls.find((entry) => entry.id === id);
+      if (!wall) throw new Error(`Wall not found: ${id}`);
+      draft.walls = draft.walls.filter((entry) => entry.id !== id);
+      draft.openings = draft.openings.filter((opening) => opening.wallId !== id);
+      removeOrphanVertices(draft, [wall.startVertexId, wall.endVertexId]);
+    }),
+    addOpening: (opening) => get().execute('Add opening', (draft) => { draft.openings.push(opening); }),
+    updateOpening: (id, changes) => get().execute('Update opening', (draft) => {
+      const opening = draft.openings.find((entry) => entry.id === id);
+      if (!opening) throw new Error(`Opening not found: ${id}`);
+      Object.assign(opening, changes);
+    }),
+    deleteOpening: (id) => get().execute('Delete opening', (draft) => {
+      if (!draft.openings.some((entry) => entry.id === id)) throw new Error(`Opening not found: ${id}`);
+      draft.openings = draft.openings.filter((entry) => entry.id !== id);
+    }),
+    addItem: (item) => get().execute('Add item', (draft) => { draft.items.push(item); }),
+    updateItem: (id, changes) => get().execute('Update item', (draft) => {
+      const item = draft.items.find((entry) => entry.id === id);
+      if (!item) throw new Error(`Item not found: ${id}`);
+      Object.assign(item, changes);
+    }),
+    deleteItem: (id) => get().execute('Delete item', (draft) => {
+      if (!draft.items.some((entry) => entry.id === id)) throw new Error(`Item not found: ${id}`);
+      draft.items = draft.items.filter((entry) => entry.id !== id);
+    }),
+    addAnnotation: (annotation) => get().execute('Add annotation', (draft) => {
+      if (annotation.kind === 'label') draft.labels.push(annotation.value);
+      else draft.dimensions.push(annotation.value);
+    }),
+    updateAnnotation: (kind, id, changes) => get().execute('Update annotation', (draft) => {
+      const entries = kind === 'label' ? draft.labels : draft.dimensions;
+      const annotation = entries.find((entry) => entry.id === id);
+      if (!annotation) throw new Error(`Annotation not found: ${id}`);
+      Object.assign(annotation, changes);
+    }),
+    deleteAnnotation: (kind, id) => get().execute('Delete annotation', (draft) => {
+      const exists = kind === 'label' ? draft.labels.some((entry) => entry.id === id) : draft.dimensions.some((entry) => entry.id === id);
+      if (!exists) throw new Error(`Annotation not found: ${id}`);
+      if (kind === 'label') draft.labels = draft.labels.filter((entry) => entry.id !== id);
+      else draft.dimensions = draft.dimensions.filter((entry) => entry.id !== id);
+    }),
+    addBackground: (background) => get().execute('Add background', (draft) => { draft.backgrounds.push(background); }),
+    updateBackground: (id, changes) => get().execute('Update background', (draft) => {
+      const background = draft.backgrounds.find((entry) => entry.id === id);
+      if (!background) throw new Error(`Background not found: ${id}`);
+      Object.assign(background, changes);
+    }),
+    deleteBackground: (id) => get().execute('Delete background', (draft) => {
+      if (!draft.backgrounds.some((entry) => entry.id === id)) throw new Error(`Background not found: ${id}`);
+      draft.backgrounds = draft.backgrounds.filter((entry) => entry.id !== id);
+    }),
+    addLayer: (layer) => get().execute('Add layer', (draft) => { draft.layers.push(layer); }),
+    updateLayer: (id, changes) => get().execute('Update layer', (draft) => {
+      const layer = draft.layers.find((entry) => entry.id === id);
+      if (!layer) throw new Error(`Layer not found: ${id}`);
+      Object.assign(layer, changes);
+    }),
+    deleteLayer: (id) => executeCommand('Delete layer', (draft) => {
+      if (draft.layers.length === 1) throw new Error('A project must keep at least one layer');
+      if (!draft.layers.some((entry) => entry.id === id)) throw new Error(`Layer not found: ${id}`);
+      const walls = new Set(draft.walls.filter((wall) => wall.layerId === id).map((wall) => wall.id));
+      draft.layers = draft.layers.filter((entry) => entry.id !== id);
+      draft.vertices = draft.vertices.filter((entry) => entry.layerId !== id);
+      draft.walls = draft.walls.filter((entry) => entry.layerId !== id);
+      draft.openings = draft.openings.filter((entry) => !walls.has(entry.wallId) && entry.layerId !== id);
+      draft.items = draft.items.filter((entry) => entry.layerId !== id);
+      draft.labels = draft.labels.filter((entry) => entry.layerId !== id);
+      draft.dimensions = draft.dimensions.filter((entry) => entry.layerId !== id);
+      draft.backgrounds = draft.backgrounds.filter((entry) => entry.layerId !== id);
+    }, true),
+    updateSettings: (changes) => get().execute('Update project settings', (draft) => {
+      if (changes.displayUnit !== undefined) draft.settings.displayUnit = changes.displayUnit;
+      if (changes.grid) Object.assign(draft.settings.grid, changes.grid);
+      if (changes.snap) Object.assign(draft.settings.snap, changes.snap);
+    }),
+    });
+  });
+}
