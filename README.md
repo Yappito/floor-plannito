@@ -5,7 +5,7 @@ Floor Plannito is a browser-local floor-planning workspace. It creates measured 
 ## Features
 
 - Optional local profile with metric or imperial display units; there are no accounts or passwords.
-- Straight-wall drawing with snapping, doors, windows, dimensions, labels, multiple floor layers, and editable properties.
+- Straight-wall drawing with snapping, doors with four-way hinge/swing editing, windows, dimensions, labels, multiple floor layers, and editable properties.
 - Original primitive furniture catalog plus custom dimensioned furniture.
 - Local PNG, JPEG, WebP, and PDF background import, followed by two-point scale calibration.
 - 2D SVG editing and a read-only Three.js 3D preview with active/all-level and automatic cutaway controls.
@@ -56,7 +56,7 @@ Inputs:
 
 Outputs:
 
-- `.floorplannito`: versioned STORE-only ZIP containing `manifest.json`, `project.json`, and referenced raster assets with SHA-256 integrity values. Every entry uses ZIP method 0; compressed entries and data descriptors are rejected during import.
+- `.floorplannito`: archive format version 1, a STORE-only ZIP containing `manifest.json`, `project.json`, and referenced raster assets with SHA-256 integrity values. Exports contain project document schema v2; format-version-1 imports accept schema-v1 or schema-v2 project documents and migrate schema v1 to v2. Every entry uses ZIP method 0; compressed entries and data descriptors are rejected during import.
 - SVG: clean vector plan output, optionally including local raster backgrounds.
 - PNG: rasterized plan at 1×, 2×, or 4× with white or transparent background.
 
@@ -126,10 +126,10 @@ The supplied CSP permits same-origin scripts/styles, local/blob PDF workers, and
 ## Architecture and persistence
 
 - React and Zustand/Immer provide the application shell, document state, undo/redo, and editor state.
-- Dexie stores the optional profile/settings, versioned project documents, and raster asset blobs in IndexedDB. Autosave uses persisted revisions to detect conflicting writes from another tab.
+- Dexie schema version 1 stores the optional profile/settings, project documents, and raster asset blobs in IndexedDB. Current project documents use schema v2. Schema-v1 rows migrate in memory when loaded and are written as schema v2 only on the next normal save, so migration does not create a hidden revision. Autosave uses persisted revisions to detect conflicting writes from another tab.
 - The SVG editor owns wall/furniture/annotation interaction and calibration. Geometry utilities derive wall blocks and simple closed rooms.
 - `pdfjs-dist` and its bundled local worker render PDF pages; Three.js is loaded as a lazy same-origin chunk for 3D; `fflate` writes STORE-only project ZIP archives.
-- A `.floorplannito` format-version-1 archive contains strict JSON schemas and only referenced PNG/JPEG/WebP assets in ZIP method-0 entries. Import validates paths, local and central entry metadata, counts/sizes, schema references, complete raster structure, MIME signatures, and asset hashes without inflating entries, then creates an independent project with new IDs.
+- A `.floorplannito` archive format version 1 contains strict JSON schemas and only referenced PNG/JPEG/WebP assets in ZIP method-0 entries. Archive format, project document schema, and Dexie schema versions are independent. Import accepts project document schema v1 or v2, migrates v1 to v2, validates paths, local and central entry metadata, counts/sizes, schema references, complete raster structure, MIME signatures, and asset hashes without inflating entries, then creates an independent schema-v2 project with new IDs. Export writes project document schema v2 while retaining archive format version 1.
 
 The server never receives project data because it only serves static files. Backup/restore is therefore explicit: export a project archive, preserve it independently, then use **Open project file** on the library screen to restore a new local copy.
 

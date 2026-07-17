@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultProject, createId } from './defaults';
 import { ORIGINAL_CATALOG } from './catalog';
-import { PROJECT_COLLECTION_LIMITS, assertProjectCollectionLimits, projectDocumentSchema, validateProjectDocument } from './model';
+import { CURRENT_PROJECT_SCHEMA_VERSION, PROJECT_COLLECTION_LIMITS, assertProjectCollectionLimits, projectDocumentSchema, validateProjectDocument, validateProjectDocumentV1 } from './model';
 
-describe('project V1 model', () => {
+describe('project V2 model', () => {
   it('creates a valid, JSON-only project with level-aware defaults', () => {
     const document = createDefaultProject('Studio', 'imperial');
     expect(validateProjectDocument(JSON.parse(JSON.stringify(document)))).toEqual(document);
+    expect(document.schemaVersion).toBe(CURRENT_PROJECT_SCHEMA_VERSION);
     expect(document.layers[0]).toMatchObject({ elevation: 0, height: 2.7 });
     expect(document.layers[0].levelId).not.toBe(document.layers[0].id);
     expect(document.settings.displayUnit).toBe('imperial');
@@ -24,6 +25,36 @@ describe('project V1 model', () => {
     const document = createDefaultProject() as Record<string, unknown>;
     delete document.customFurnitureDefinitions;
     expect(() => validateProjectDocument(document)).toThrow(/collections/);
+  });
+
+  it('keeps V1 and V2 opening shapes independently strict', () => {
+    const document = createDefaultProject(); const layerId = document.layers[0].id;
+    const startVertexId = createId(); const endVertexId = createId(); const wallId = createId();
+    document.vertices.push({ id: startVertexId, layerId, x: 0, y: 0 }, { id: endVertexId, layerId, x: 4, y: 0 });
+    document.walls.push({ id: wallId, layerId, startVertexId, endVertexId, thickness: .2, height: 2.7 });
+    const door = { id: createId(), layerId, wallId, kind: 'door' as const, offset: 1, width: .9, sillHeight: 0, height: 2.1, hingeSide: 'start' as const, swingSide: 'positive' as const };
+    document.openings.push(door);
+    expect(validateProjectDocument(document)).toEqual(document);
+
+    const legacy = structuredClone(document) as unknown as Record<string, unknown>;
+    legacy.schemaVersion = 1;
+    delete (legacy.openings as Record<string, unknown>[])[0].hingeSide;
+    delete (legacy.openings as Record<string, unknown>[])[0].swingSide;
+    expect(validateProjectDocumentV1(legacy)).toEqual(legacy);
+    (legacy.openings as Record<string, unknown>[])[0].hingeSide = 'start';
+    expect(() => validateProjectDocumentV1(legacy)).toThrow();
+
+    const missingDoorOrientation = structuredClone(document) as unknown as Record<string, unknown>;
+    delete (missingDoorOrientation.openings as Record<string, unknown>[])[0].hingeSide;
+    expect(() => validateProjectDocument(missingDoorOrientation)).toThrow();
+
+    const windowWithOrientation = structuredClone(document) as unknown as Record<string, unknown>;
+    Object.assign((windowWithOrientation.openings as Record<string, unknown>[])[0], { kind: 'window', sillHeight: 1 });
+    expect(() => validateProjectDocument(windowWithOrientation)).toThrow();
+
+    const unknownProjectKey = structuredClone(document) as unknown as Record<string, unknown>;
+    unknownProjectKey.unexpected = true;
+    expect(() => validateProjectDocument(unknownProjectKey)).toThrow();
   });
 
   it('rejects IDs duplicated across entity collections and layers', () => {
@@ -98,7 +129,7 @@ describe('project V1 model', () => {
       document.openings.push({ id: createId(), layerId, wallId, kind: 'window', offset: 2, width: 1, sillHeight: 1, height: 1 });
     }
     expect(projectDocumentSchema.safeParse(document).success).toBe(true);
-    document.openings.push({ id: createId(), layerId, wallId: document.walls.at(-1)!.id, kind: 'door', offset: 2.5, width: 1, sillHeight: 0, height: 2 });
+    document.openings.push({ id: createId(), layerId, wallId: document.walls.at(-1)!.id, kind: 'door', offset: 2.5, width: 1, sillHeight: 0, height: 2, hingeSide: 'start', swingSide: 'positive' });
     const result = projectDocumentSchema.safeParse(document);
     expect(result.success).toBe(false);
     expect(result.error?.issues.some((issue) => issue.message.includes('overlap'))).toBe(true);

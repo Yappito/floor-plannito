@@ -1,6 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie';
 import { z } from 'zod';
 import { createDefaultProject, createId } from '../domain/defaults';
+import { migrateProjectDocument } from '../domain/migrations';
 import { assetMetadataSchema, displayUnitSchema, validateProjectDocument, type AssetMetadata, type ProjectDocument } from '../domain/model';
 
 export interface ProjectRow {
@@ -108,7 +109,7 @@ export async function listProjects(db: FloorPlanDatabase): Promise<ProjectSummar
 export async function loadProject(db: FloorPlanDatabase, id: string): Promise<ProjectRow | undefined> {
   const row = await db.projects.get(id);
   if (!row) return undefined;
-  return { ...row, document: validateProjectDocument(row.document) };
+  return { ...row, document: migrateProjectDocument(row.document) };
 }
 
 export async function saveProject(
@@ -147,7 +148,7 @@ export async function duplicateProject(db: FloorPlanDatabase, id: string): Promi
   return db.transaction('rw', db.projects, db.assets, async () => {
     const source = await db.projects.get(id);
     if (!source) throw new Error(`Project not found: ${id}`);
-    const document = structuredClone(validateProjectDocument(source.document));
+    const document = structuredClone(migrateProjectDocument(source.document));
     const now = new Date().toISOString();
     document.id = createId();
     document.metadata.name = `${document.metadata.name} copy`;

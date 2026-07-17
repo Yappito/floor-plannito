@@ -35,6 +35,10 @@ async function fixture() {
   const blob = new Blob([pngBytes], { type: 'image/png' });
   const metadata = { id: assetId, fileName: 'background.png', mimeType: 'image/png' as const, byteSize: blob.size, createdAt: new Date().toISOString() };
   row.document.assets.push(metadata); row.document.backgrounds.push({ id: createId(), layerId: row.document.layers[0].id, assetId, kind: 'image', pageNumber: null, pixelWidth: 10, pixelHeight: 10, opacity: .5, transform: { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }, metresPerPixel: .01 });
+  const layerId = row.document.layers[0].id; const startVertexId = createId(); const endVertexId = createId(); const wallId = createId();
+  row.document.vertices.push({ id: startVertexId, layerId, x: 0, y: 0 }, { id: endVertexId, layerId, x: 4, y: 0 });
+  row.document.walls.push({ id: wallId, layerId, startVertexId, endVertexId, thickness: .2, height: 2.7 });
+  row.document.openings.push({ id: createId(), layerId, wallId, kind: 'door', offset: 1, width: .9, sillHeight: 0, height: 2.1, hingeSide: 'end', swingSide: 'negative' });
   await saveProject(db, row.document, 0); await putAsset(db, row.id, metadata, blob);
   return { db, row, archive: await createProjectArchive(db, row.document) };
 }
@@ -95,8 +99,56 @@ describe('portable project archives', () => {
     const { db, row, archive } = await fixture(); expect(archive.type).toBe(PROJECT_ARCHIVE_MIME);
     const archiveBytes = new Uint8Array(await archive.arrayBuffer()); const archiveView = new DataView(archiveBytes.buffer);
     expect(zipLocations(archiveBytes).every((entry) => archiveView.getUint16(entry.centralOffset + 10, true) === 0 && archiveView.getUint16(entry.localOffset + 8, true) === 0)).toBe(true);
-    const validated = await validateProjectArchive(archive); expect(validated.document.id).not.toBe(row.id); expect(validated.document.assets[0].id).not.toBe(row.document.assets[0].id);
-    const imported = await importProjectArchive(db, archive); expect(imported.document.backgrounds[0].assetId).toBe(imported.document.assets[0].id); expect(await db.projects.count()).toBe(2); expect(await db.assets.where('projectId').equals(imported.id).count()).toBe(1);
+    const entries = unzipSync(archiveBytes); const manifest = JSON.parse(strFromU8(entries['manifest.json']));
+    expect(manifest).toMatchObject({ format: 'floor-plannito', formatVersion: 1, projectSchemaVersion: 2 });
+    const validated = await validateProjectArchive(archive); expect(validated.document.id).not.toBe(row.id); expect(validated.document.assets[0].id).not.toBe(row.document.assets[0].id); expect(validated.document.openings[0]).toMatchObject({ hingeSide: 'end', swingSide: 'negative' });
+    const imported = await importProjectArchive(db, archive); expect(imported.document.backgrounds[0].assetId).toBe(imported.document.assets[0].id); expect(imported.document.openings[0]).toMatchObject({ hingeSide: 'end', swingSide: 'negative' }); expect(await db.projects.count()).toBe(2); expect(await db.assets.where('projectId').equals(imported.id).count()).toBe(1);
+  });
+
+  it('normalizes project and stored asset metadata consistently during import', async () => {
+    const { db, archive } = await fixture();
+    const padded = await rewrite(archive, (entries) => {
+      const project = JSON.parse(strFromU8(entries['project.json'])); project.assets[0].fileName = ' background.png ';
+      entries['project.json'] = strToU8(JSON.stringify(project));
+    });
+
+    const imported = await importProjectArchive(db, padded);
+    const storedAsset = await db.assets.where('projectId').equals(imported.id).first();
+    expect(imported.document.assets[0].fileName).toBe('background.png');
+    expect(storedAsset?.metadata).toEqual(imported.document.assets[0]);
+  });
+
+  it('imports a format-1/schema-1 archive as a persisted V2 project', async () => {
+    const { db, archive } = await fixture();
+    const legacy = await rewrite(archive, (entries) => {
+      const manifest = JSON.parse(strFromU8(entries['manifest.json'])); const project = JSON.parse(strFromU8(entries['project.json']));
+      manifest.projectSchemaVersion = 1; project.schemaVersion = 1;
+      delete project.openings[0].hingeSide; delete project.openings[0].swingSide;
+      entries['manifest.json'] = strToU8(JSON.stringify(manifest)); entries['project.json'] = strToU8(JSON.stringify(project));
+    });
+
+    const validated = await validateProjectArchive(legacy);
+    expect(validated.document.schemaVersion).toBe(2);
+    expect(validated.document.openings[0]).toMatchObject({ hingeSide: 'start', swingSide: 'positive' });
+    const imported = await importProjectArchive(db, legacy);
+    expect(imported.document.schemaVersion).toBe(2);
+    expect((await db.projects.get(imported.id))?.document.schemaVersion).toBe(2);
+  });
+
+  it('rejects manifest/project schema mismatches and future project schemas', async () => {
+    const { archive } = await fixture();
+    const mismatch = await rewrite(archive, (entries) => {
+      const manifest = JSON.parse(strFromU8(entries['manifest.json'])); manifest.projectSchemaVersion = 1;
+      entries['manifest.json'] = strToU8(JSON.stringify(manifest));
+    });
+    await expect(validateProjectArchive(mismatch)).rejects.toThrow(/does not match/);
+
+    const future = await rewrite(archive, (entries) => {
+      const manifest = JSON.parse(strFromU8(entries['manifest.json'])); const project = JSON.parse(strFromU8(entries['project.json']));
+      manifest.projectSchemaVersion = 3; project.schemaVersion = 3;
+      entries['manifest.json'] = strToU8(JSON.stringify(manifest)); entries['project.json'] = strToU8(JSON.stringify(project));
+    });
+    await expect(validateProjectArchive(future)).rejects.toThrow(/schema version is not supported/);
   });
 
   it('rejects corrupted hashes and missing assets without writing', async () => {

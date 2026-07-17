@@ -210,6 +210,7 @@ image.is-selected { filter: drop-shadow(0 0 4px #b95f43); }
 .property-field { display: grid; grid-template-columns: 85px minmax(0, 1fr); align-items: center; gap: 7px; color: #5d6862; font-size: 10px; }
 .property-field > div, .input-with-unit { display: flex; }
 .property-field input { width: 100%; min-width: 0; border: 1px solid #d5d0c5; border-radius: 3px 0 0 3px; background: #fff; padding: 6px 7px; font-size: 11px; }
+.property-grid .property-field select { width: 100%; min-width: 0; border: 1px solid #d5d0c5; border-radius: 3px; background: #fff; padding: 6px 7px; font-size: 10px; }
 .property-field > input { border-radius: 3px; }
 .property-field small { display: grid; place-items: center; min-width: 28px; padding: 6px 4px; border: 1px solid #d5d0c5; border-left: 0; background: #f0ede6; }
 .calibration-badge { padding: 7px; border-left: 3px solid #bb603f; background: #f5e8df; color: #874a35; font-size: 9px; }

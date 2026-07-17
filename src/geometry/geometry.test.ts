@@ -42,8 +42,8 @@ describe('wall geometry', () => {
   const end: Vertex = { id: createId(), layerId, x: 7, y: 3 };
   const wall: Wall = { id: createId(), layerId, startVertexId: start.id, endVertexId: end.id, thickness: 0.2, height: 3 };
   const opening = (changes: Partial<Opening>): Opening => ({
-    id: createId(), layerId, wallId: wall.id, kind: 'door', offset: 1, width: 1, sillHeight: 0, height: 2.1, ...changes,
-  });
+    id: createId(), layerId, wallId: wall.id, kind: 'door', offset: 1, width: 1, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive', ...changes,
+  } as Opening);
 
   it('maps plan and local coordinates using wall length', () => {
     const frame = wallFrame(wall, start, end);

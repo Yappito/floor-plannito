@@ -7,6 +7,7 @@ const nonNegative = finite.nonnegative();
 const point = z.object({ x: finite, y: finite }).strict();
 
 export const MAX_PROJECT_ENTITIES = 25_000;
+export const CURRENT_PROJECT_SCHEMA_VERSION = 2;
 export const PROJECT_COLLECTION_LIMITS = {
   layers: 100,
   vertices: 8_000,
@@ -49,9 +50,42 @@ export const assetMetadataSchema = z.object({
   createdAt: z.string().datetime(),
 }).strict();
 
-export const projectDocumentSchema = z
+const openingBaseShape = {
+  id,
+  layerId: id,
+  wallId: id,
+  offset: nonNegative,
+  width: positive,
+  sillHeight: nonNegative,
+  height: positive,
+};
+
+const projectOpeningV1Schema = z.object({
+  ...openingBaseShape,
+  kind: z.enum(['door', 'window']),
+}).strict();
+
+const doorOpeningSchema = z.object({
+  ...openingBaseShape,
+  kind: z.literal('door'),
+  hingeSide: z.enum(['start', 'end']),
+  swingSide: z.enum(['positive', 'negative']),
+}).strict();
+
+const windowOpeningSchema = z.object({
+  ...openingBaseShape,
+  kind: z.literal('window'),
+}).strict();
+
+const openingSchema = z.discriminatedUnion('kind', [doorOpeningSchema, windowOpeningSchema]);
+
+function createProjectDocumentSchema<Version extends 1 | 2, OpeningSchema extends z.ZodType<z.infer<typeof projectOpeningV1Schema>>>(
+  schemaVersion: Version,
+  projectOpeningSchema: OpeningSchema,
+) {
+  return z
   .object({
-    schemaVersion: z.literal(1),
+    schemaVersion: z.literal(schemaVersion),
     id,
     metadata: z
       .object({
@@ -91,20 +125,7 @@ export const projectDocumentSchema = z
         .object({ id, layerId: id, startVertexId: id, endVertexId: id, thickness: positive, height: positive })
         .strict(),
     ).max(PROJECT_COLLECTION_LIMITS.walls),
-    openings: z.array(
-      z
-        .object({
-          id,
-          layerId: id,
-          wallId: id,
-          kind: z.enum(['door', 'window']),
-          offset: nonNegative,
-          width: positive,
-          sillHeight: nonNegative,
-          height: positive,
-        })
-        .strict(),
-    ).max(PROJECT_COLLECTION_LIMITS.openings),
+    openings: z.array(projectOpeningSchema).max(PROJECT_COLLECTION_LIMITS.openings),
     items: z.array(
       z
         .object({
@@ -274,12 +295,19 @@ export const projectDocumentSchema = z
       }
     }
   });
+}
 
+export const projectDocumentV1Schema = createProjectDocumentSchema(1, projectOpeningV1Schema);
+export const projectDocumentSchema = createProjectDocumentSchema(CURRENT_PROJECT_SCHEMA_VERSION, openingSchema);
+
+export type ProjectDocumentV1 = z.infer<typeof projectDocumentV1Schema>;
 export type ProjectDocument = z.infer<typeof projectDocumentSchema>;
 export type Layer = ProjectDocument['layers'][number];
 export type Vertex = ProjectDocument['vertices'][number];
 export type Wall = ProjectDocument['walls'][number];
 export type Opening = ProjectDocument['openings'][number];
+export type DoorOpening = Extract<Opening, { kind: 'door' }>;
+export type WindowOpening = Extract<Opening, { kind: 'window' }>;
 export type PlanItem = ProjectDocument['items'][number];
 export type FurnitureCategory = PlanItem['category'];
 export type CustomFurnitureDefinition = ProjectDocument['customFurnitureDefinitions'][number];
@@ -304,4 +332,9 @@ export function assertProjectCollectionLimits(input: unknown): void {
 export function validateProjectDocument(input: unknown): ProjectDocument {
   assertProjectCollectionLimits(input);
   return projectDocumentSchema.parse(input);
+}
+
+export function validateProjectDocumentV1(input: unknown): ProjectDocumentV1 {
+  assertProjectCollectionLimits(input);
+  return projectDocumentV1Schema.parse(input);
 }

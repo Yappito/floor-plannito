@@ -1,0 +1,289 @@
+---
+roadmap_source: ROADMAP.md
+baseline_commit: c325f99
+last_updated: 2026-07-17
+next_package: "Wave 1 (P0.2 → P0.6 → P0.7 → P0.9), resume at P0.2 / define reproducible corpus shapes and benchmark budgets"
+---
+
+# Floor Plannito roadmap progress
+
+This is the execution ledger for [ROADMAP.md](ROADMAP.md). `ROADMAP.md` remains the product-scope source; this file records package boundaries, dependencies, evidence, decisions, and the exact resume point. Update it when a package changes state or a durable architecture decision is made.
+
+Status meanings:
+
+- **done** — acceptance is complete with dated verification and review evidence.
+- **in-progress** — implementation or required verification is incomplete.
+- **ready** — no known dependency prevents work from starting.
+- **blocked** — one or more listed prerequisites are incomplete.
+- **backlog** — intentionally deferred to a later phase; listed dependencies still apply.
+
+## Resume protocol
+
+1. Confirm the working tree before changing anything:
+
+   ```sh
+   git status --short
+   ```
+
+   Baseline commit `c325f99` had a clean tracked tree. `ROADMAP.md` and `.opencode/` were pre-existing untracked user files; preserve them. P0.1 and this documentation update are uncommitted. Never discard, overwrite, stage, or commit user changes unless explicitly requested.
+
+2. Read this ledger and `ROADMAP.md`, then inspect all current changes:
+
+   ```sh
+   git diff --stat
+   git diff
+   git diff --check
+   ```
+
+   `git diff` omits untracked files. Use `git status --short` to identify them and inspect each one directly, especially the P0.1 files listed under [Resume notes](#resume-notes).
+
+3. Before editing P0.1, run its focused regression set and record the command result in the verification log:
+
+   ```sh
+   npm test -- src/domain/migrations.test.ts src/domain/model.test.ts src/domain/documentIndexes.test.ts src/persistence/database.test.ts src/portable/projectArchive.test.ts src/geometry/doors.test.ts src/geometry/geometry.test.ts src/editor2d/editorGeometry.test.ts src/exports/planExport.test.ts src/editor3d/ThreeDView.test.ts src/state/documentStore.test.ts
+   ```
+
+4. After any fix, rerun the affected focused tests first. Then run both final gates:
+
+   ```sh
+   npm run verify
+   npm run test:e2e
+   ```
+
+   If Playwright reports that Chromium is absent, run `npx playwright install chromium` and rerun `npm run test:e2e`.
+
+5. Review the complete tracked and untracked P0.1 diff against the checklist below. Never mark a package **done** without dated command evidence and review evidence. On failure, keep it **in-progress**, record the failure, and state the next action.
+
+6. Preserve `ROADMAP.md`, `.opencode/`, and all unrelated user changes. Commits are governed by the [batch session protocol](#batch-session-protocol): one commit per completed package, nothing else. Never commit unrelated user changes.
+
+## Wave plan (batch execution)
+
+A **wave** is the unit of one working session: an ordered list of packages executed back-to-back without stopping between them. Waves respect every dependency in the package tables — packages inside a wave are listed in execution order, and later entries may depend on earlier entries of the same wave. The package tables below remain the source of truth for status, acceptance, and dependencies; a wave is only a batching overlay.
+
+Rules:
+
+- Execute the packages of the current wave **in the listed order**. Skipping ahead inside a wave is allowed only when an earlier package is blocked by something external and the later package does not depend on it; record the reason.
+- A session may end mid-wave. That is normal — record the exact resume point (wave + package + next action) in the frontmatter `next_package` and in [Current checkpoint](#current-checkpoint), and the next session continues from there.
+- A wave is **complete** only when every package in it is **done** by the ledger's standard (dated verification evidence plus review evidence). Then the next wave becomes current.
+- If implementation reveals a missing dependency that breaks the wave ordering, fix the wave plan here (move the package to a later wave) rather than silently working around it.
+
+| Wave | Packages (execution order) | Theme | Status |
+| --- | --- | --- | --- |
+| **W1** | P0.2 → P0.6 → P0.7 → P0.9 | Performance evidence + command registry + first drawing commands | **current** — resume at P0.2 |
+| **W2** | P0.3 → P0.4 → P0.5 | Spatial index, worker geometry, face extraction, threshold viewport | pending |
+| **W3** | P0.8 → P0.10 → P1.3 → P1.4 | Wall verbs, undo hardening, snapping v2, multi-select + measure v2 | pending |
+| **W4** | P1.1 → P1.2 → P1.6 → P1.10 | Rooms first-class, curved walls, opening subtypes, calculators | pending |
+| **W5** | P1.5 → P1.7 → P1.8 → P1.9 | Catalog expansion, 3D upgrades, exports (vector PDF), library management | pending |
+| **W6** | P1.11 → P1.12 → P2.1 → P2.2 | Standard UX/accessibility close-out, pro toggle, CAD command line | pending |
+| **W7** | P2.3 → P2.4 → P2.5 | Pro drafting verbs, precision/grids, wall assemblies + hatching | pending |
+| **W8** | P2.6 → P2.7 → P2.8 → P2.9 | Columns/beams/MEP, slabs/stairs/railings, phases, rooms & program | pending |
+| **W9** | P2.10 → P3.4 → P3.6 | Dimension system v2, levels & site, model audit panel | pending |
+| **W10** | P3.1 → P3.2 → P3.7 | Sheets/viewports/title blocks, schedules + takeoff, DXF export | pending |
+| **W11** | P3.3 → P3.5 → P4.5 → P4.6 | Sections/elevations, design options, snapshots + compare, auto-backup | pending |
+| **W12** | P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8 | Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision | pending |
+
+## Batch session protocol
+
+Governs a session that executes a wave (used by the `.opencode/command/wave.md` command). It extends — never replaces — the [resume protocol](#resume-protocol) above.
+
+1. Run the resume protocol first (working-tree check, ledger read, focused regression set).
+2. **If a completed prior package is uncommitted** (see Current checkpoint), commit it first as its own commit before starting new work.
+3. For each package in the current wave, in order:
+   - Implement to the acceptance summary in the package table (consult `ROADMAP.md` for product scope).
+   - Write or extend focused tests alongside the implementation.
+   - Gates, all required: focused tests → `npm run verify` → `npm run test:e2e` → `git diff --check`.
+   - Self-review the complete package diff (tracked and untracked) against the founding constraints before closing.
+   - Update this ledger: package status, dated verification-log rows, any new decisions, and the next resume point.
+   - **Commit the package** (implementation + tests + ledger update) as one commit with a descriptive message. One commit per package — this is the durable checkpoint that makes multi-package sessions safe.
+4. Continue immediately to the next package. Do not stop to ask for confirmation between packages.
+5. Stop only when: the wave is complete, a package fails its gates twice after genuine repair attempts, or continuing safely is impossible (e.g. environment failure). On any stop, record the exact resume point (frontmatter `next_package` + Current checkpoint) so the next session resumes mid-wave.
+6. The founding constraints (D-005) are non-negotiable in batch mode: browser-local, zero backend, CSP-safe bundled dependencies only, bounded imports, advisory framing, one document format.
+
+## Current checkpoint
+
+### State
+
+- **P0.1 is done and uncommitted.** The matching Playwright Chromium executable was already present when work resumed on 2026-07-17; the focused regression set, `npm run verify`, and the Chromium E2E suite all pass in the current working tree. Independent review and security audit remain complete with no unresolved findings.
+- **Blockers:** None for starting P0.2. P0.3 remains intentionally blocked on P0.2 evidence, and the known selector-interaction and reversed-wall 3D test gaps are non-blocking P0.1 residual coverage risks.
+- The current project document version is schema v2. A separate strict schema-v1 parser feeds a v1-to-v2 migration that adds default door orientation without repairing malformed input.
+- IndexedDB remains Dexie schema version 1. Loading a schema-v1 row migrates only the in-memory value; the stored row and persisted revision remain unchanged until the next normal save. Duplicating a v1 row creates a v2 copy without rewriting the source.
+- `.floorplannito` remains archive format version 1. Import accepts a matching project schema 1 or 2 and persists an imported v2 project; export writes project schema 2.
+- Doors persist `hingeSide: start | end` and `swingSide: positive | negative`. Orientation is relative to the directed wall. Shared door geometry now drives the 2D editor, document bounds, SVG export, and 3D door placement.
+- The door inspector exposes both orientation controls. Updates use the existing named document command and participate in undo/redo; invalid door-only changes on windows and edits on locked layers remain rejected/disabled.
+
+### Exact next resume point
+
+Current wave: **W1** (P0.2 → P0.6 → P0.7 → P0.9). P0.1 remains uncommitted because this session explicitly prohibited commits; preserve it and do not perform the batch protocol's commit step unless a future user request explicitly authorizes commits. Then:
+
+1. Start **P0.2** by defining reproducible small, large, and pro-scale corpus shapes plus benchmark budgets for parse, load, save, render, hit-test, geometry, export, and memory behavior.
+2. Capture the unchanged current baseline before revising any entity or import limit. Keep fixture generation deterministic and measurements reproducible across runs.
+3. Leave **P0.6** ready as the independent command-system track; do not start P0.3 or choose index/worker implementations until P0.2 evidence exists.
+
+## Work packages
+
+Dependencies name the minimum known sequencing constraints; add newly discovered constraints rather than silently working around them.
+
+### P0 — foundations
+
+| ID | Status | Dependencies | Deliverable / acceptance summary | Next action |
+| --- | --- | --- | --- | --- |
+| **P0.1** | **done** | None | Schema v2, strict immutable v1 parser and v1→v2 migration; lazy IndexedDB migration; archive-format-1 schema compatibility; four door orientations across persistence, 2D, bounds, SVG, 3D, inspector, and undo/redo. | Complete; preserve the uncommitted package and resume at P0.2. |
+| **P0.2** | **ready** | P0.1 closure recommended | Build representative small/large/pro-scale performance fixtures; measure parse, load, save, render, hit-test, geometry, export, and memory behavior; revise entity/import limits only from recorded evidence. | Define reproducible corpus shapes and benchmark budgets; capture the current baseline before changing limits. |
+| **P0.3** | **blocked** | P0.2 | Add a maintained spatial index and bounded geometry worker protocol; move hit-testing, snapping queries, and expensive derivation off pointer-event O(n) paths without changing results. | After P0.2, choose/index a CSP-safe bundled implementation and specify worker messages, cancellation, stale-result handling, and tests. |
+| **P0.4** | **blocked** | P0.3 | Replace degree-two loop room derivation with deterministic planar face extraction supporting shared, branched, intersecting, and nested wall networks. | Define topology tolerances and a face-extraction corpus after indexed geometry is available. |
+| **P0.5** | **blocked** | P0.2, P0.3 | Introduce a canvas/WebGL interactive viewport above an evidence-based threshold while retaining SVG export fidelity, selection parity, and accessible editor controls. | Use P0.2 measurements to set the switch threshold; design renderer/index invalidation around P0.3. |
+| **P0.6** | **ready** | P0.1 closure recommended | Central command registry powering menus, palette, discoverability, conflict-checked editable shortcuts, and a complete default shortcut map. | Inventory every existing command and shortcut, then define stable command IDs and conflict/serialization rules. |
+| **P0.7** | **blocked** | P0.6 | Rectangle-room command creates four joined walls as one validated, undoable action with snapping and a measured preview. | Specify command input/preview and single-history-step behavior once registry conventions exist. |
+| **P0.8** | **blocked** | P0.3, P0.4, P0.6 | Undoable split, merge, whole-wall drag, connected-vertex drag, and T/X-join-aware topology edits preserve openings and valid faces. | Build topology invariants and verb-by-verb fixtures after index, faces, and commands stabilize. |
+| **P0.9** | **blocked** | P0.6 | Shared numeric drawing input supports typed length and angle locking, unit parsing, preview, cancel, and command integration. | Define input state machine and unit/error behavior on top of stable command IDs. |
+| **P0.10** | **blocked** | P0.6, P0.7, P0.8, P0.9 | Harden patch integrity for all new command-producing packages and expose bounded, named undo/redo history without breaking autosave/conflict semantics. | Audit command boundaries after P0.6–P0.9 land; add cross-entity undo/redo and history-panel tests. |
+
+### P1 — complete standard mode
+
+| ID | Status | Dependencies | Deliverable / acceptance summary | Next action |
+| --- | --- | --- | --- | --- |
+| **P1.1** | **blocked** | P0.4 | Persist rooms with stable identity, name, fill/material tags, live area/perimeter, draggable labels, and per-floor/project summaries; reconcile them with extracted faces. | Design room identity/reconciliation and the next immutable project-schema migration after P0.4. |
+| **P1.2** | **blocked** | P0.3, P0.5, P0.8 | Add curved walls and editable wall chains with indexed hit-testing, viewport parity, joins/openings, export, bounds, and 3D support. | Specify arc representation and tolerances only after index, viewport, and wall verbs are stable. |
+| **P1.3** | **blocked** | P0.3, P0.9 | Snapping v2 adds midpoint, extension, perpendicular, intersection, parallel/equal-spacing, angle snaps, and distinct glyphs with deterministic priority. | Create snap-candidate/priority fixtures using the spatial and numeric foundations. |
+| **P1.4** | **blocked** | P0.3, P0.6, P0.9 | Multi-select supports group/align/distribute/mirror/rotate and bounded cross-project copy/paste; measure v2 adds area, angle, and cumulative path tools. | Define selection serialization and measurement command semantics after command/numeric foundations. |
+| **P1.5** | **blocked** | P1.1, P1.3, P1.4 | Expand the app-owned catalog to roughly 150–300 improved symbols; add primitive composition, local custom library, embedded sharing, wall-flush placement, overlap/clearance hints, locking/materials, and rule-based room auto-furnish. | Establish catalog/performance budgets and placement rules after rooms and snapping are available. |
+| **P1.6** | **blocked** | P0.1, P1.1, P1.3 | Add sliding, pocket, double, folding, cased, and window subtypes plus door/walkway clearance visualization, preserving four-way orientation and bounded schemas. | Define subtype data/geometry and a new immutable schema migration; test each renderer/export path. |
+| **P1.7** | **blocked** | P1.1, P1.6 | Upgrade 3D with presets/bookmarks, materials, opening frames/glass, clip height, exploded levels, local screenshot/measure, and foundations for later walk/sun/WebXR work. | Specify scene ownership and performance budgets after rooms/opening subtypes stabilize. |
+| **P1.8** | **blocked** | P0.2, P0.5 | Add scaled vector PDF, configurable PNG DPI, clipboard output, trace controls, and bounded whole-workspace backup while preserving local-only processing. | Benchmark export budgets and evaluate CSP-safe bundled PDF generation before selecting a library. |
+| **P1.9** | **blocked** | P0.1, P0.6 | Improve project library with templates, duplicate, tags, star/search/sort, notes, punch/photo pins, and a storage/quota dashboard. | Define which data is project-schema vs profile-local and specify bounded search/storage behavior. |
+| **P1.10** | **blocked** | P1.1, P1.6 | Local paint, flooring, and wallpaper calculators derive transparent unit-aware quantities from rooms, walls, and openings and label assumptions. | Specify formulas, exclusions, rounding, and test fixtures after room/opening models stabilize. |
+| **P1.11** | **blocked** | P0.5, P0.6, P0.10, P1.7 | Deliver standard desktop UX: themes/render styles, context menus, minimap, split 2D/3D, persisted view state, and onboarding sample without hiding data. | Create interaction/accessibility acceptance matrix once renderer, commands, history, and 3D are stable. |
+| **P1.12** | **blocked** | P0.5, P0.6, P1.11 | Establish keyboard-only and screen-reader entity workflows, contrast/reduced-motion/color-safe defaults, and baseline pinch pan/zoom while remaining desktop-first. | Audit current semantics and input handling; set automated/manual accessibility and touch criteria. |
+
+### P2 — pro core
+
+| ID | Status | Dependencies | Deliverable / acceptance summary | Next action |
+| --- | --- | --- | --- | --- |
+| **P2.1** | **backlog** | P0 foundations, P1 standard foundations | Add profile default plus per-project pro override as progressive disclosure; keep one document format and render pro data harmlessly in standard mode. | Specify precedence, persistence, and standard-mode fallback behavior before adding pro entities. |
+| **P2.2** | **backlog** | P0.6, P0.9, P2.1 | Add a CAD command-line strip with keyboard-relative `@x,y` and polar `distance<angle` input, parsing displayed units without bypassing commands. | Extend the numeric-input grammar and command registry with parser fixtures. |
+| **P2.3** | **backlog** | P0.3, P0.8, P1.2, P1.3, P2.1, P2.2 | Add lockable guides plus offset, trim, extend, fillet, chamfer, and linear/polar array with topology-safe previews and undo. | Define each verb's geometric tolerances, ambiguity handling, and atomic command result. |
+| **P2.4** | **backlog** | P0.5, P1.3, P2.1, P2.2 | Add precision/rounding settings, project/true north, rotatable grids/origin, labelled structural axes, and line-weight plot preview. | Specify coordinate transforms and output-scale rules before persistence design. |
+| **P2.5** | **backlog** | P0.4, P0.8, P1.2, P2.1 | Add named layered wall assemblies, profile/project type libraries, 2D hatching, and type-priority miter/butt join cleanup. | Define assembly schema and deterministic joins against straight/curved topology fixtures. |
+| **P2.6** | **backlog** | P0.3, P0.5, P2.1 | Add rectangular/circular columns, beams with overhead symbology, lightweight MEP symbols, counts, and schematic wiring polylines. | Define entity/render/export contracts and catalog bounds. |
+| **P2.7** | **backlog** | P1.1, P1.2, P2.1, P2.5 | Add slabs, ceilings, shafts, parametric stairs, and railings with consistent 2D/3D geometry and stair comfort/headroom advisories. | Sequence entities and schema migrations; start with slab/shaft topology fixtures. |
+| **P2.8** | **backlog** | P2.1, P2.5, P2.6, P2.7 | Persist existing/demolition/new phases with standard graphics, filters, and dedicated demolition/new-work exports. | Specify phase inheritance, visibility, and export matrices across every entity class. |
+| **P2.9** | **backlog** | P1.1, P2.1, P2.7 | Add room numbers, occupancy/use and finish fields, advisory net/gross standards, target programs, and zone overlays/totals. | Define measurement bases and mandatory advisory labels before schema work. |
+| **P2.10** | **backlog** | P0.6, P1.3, P2.1, P2.4, P2.5, P2.9 | Add associative chained/baseline/angular/radius dimensions, leaders, callouts, revision clouds, styles, hatching, markers, scale bars, and line weights. | Design stable references and print-scale behavior before the next annotation schema. |
+
+### P3 — pro documentation
+
+| ID | Status | Dependencies | Deliverable / acceptance summary | Next action |
+| --- | --- | --- | --- | --- |
+| **P3.1** | **backlog** | P2.1, P2.4, P2.10 | Add ISO/US sheets, scaled viewports with layer controls, title-block templates, revisions/index, and bounded multi-sheet vector PDF publishing. | Specify paper/scale model and viewport references; benchmark client-side PDF output. |
+| **P3.2** | **backlog** | P1.5, P1.6, P2.5, P2.6, P2.7, P2.9, P3.1 | Generate synchronized door/window, furniture/equipment, and quantity schedules; place them on sheets and export bounded CSV. | Define mark stability, aggregation units, and reconciliation tests after source entities settle. |
+| **P3.3** | **backlog** | P2.5, P2.6, P2.7, P2.10, P3.1, P3.4 | Derive live section/elevation drawings from the model with annotation overlays and sheet placement. | Define cut/projection rules and stale-derivation handling after levels and building entities. |
+| **P3.4** | **backlog** | P2.4, P2.7 | Add datum-based level management, copy-to-level, underlays/background sets, site boundary/setbacks, flat pads, and metes-and-bounds input. | Specify level/entity ownership and local coordinate/bearing parsing. |
+| **P3.5** | **backlog** | P2.1, P2.8 | Add named design-option sets, entity assignment, one active option per set, and side-by-side compare export. | Define option visibility, references, phases interaction, and standard-mode behavior. |
+| **P3.6** | **backlog** | P0.3, P0.4, P1.2, P1.6, P2.7 | Add bounded model audits for duplicates/overlaps, invalid rooms/loops, orphan vertices, near-ortho walls, and opening/join collisions with explicit fix previews. | Build an issue-code taxonomy and deterministic corpus; keep fixes separate undoable commands. |
+| **P3.7** | **backlog** | P2.4, P2.5, P2.10 | Export a documented layered subset of ASCII DXF with unit, line/arc, annotation, and wall-type mapping tests. | Fix the supported DXF subset and round-trip against independent viewers before implementation. |
+
+### P4 — advanced and completion work
+
+| ID | Status | Dependencies | Deliverable / acceptance summary | Next action |
+| --- | --- | --- | --- | --- |
+| **P4.1** | **backlog** | P2.5, P2.7, P3.4 | Add parametric flat/shed/gable/hip roofs with footprint, pitch, overhang/fascia, level ownership, 2D slope symbology, and 3D geometry. | Define roof/host intersections and failure behavior on complex footprints. |
+| **P4.2** | **backlog** | P2 building entities, P3.7, P4.1, CSP/WASM evaluation | Export bounded IFC and glTF, and import a strict bounded DXF trace subset; preserve the exclusion of SVG and arbitrary 3D model import. | Evaluate bundled `web-ifc` WASM/CSP requirements and write DXF preflight limits before committing dependencies. |
+| **P4.3** | **backlog** | P1.7, P3.4, P4.1 | Add local sun/shadow controls, first-person collision walk mode, advanced 3D presentation, and experimental feature-detected WebXR without network fetches. | Establish browser/performance budgets and feature fallbacks; evaluate WebXR only after core 3D is stable. |
+| **P4.4** | **backlog** | P1.1, P1.6, P1.10, P2.5, P2.7, P2.9, P3.4 | Add configurable local egress, occupancy, accessibility, daylight/ventilation, thermal, and kitchen checks, all visibly advisory and testable. | Define jurisdiction-neutral formulas, user inputs, limits, and mandatory disclaimer placement. |
+| **P4.5** | **backlog** | P0.1, P1.8, P2.8, P3.5 | Add bounded named local snapshots, restore/branch, summary diffs, and red/green plan compare without implying collaborative history. | Define snapshot storage/retention, archive embedding, schema migration, and restore conflict semantics. |
+| **P4.6** | **backlog** | P1.8, P1.9 | Add feature-detected File System Access folder permission and bounded rotating `.floorplannito` backups with explicit failure/revocation UI. | Specify opt-in permission lifecycle, retention count, atomic-write strategy, and unsupported-browser fallback. |
+| **P4.7** | **backlog** | P1.11, P1.12, P2.1 | Add a UI localization framework and locale-aware number/unit formatting while keeping persisted identifiers and interchange locale-neutral. | Inventory strings and numeric entry/output boundaries; choose a bundled CSP-safe approach. |
+| **P4.8** | **backlog** | Stable deployment/update model, P1.8, P4.6 | Evaluate an installable PWA against the current no-service-worker stance; adopt only with same-origin versioned caching, explicit update behavior, and no project-data network path. | Write a threat/update-pinning decision record and prototype cache invalidation before deciding adopt/reject. |
+
+## P0.1 detailed acceptance checklist
+
+### Project schema and migration
+
+- [x] `CURRENT_PROJECT_SCHEMA_VERSION` is `2`, and new/default documents are schema v2.
+- [x] Schema v1 and schema v2 have independent strict parsers; v1 does not accept v2 door fields, and v2 requires orientation fields on doors only.
+- [x] Migration validates the recognized source schema before transforming it, performs collection-count preflight, rejects missing/non-integer/unsupported/future versions, and does not repair malformed recognized documents.
+- [x] v1→v2 migration is non-mutating and preserves unrelated schema-parsed values; Zod normalization is retained, v1 doors receive `hingeSide: 'start'` and `swingSide: 'positive'`, and windows remain unchanged.
+- [x] Migrating validated v2 output is value-idempotent.
+
+### IndexedDB and archive boundaries
+
+- [x] Dexie schema remains version 1; project, archive, and Dexie versions are not coupled.
+- [x] Loading a v1 row returns an in-memory v2 document without writing the row or changing `persistedRevision`; the next normal save writes v2 and advances the revision once.
+- [x] Duplicating a raw v1 row creates a v2 copy and leaves the source row/revision unchanged; direct v1 writes through the v2 save boundary are rejected.
+- [x] Archive format remains version 1. Its manifest accepts project schema 1 or 2 only and must match `project.json`.
+- [x] Format-version-1/schema-version-1 archives migrate and persist as v2; current exports declare and write project schema v2.
+- [x] Existing bounded import controls remain in force: size/count preflight, STORE-only entries, safe unique paths, matching local/central metadata, non-overlapping ranges, CRCs, strict JSON, MIME/raster validation, and SHA-256 asset integrity before atomic import.
+
+### Door model, geometry, and UI
+
+- [x] Doors persist all four `hingeSide`/`swingSide` combinations; windows cannot carry door orientation.
+- [x] Door orientation is defined against directed wall start→end geometry: hinge is at the opening's start or end jamb, and swing is on the positive or negative wall normal. It is not labelled inside/outside.
+- [x] Shared geometry helpers cover local and transformed door geometry, including rotated and reversed walls.
+- [x] The 2D editor, document bounds, SVG export/bounds, and 3D scene consume the shared geometry rather than independent orientation rules.
+- [x] Newly placed doors receive the v2 defaults; inspector selectors edit hinge and swing, respect locked-layer editability, and render all four states.
+- [x] Orientation changes use one named `Update opening` history command and support undo/redo; invalid edits do not create history.
+
+### Constraints and final evidence
+
+- [x] No backend, runtime network dependency, package change, or relaxed import bound is introduced by the current P0.1 diff; existing CSP-safe bundled operation is preserved.
+- [x] Focused tests cover schema strictness/migration, lazy persistence, archive compatibility, all four geometry states, rotated/reversed walls and arc extrema, SVG/bounds/3D parity, inspector-facing state updates, and undo/redo. The final independent 2026-07-17 rerun passed 11/11 files and 100/100 tests.
+- [x] Independent review and security audit of the complete tracked and untracked P0.1 diff are complete with no unresolved findings.
+- [x] `npm run verify` passes in the final working tree and dated evidence is recorded below.
+- [x] `npm run test:e2e` passes in the final working tree and dated evidence is recorded below.
+
+## Decision log
+
+| Decision | Date | Durable rule and rationale |
+| --- | --- | --- |
+| **D-001 Version domains are independent** | 2026-07-16 | Archive format version, project document schema version, and Dexie schema version advance only for changes in their own contracts. P0.1 is archive format 1, project schema 2, Dexie schema 1. |
+| **D-002 Released project schemas are immutable** | 2026-07-16 | Keep each released parser and migration behavior unchanged. Any future incompatible persisted-document change requires a new schema version and explicit migration rather than widening or rewriting v1/v2. |
+| **D-003 Migration does not create hidden revisions** | 2026-07-16 | Migrate old IndexedDB rows in memory on load. Persist v2 only through the next normal save so revision/conflict behavior stays user-driven and observable. Duplication may write the new copy as current schema but must not rewrite its source. |
+| **D-004 Door orientation follows wall direction** | 2026-07-16 | `start`/`end` are opening jambs along directed wall geometry; `positive`/`negative` are wall-normal sides. Do not rename these as inside/outside because room context and wall direction can change. |
+| **D-005 Founding constraints remain mandatory** | 2026-07-16 | All packages remain browser-local with no backend; dependencies bundle same-origin and remain CSP-safe; imports are strictly bounded; compliance/analysis is advisory; standard and pro modes use one format, and standard mode must preserve/render pro data harmlessly. |
+
+## Verification log
+
+The first four rows are implementation-subagent reports, not independently captured final evidence. They justify preserving the current implementation but do **not** close P0.1.
+
+| Date | Check | Result | Evidence / follow-up |
+| --- | --- | --- | --- |
+| 2026-07-16 | Focused Vitest batches for schema, migration, database, archive, geometry, export, 3D, and store | **Subagent-reported pass** | Exact output was not retained in this docs session. Rerun the focused command in the resume protocol. |
+| 2026-07-16 | `npm run typecheck` | **Subagent-reported pass** | Pending independent final `npm run verify`. |
+| 2026-07-16 | `npm run lint` | **Subagent-reported pass** | Pending independent final `npm run verify`. |
+| 2026-07-16 | Diff whitespace/check step | **Subagent-reported pass** | Command/output was not retained; rerun `git diff --check` after final changes. |
+| 2026-07-16 | `git diff --check` plus no-index whitespace check for new ledger | **Pass in docs session** | No whitespace errors at this documentation checkpoint; rerun after any later source fix. |
+| 2026-07-16 | Documentation/source consistency inspection | **Pass in docs session** | Confirmed `CURRENT_PROJECT_SCHEMA_VERSION = 2` in `src/domain/model.ts`, `formatVersion: 1` and schema 1/2 import in `src/portable/projectArchive.ts`, and `this.version(1)` in `src/persistence/database.ts`; inspected door values and consumers. No full code checks run in this docs session. |
+| 2026-07-16 | Focused command from resume protocol after review repairs | **Pass** | 11/11 files and 93/93 tests passed. Covers schemas, migration, DB/archive, door geometry, bounds/export/3D, and store history. |
+| 2026-07-16 | `npm run verify` after review repairs | **Pass** | Typecheck and lint passed; 21/21 unit-test files and 119/119 tests passed; production build passed with 166 modules transformed. Vite emitted only its non-blocking chunk-size warning. |
+| 2026-07-16 | `npm run test:e2e` | **Environment-blocked** | Both tests stopped before execution because Playwright's `chromium_headless_shell-1228` executable is absent. Provision the matching Chromium and rerun; no application assertion ran or failed. |
+| 2026-07-16 | `git diff --check` after review repairs | **Pass** | No whitespace errors. |
+| 2026-07-16 | Final P0.1 code review | **Pass** | Initial review found discarded Zod parsed output and incorrect SVG arc centers. Both were repaired and independently re-reviewed with no remaining findings. Remaining gaps: no browser selector interaction test and no reversed-wall 3D world-transform test. |
+| 2026-07-16 | Migration/archive security audit | **Pass** | Parsed values now flow through migration and asset-row construction; archive bounds, STORE/path/CRC/hash/raster/version controls remain intact. No security blocker remains. |
+| 2026-07-17 | Focused command from resume protocol before final review | **Pass** | 11/11 files and 93/93 tests passed in 1.57s. This established the resumed baseline before the final review repair. |
+| 2026-07-17 | `npm run test:e2e` with Playwright Chromium before final review | **Pass** | The installed Chromium project launched successfully; 2/2 tests passed in 4.5s with all external-request and CSP assertions satisfied. The matching browser was already provisioned, so no install or package change was needed. |
+| 2026-07-17 | `npm run verify` before final review | **Pass** | Typecheck and lint passed; 21/21 unit-test files and 119/119 tests passed; production build passed with 166 modules transformed. Vite emitted only its non-blocking chunk-size warning. |
+| 2026-07-17 | Final full-diff review | **Repair completed** | Review found that rotated quarter-circle door arcs could extend beyond their endpoints and be clipped by editor/export bounds. Shared sweep-aware cardinal extrema and editor/export regressions were added; focused repair checks passed 3/3 files and 41/41 tests. |
+| 2026-07-17 | Final security audit | **Pass** | No security findings. Strict schema migration, bounded STORE-only archive parsing, raster/hash checks, atomic import, browser-local operation, CSP compatibility, and the unchanged dependency/network surface remain intact. |
+| 2026-07-17 | Focused command after arc-bounds repair | **Pass** | 11/11 files and 100/100 tests passed in 1.55s, including rotated/reversed sweep extrema and editor/export bounds regressions. |
+| 2026-07-17 | `npm run verify` after arc-bounds repair | **Pass** | Typecheck and lint passed; 21/21 unit-test files and 126/126 tests passed; production build passed with 166 modules transformed. Vite emitted only its non-blocking chunk-size warning. |
+| 2026-07-17 | `npm run test:e2e` after arc-bounds repair | **Pass** | Playwright Chromium launched successfully; 2/2 tests passed in 4.4s with no failures or skips. |
+| 2026-07-17 | `git diff --check` after arc-bounds repair | **Pass** | No whitespace errors. |
+| 2026-07-17 | Final focused re-review | **Pass** | The original clipping defect is fully resolved. Sweep direction, wraparound, consumer parity, and regressions were accepted with no remaining source findings; only this ledger evidence update remained. |
+
+## Resume notes
+
+### P0.1 source/test files currently changed or new
+
+- **Schema and migration:** `src/domain/defaults.ts`, `src/domain/model.ts`, `src/domain/model.test.ts`, `src/domain/documentIndexes.test.ts`, `src/domain/migrations.ts` (new), `src/domain/migrations.test.ts` (new).
+- **IndexedDB and archives:** `src/persistence/database.ts`, `src/persistence/database.test.ts`, `src/portable/projectArchive.ts`, `src/portable/projectArchive.test.ts`.
+- **Shared door geometry and rendering:** `src/geometry/doors.ts` (new), `src/geometry/doors.test.ts` (new), `src/geometry/geometry.test.ts`, `src/editor2d/PlanEditor.tsx`, `src/editor2d/documentBounds.ts`, `src/editor2d/editorGeometry.test.ts`, `src/editor3d/ThreeDView.tsx`, `src/editor3d/ThreeDView.test.ts` (new), `src/exports/planExport.ts`, `src/exports/planExport.test.ts`.
+- **State/UI styling:** `src/state/documentStore.ts`, `src/state/documentStore.test.ts`, `src/styles.css`.
+
+This list describes the uncommitted checkpoint, not a commit. Reconcile it with `git status --short` on every resume; do not assume files absent from the list are safe to discard.
+
+### Package choice after P0.1 closure
+
+1. **Recommended critical path: P0.2.** The performance corpus and evidence-based limits directly unblock P0.3 (spatial index/worker) and P0.5 (threshold viewport), which in turn gate room extraction, wall topology, curved walls, and much of standard/pro work.
+2. **Safe parallel/alternative: P0.6.** The command registry has no dependency on the performance path and unlocks P0.7 (rectangle tool) and P0.9 (numeric drawing input), while establishing command conventions needed by P0.8 and P0.10.
+
+Do not start P0.3 before P0.2. If only one package is active, choose P0.2; choose P0.6 when prioritizing a self-contained UI/productivity track or when a second workstream can proceed without touching the performance foundation.

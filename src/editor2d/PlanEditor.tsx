@@ -7,8 +7,9 @@ import { areEntitiesEditable, isEntityEditable } from '../domain/entityEditabili
 import { furnitureName } from '../domain/furniture';
 import { indexProjectDocument } from '../domain/documentIndexes';
 import type { CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Vertex, Wall } from '../domain/model';
+import { doorPlanGeometry } from '../geometry/doors';
 import { formatLength, parseLength } from '../geometry/units';
-import { closestPointOnSegment, distance, normalize, perpendicular, type Vec2 } from '../geometry/vector';
+import { closestPointOnSegment, distance, normalize, type Vec2 } from '../geometry/vector';
 import { planToSource } from '../geometry/transforms';
 import { validateOpeningIntervals } from '../geometry/walls';
 import { getAssetForProject, type FloorPlanDatabase } from '../persistence/database';
@@ -90,15 +91,15 @@ function LengthField({ label, value, unit, disabled, onCommit }: { label: string
 
 function OpeningSymbol({ opening, wall, start, end, selected, onPointerDown }: { opening: Opening; wall: Wall; start: Vertex; end: Vertex; selected: boolean; onPointerDown: (event: ReactPointerEvent<SVGGElement>) => void }) {
   const direction = normalize({ x: end.x - start.x, y: end.y - start.y });
-  const normal = perpendicular(direction);
   const begin = pointAtWallOffset(start, end, opening.offset);
   const finish = pointAtWallOffset(start, end, opening.offset + opening.width);
   const angle = Math.atan2(direction.y, direction.x) * 180 / Math.PI;
+  const doorGeometry = opening.kind === 'door' ? doorPlanGeometry(opening, start, end) : null;
   return <g className={`opening-symbol ${selected ? 'is-selected' : ''}`} onPointerDown={onPointerDown}>
     <line className="entity-hit" x1={begin.x} y1={begin.y} x2={finish.x} y2={finish.y} />
-    {opening.kind === 'door' ? <>
-      <line className="opening-line" x1={begin.x} y1={begin.y} x2={begin.x + normal.x * opening.width} y2={begin.y + normal.y * opening.width} />
-      <path className="door-swing" d={`M ${finish.x} ${finish.y} A ${opening.width} ${opening.width} 0 0 0 ${begin.x + normal.x * opening.width} ${begin.y + normal.y * opening.width}`} />
+    {opening.kind === 'door' && doorGeometry ? <>
+      <line className="opening-line" x1={doorGeometry.hinge.x} y1={doorGeometry.hinge.y} x2={doorGeometry.openLeafEnd.x} y2={doorGeometry.openLeafEnd.y} />
+      <path className="door-swing" d={`M ${doorGeometry.closedLeafEnd.x} ${doorGeometry.closedLeafEnd.y} A ${opening.width} ${opening.width} 0 0 ${doorGeometry.arcSweepFlag} ${doorGeometry.openLeafEnd.x} ${doorGeometry.openLeafEnd.y}`} />
     </> : <g transform={`translate(${begin.x} ${begin.y}) rotate(${angle})`}>
       <line className="opening-line" x1="0" y1={-wall.thickness * 0.28} x2={opening.width} y2={-wall.thickness * 0.28} />
       <line className="opening-line" x1="0" y1={wall.thickness * 0.28} x2={opening.width} y2={wall.thickness * 0.28} />
@@ -206,11 +207,14 @@ export function PlanEditor({ db, store, onSave }: PlanEditorProps) {
     const projection = closestPointOnSegment(point, start, end);
     const wallLength = distance(start, end);
     const width = kind === 'door' ? 0.9 : 1.2;
-    const opening: Opening = {
-      id: createId(), layerId: wall.layerId, wallId: wall.id, kind,
+    const openingBase = {
+      id: createId(), layerId: wall.layerId, wallId: wall.id,
       offset: Math.max(0, Math.min(wallLength - width, projection.t * wallLength - width / 2)), width,
       sillHeight: kind === 'door' ? 0 : 0.9, height: kind === 'door' ? 2.1 : 1.2,
     };
+    const opening: Opening = kind === 'door'
+      ? { ...openingBase, kind: 'door', hingeSide: 'start', swingSide: 'positive' }
+      : { ...openingBase, kind: 'window' };
     const validation = validateOpeningIntervals([...(indexes.openingsByWallId.get(wall.id) ?? []), opening], wallLength, wall.height);
     if (!validation.valid) { setMessage(validation.errors.join(' · ')); return; }
     try { store.getState().addOpening(opening); select([opening.id]); setTool('select'); setMessage(`${kind === 'door' ? 'Door' : 'Window'} added.`); } catch (error) { reportError(error); }
@@ -513,7 +517,7 @@ export function PlanEditor({ db, store, onSave }: PlanEditorProps) {
         {!selected && selectedIds.length === 0 && <p className="panel-empty">Select an entity in the plan or from the accessible list below.</p>}
         {selectedIds.length > 1 && <p>{selectedIds.length} entities selected</p>}
         {selectedWall && (() => { const start = indexes.verticesById.get(selectedWall.startVertexId)!; const end = indexes.verticesById.get(selectedWall.endVertexId)!; return <div className="property-grid"><strong>Wall · {formatLength(distance(start, end), document.settings.displayUnit)}</strong><PropertyField disabled={!selectedEditable} label="Thickness" value={selectedWall.thickness} suffix="m" onCommit={(value) => { try { store.getState().updateWall(selectedWall.id, { thickness: value }); } catch (error) { reportError(error); } }} /><PropertyField disabled={!selectedEditable} label="Height" value={selectedWall.height} suffix="m" onCommit={(value) => { try { store.getState().updateWall(selectedWall.id, { height: value }); } catch (error) { reportError(error); } }} /><h3>Start point</h3><PropertyField disabled={!selectedEditable} label="X" value={start.x} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(start.id, 'x', value)} /><PropertyField disabled={!selectedEditable} label="Y" value={start.y} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(start.id, 'y', value)} /><h3>End point</h3><PropertyField disabled={!selectedEditable} label="X" value={end.x} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(end.id, 'x', value)} /><PropertyField disabled={!selectedEditable} label="Y" value={end.y} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(end.id, 'y', value)} /></div>; })()}
-        {selectedOpening && <div className="property-grid"><strong>{selectedOpening.kind === 'door' ? 'Door' : 'Window'}</strong>{(['offset', 'width', 'height', 'sillHeight'] as const).map((key) => <PropertyField key={key} disabled={!selectedEditable} label={key === 'sillHeight' ? 'Sill' : key[0].toUpperCase() + key.slice(1)} value={selectedOpening[key]} suffix="m" onCommit={(value) => { if (!Number.isFinite(value)) return; try { store.getState().updateOpening(selectedOpening.id, { [key]: value }); } catch (error) { reportError(error); } }} />)}</div>}
+        {selectedOpening && <div className="property-grid"><strong>{selectedOpening.kind === 'door' ? 'Door' : 'Window'}</strong>{(['offset', 'width', 'height', 'sillHeight'] as const).map((key) => <PropertyField key={key} disabled={!selectedEditable} label={key === 'sillHeight' ? 'Sill' : key[0].toUpperCase() + key.slice(1)} value={selectedOpening[key]} suffix="m" onCommit={(value) => { if (!Number.isFinite(value)) return; try { store.getState().updateOpening(selectedOpening.id, { [key]: value }); } catch (error) { reportError(error); } }} />)}{selectedOpening.kind === 'door' && <><label className="property-field"><span>Door hinge side</span><select disabled={!selectedEditable} value={selectedOpening.hingeSide} onChange={(event) => { try { store.getState().updateOpening(selectedOpening.id, { hingeSide: event.target.value === 'start' ? 'start' : 'end' }); } catch (error) { reportError(error); } }}><option value="start">Start jamb</option><option value="end">End jamb</option></select></label><label className="property-field"><span>Door swing side</span><select disabled={!selectedEditable} value={selectedOpening.swingSide} onChange={(event) => { try { store.getState().updateOpening(selectedOpening.id, { swingSide: event.target.value === 'positive' ? 'positive' : 'negative' }); } catch (error) { reportError(error); } }}><option value="positive">Positive wall normal</option><option value="negative">Negative wall normal</option></select></label></>}</div>}
         {selectedBackground && <div className="property-grid"><strong>{document.assets.find((asset) => asset.id === selectedBackground.assetId)?.fileName ?? 'Background'}</strong><span className={`calibration-badge ${selectedBackground.calibrated ? 'is-calibrated' : ''}`}>{selectedBackground.calibrated ? `Calibrated · ${selectedBackground.metresPerPixel.toPrecision(4)} m/px` : 'Uncalibrated · measurements are provisional'}</span><PropertyField disabled={!selectedEditable} label="Opacity" value={selectedBackground.opacity * 100} suffix="%" onCommit={(value) => { try { store.getState().updateBackground(selectedBackground.id, { opacity: Math.max(0, Math.min(1, value / 100)) }); } catch (error) { reportError(error); } }} /><button className="button button--secondary" disabled={!selectedEditable} onClick={() => { setTool('calibrate'); setCalibrationPoints([]); setMessage('Calibration: click two known points on the image.'); }}>Calibrate scale</button></div>}
         {selectedItem && <div className="property-grid"><strong>{furnitureName(selectedItem, document.customFurnitureDefinitions, ORIGINAL_CATALOG)}</strong><small>Type · {selectedItem.category}</small><PropertyField disabled={!selectedEditable} label="X" value={selectedItem.transform.x} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, x: value } }); }} /><PropertyField disabled={!selectedEditable} label="Y" value={selectedItem.transform.y} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, y: value } }); }} />{(['width', 'depth', 'height'] as const).map((key) => <LengthField key={key} disabled={!selectedEditable} label={key[0].toUpperCase() + key.slice(1)} value={selectedItem[key]} unit={document.settings.displayUnit} onCommit={(value) => { try { store.getState().updateItem(selectedItem.id, { [key]: value }); } catch (error) { reportError(error); } }} />)}<PropertyField disabled={!selectedEditable} label="Elevation" value={selectedItem.transform.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, elevation: value } }); }} /><PropertyField disabled={!selectedEditable} label="Rotation" value={selectedItem.transform.rotation * 180 / Math.PI} suffix="°" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, rotation: value * Math.PI / 180 } }); }} /><button className="button button--secondary" disabled={!selectedEditable} onClick={duplicateSelection}>Duplicate</button></div>}
         {selectedLabel && <div className="property-grid"><strong>Label</strong><label className="property-field"><span>Text</span><input disabled={!selectedEditable} defaultValue={selectedLabel.text} onBlur={(event) => store.getState().updateAnnotation('label', selectedLabel.id, { text: event.target.value })} /></label></div>}

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createId } from '../domain/defaults';
+import { createDefaultProject, createId } from '../domain/defaults';
+import { validateProjectDocumentV1 } from '../domain/model';
 import {
   createProject,
   deleteProject,
@@ -21,6 +22,27 @@ const makeDatabase = () => {
   databases.push(db);
   return db;
 };
+
+async function seedLegacyProject(db: FloorPlanDatabase, persistedRevision = 4) {
+  const raw = structuredClone(createDefaultProject('Legacy project')) as unknown as Record<string, unknown>;
+  raw.schemaVersion = 1;
+  const layerId = (raw.layers as { id: string }[])[0].id;
+  const startVertexId = createId(); const endVertexId = createId(); const wallId = createId(); const doorId = createId();
+  (raw.vertices as unknown[]).push({ id: startVertexId, layerId, x: 0, y: 0 }, { id: endVertexId, layerId, x: 4, y: 0 });
+  (raw.walls as unknown[]).push({ id: wallId, layerId, startVertexId, endVertexId, thickness: .2, height: 2.7 });
+  (raw.openings as unknown[]).push({ id: doorId, layerId, wallId, kind: 'door', offset: 1, width: .9, sillHeight: 0, height: 2.1 });
+  const document = validateProjectDocumentV1(raw);
+  const row = {
+    id: document.id,
+    name: document.metadata.name,
+    createdAt: document.metadata.createdAt,
+    updatedAt: document.metadata.updatedAt,
+    persistedRevision,
+    document,
+  };
+  await db.projects.add(row as never); // Deliberate raw V1 seed at the IndexedDB boundary.
+  return { document, doorId, row };
+}
 
 afterEach(async () => {
   await Promise.all(databases.splice(0).map(async (db) => { db.close(); await db.delete(); }));
@@ -66,6 +88,42 @@ describe('IndexedDB project persistence', () => {
     await deleteProject(db, created.id);
     expect(await db.projects.get(created.id)).toBeUndefined();
     expect(await db.assets.where('projectId').equals(created.id).count()).toBe(0);
+  });
+
+  it('lazily migrates V1 on load without writing, then saves the upgrade once', async () => {
+    const db = makeDatabase(); const seeded = await seedLegacyProject(db);
+    const storedBefore = await db.projects.get(seeded.document.id);
+
+    const loaded = await loadProject(db, seeded.document.id);
+
+    expect(loaded?.persistedRevision).toBe(seeded.row.persistedRevision);
+    expect(loaded?.document.schemaVersion).toBe(2);
+    expect(loaded?.document.openings[0]).toMatchObject({ id: seeded.doorId, hingeSide: 'start', swingSide: 'positive' });
+    expect(await db.projects.get(seeded.document.id)).toEqual(storedBefore);
+
+    const saved = await saveProject(db, loaded!.document, loaded!.persistedRevision);
+    expect(saved.persistedRevision).toBe(seeded.row.persistedRevision + 1);
+    expect((await db.projects.get(seeded.document.id))?.document.schemaVersion).toBe(2);
+  });
+
+  it('duplicates a raw V1 row as V2 without upgrading the source row', async () => {
+    const db = makeDatabase(); const seeded = await seedLegacyProject(db, 2);
+
+    const copy = await duplicateProject(db, seeded.document.id);
+
+    expect(copy.document.schemaVersion).toBe(2);
+    expect(copy.document.openings[0]).toMatchObject({ hingeSide: 'start', swingSide: 'positive' });
+    const source = await db.projects.get(seeded.document.id);
+    expect((source?.document as unknown as { schemaVersion: number }).schemaVersion).toBe(1);
+    expect(source?.persistedRevision).toBe(2);
+  });
+
+  it('rejects direct V1 writes through the V2 save boundary', async () => {
+    const db = makeDatabase(); const seeded = await seedLegacyProject(db);
+    await expect(saveProject(db, seeded.document as never, seeded.row.persistedRevision)).rejects.toThrow();
+    const stored = await db.projects.get(seeded.document.id);
+    expect((stored?.document as unknown as { schemaVersion: number }).schemaVersion).toBe(1);
+    expect(stored?.persistedRevision).toBe(seeded.row.persistedRevision);
   });
 
   it('stores a truthful local profile and onboarding preference', async () => {

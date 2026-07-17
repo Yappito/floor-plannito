@@ -7,7 +7,7 @@ describe('project document indexes', () => {
     const document = createDefaultProject(); const layerId = document.layers[0].id;
     const start = { id: createId(), layerId, x: 0, y: 0 }; const end = { id: createId(), layerId, x: 4, y: 0 }; const wallId = createId();
     document.vertices.push(start, end); document.walls.push({ id: wallId, layerId, startVertexId: start.id, endVertexId: end.id, thickness: .2, height: 2.7 });
-    const first = { id: createId(), layerId, wallId, kind: 'door' as const, offset: 1, width: .8, sillHeight: 0, height: 2 };
+    const first = { id: createId(), layerId, wallId, kind: 'door' as const, offset: 1, width: .8, sillHeight: 0, height: 2, hingeSide: 'start' as const, swingSide: 'positive' as const };
     const second = { id: createId(), layerId, wallId, kind: 'window' as const, offset: 2, width: 1, sillHeight: .8, height: 1 };
     document.openings.push(first, second);
 

@@ -1,4 +1,4 @@
-import type { DisplayUnit, ProjectDocument } from './model';
+import { CURRENT_PROJECT_SCHEMA_VERSION, type DisplayUnit, type ProjectDocument } from './model';
 
 export const createId = (): string => crypto.randomUUID();
 
@@ -7,7 +7,7 @@ export function createDefaultProject(name = 'Untitled plan', displayUnit: Displa
   const layerId = createId();
 
   return {
-    schemaVersion: 1,
+    schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
     id: createId(),
     metadata: { name, description: '', createdAt: now, updatedAt: now },
     settings: {

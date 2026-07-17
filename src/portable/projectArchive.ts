@@ -3,7 +3,8 @@ import { z } from 'zod';
 import packageJson from '../../package.json';
 import { crc32 } from '../checksum';
 import { createId } from '../domain/defaults';
-import { PROJECT_COLLECTION_LIMITS, validateProjectDocument, type ProjectDocument } from '../domain/model';
+import { migrateProjectDocument } from '../domain/migrations';
+import { CURRENT_PROJECT_SCHEMA_VERSION, PROJECT_COLLECTION_LIMITS, validateProjectDocument, type ProjectDocument } from '../domain/model';
 import { MAX_IMPORT_BYTES, assertRasterStructure, type RasterDimensions } from '../imports/fileValidation';
 import { addImportedProject, getAssetForProject, type AssetRow, type FloorPlanDatabase, type ProjectRow } from '../persistence/database';
 
@@ -28,7 +29,7 @@ const manifestAssetSchema = z.object({
 const manifestSchema = z.object({
   format: z.literal('floor-plannito'),
   formatVersion: z.literal(1),
-  projectSchemaVersion: z.literal(1),
+  projectSchemaVersion: z.union([z.literal(1), z.literal(CURRENT_PROJECT_SCHEMA_VERSION)]),
   appVersion: z.string().min(1).max(50),
   exportedAt: z.string().datetime(),
   projectPath: z.literal('project.json'),
@@ -193,7 +194,7 @@ export async function createProjectArchive(db: FloorPlanDatabase, documentInput:
     files[path] = [bytes, { level: 0 }];
   }
   const manifest: ProjectArchiveManifest = {
-    format: 'floor-plannito', formatVersion: 1, projectSchemaVersion: document.schemaVersion,
+    format: 'floor-plannito', formatVersion: 1, projectSchemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
     appVersion: packageJson.version, exportedAt: new Date().toISOString(), projectPath: 'project.json', assets: manifestAssets,
   };
   const manifestBytes = strToU8(JSON.stringify(manifest, null, 2));
@@ -226,7 +227,7 @@ export async function validateProjectArchive(file: Blob): Promise<ValidatedProje
     const candidate = rawManifest as Record<string, unknown>;
     if (candidate.format !== 'floor-plannito') throw new Error('This is not a Floor Plannito project archive.');
     if (candidate.formatVersion !== 1) throw new Error('This project archive version is not supported.');
-    if (candidate.projectSchemaVersion !== 1) throw new Error('This project uses a newer unsupported schema.');
+    if (candidate.projectSchemaVersion !== 1 && candidate.projectSchemaVersion !== CURRENT_PROJECT_SCHEMA_VERSION) throw new Error('This project schema version is not supported.');
   }
   if (typeof rawManifest !== 'object' || rawManifest === null || Array.isArray(rawManifest)
     || !Array.isArray((rawManifest as Record<string, unknown>).assets)
@@ -241,12 +242,13 @@ export async function validateProjectArchive(file: Blob): Promise<ValidatedProje
   }
 
   const rawProject = parseJson(projectBytes, 'project.json');
-  if (typeof rawProject === 'object' && rawProject !== null && (rawProject as { schemaVersion?: unknown }).schemaVersion !== 1) {
-    throw new Error('This project uses a newer unsupported schema.');
-  }
+  const rawProjectSchemaVersion = typeof rawProject === 'object' && rawProject !== null && !Array.isArray(rawProject)
+    ? (rawProject as { schemaVersion?: unknown }).schemaVersion
+    : undefined;
+  if (manifest.projectSchemaVersion !== rawProjectSchemaVersion) throw new Error('The manifest project schema version does not match project.json.');
   let source: ProjectDocument;
   try {
-    source = validateProjectDocument(rawProject);
+    source = migrateProjectDocument(rawProject);
   } catch {
     throw new Error('project.json does not contain a valid project document.');
   }

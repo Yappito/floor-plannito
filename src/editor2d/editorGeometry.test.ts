@@ -54,6 +54,30 @@ describe('editor viewport', () => {
     expect(bounds.minX).toBeLessThan(-.1);
     expect(bounds.maxY).toBeGreaterThan(10);
   });
+
+  it('includes oriented door swing points in fit bounds', () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    const start: Vertex = { id: createId(), layerId, x: 0, y: 0 };
+    const end: Vertex = { id: createId(), layerId, x: 4, y: 0 };
+    const wall: Wall = { id: createId(), layerId, startVertexId: start.id, endVertexId: end.id, thickness: .2, height: 2.7 };
+    document.vertices.push(start, end);
+    document.walls.push(wall);
+    document.openings.push({ id: createId(), layerId, wallId: wall.id, kind: 'door', offset: 1, width: .9, sillHeight: 0, height: 2.1, hingeSide: 'end', swingSide: 'negative' });
+    expect(boundsForDocument(document)).toEqual({ minX: 0, minY: -.9, maxX: 4, maxY: 0 });
+  });
+
+  it('includes a rotated door swing arc interior extremum in fit bounds', () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    const start: Vertex = { id: createId(), layerId, x: 0, y: 0 };
+    const end: Vertex = { id: createId(), layerId, x: Math.sqrt(50), y: Math.sqrt(50) };
+    const wall: Wall = { id: createId(), layerId, startVertexId: start.id, endVertexId: end.id, thickness: .2, height: 2.7 };
+    document.vertices.push(start, end);
+    document.walls.push(wall);
+    document.openings.push({ id: createId(), layerId, wallId: wall.id, kind: 'door', offset: 1, width: 9, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive' });
+    expect(boundsForDocument(document).maxY).toBeCloseTo(Math.SQRT1_2 + 9);
+  });
 });
 
 describe('editor snapping and wall rendering', () => {
@@ -70,7 +94,7 @@ describe('editor snapping and wall rendering', () => {
     const start: Vertex = { id: createId(), layerId, x: 0, y: 0 };
     const end: Vertex = { id: createId(), layerId, x: 5, y: 0 };
     const wall: Wall = { id: createId(), layerId, startVertexId: start.id, endVertexId: end.id, thickness: 0.2, height: 2.7 };
-    const opening: Opening = { id: createId(), layerId, wallId: wall.id, kind: 'door', offset: 1, width: 0.9, sillHeight: 0, height: 2.1 };
+    const opening: Opening = { id: createId(), layerId, wallId: wall.id, kind: 'door', offset: 1, width: 0.9, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive' };
     expect(wallPlanSegments(wall, start, end, [opening])).toEqual([
       { start: { x: 0, y: 0 }, end: { x: 1, y: 0 } },
       { start: { x: 1.9, y: 0 }, end },

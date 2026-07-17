@@ -1,4 +1,5 @@
 import { MAX_PROJECT_ENTITIES, type Background, type PlanItem, type ProjectDocument } from '../domain/model';
+import { doorGeometryBoundsPoints, doorPlanGeometry } from '../geometry/doors';
 import { formatLength } from '../geometry/units';
 import { normalize, perpendicular } from '../geometry/vector';
 import { sourceToPlan } from '../geometry/transforms';
@@ -78,13 +79,13 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
         { x: endpoint.x - halfThickness, y: endpoint.y - halfThickness }, { x: endpoint.x + halfThickness, y: endpoint.y - halfThickness },
         { x: endpoint.x + halfThickness, y: endpoint.y + halfThickness }, { x: endpoint.x - halfThickness, y: endpoint.y + halfThickness },
       );
-      const direction = normalize({ x: end.x - start.x, y: end.y - start.y }); const normal = perpendicular(direction);
+      const direction = normalize({ x: end.x - start.x, y: end.y - start.y });
       for (const opening of openings) {
         const begin = pointAtWallOffset(start, end, opening.offset); const finish = pointAtWallOffset(start, end, opening.offset + opening.width);
         if (opening.kind === 'door') {
-          const leaf = { x: begin.x + normal.x * opening.width, y: begin.y + normal.y * opening.width };
-          layerMarkup.push(`<g class="opening door"><line x1="${n(begin.x)}" y1="${n(begin.y)}" x2="${n(leaf.x)}" y2="${n(leaf.y)}"/><path d="M ${n(finish.x)} ${n(finish.y)} A ${n(opening.width)} ${n(opening.width)} 0 0 0 ${n(leaf.x)} ${n(leaf.y)}"/></g>`);
-          points.push(begin, finish, leaf);
+          const geometry = doorPlanGeometry(opening, start, end);
+          layerMarkup.push(`<g class="opening door"><line x1="${n(geometry.hinge.x)}" y1="${n(geometry.hinge.y)}" x2="${n(geometry.openLeafEnd.x)}" y2="${n(geometry.openLeafEnd.y)}"/><path d="M ${n(geometry.closedLeafEnd.x)} ${n(geometry.closedLeafEnd.y)} A ${n(opening.width)} ${n(opening.width)} 0 0 ${geometry.arcSweepFlag} ${n(geometry.openLeafEnd.x)} ${n(geometry.openLeafEnd.y)}"/></g>`);
+          points.push(...doorGeometryBoundsPoints(geometry, opening.width));
         } else {
           const angle = Math.atan2(direction.y, direction.x) * 180 / Math.PI;
           layerMarkup.push(`<g class="opening window" transform="translate(${n(begin.x)} ${n(begin.y)}) rotate(${n(angle)})"><line x1="0" y1="${n(-wall.thickness * .28)}" x2="${n(opening.width)}" y2="${n(-wall.thickness * .28)}"/><line x1="0" y1="${n(wall.thickness * .28)}" x2="${n(opening.width)}" y2="${n(wall.thickness * .28)}"/></g>`);

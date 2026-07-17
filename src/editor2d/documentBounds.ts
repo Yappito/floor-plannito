@@ -1,4 +1,6 @@
+import { indexProjectDocument } from '../domain/documentIndexes';
 import type { ProjectDocument } from '../domain/model';
+import { doorGeometryBoundsPoints, doorPlanGeometry } from '../geometry/doors';
 import { sourceToPlan } from '../geometry/transforms';
 import type { Vec2 } from '../geometry/vector';
 import type { WorldBounds } from './viewport';
@@ -20,6 +22,16 @@ function rotatedItemCorners(item: ProjectDocument['items'][number]): Vec2[] {
 
 export function boundsForDocument(document: ProjectDocument): WorldBounds {
   const points: Vec2[] = document.vertices.map((vertex) => ({ x: vertex.x, y: vertex.y }));
+  const indexes = indexProjectDocument(document);
+  document.openings.forEach((opening) => {
+    if (opening.kind !== 'door') return;
+    const wall = indexes.wallsById.get(opening.wallId);
+    const start = wall && indexes.verticesById.get(wall.startVertexId);
+    const end = wall && indexes.verticesById.get(wall.endVertexId);
+    if (!start || !end) return;
+    const geometry = doorPlanGeometry(opening, start, end);
+    points.push(...doorGeometryBoundsPoints(geometry, opening.width));
+  });
   document.items.forEach((item) => points.push(...rotatedItemCorners(item)));
   document.labels.forEach((label) => points.push(...conservativeTextCorners({ text: label.text, position: label.position, rotation: label.rotation, fontSize: label.fontSize })));
   document.dimensions.forEach((dimension) => points.push(dimension.start, dimension.end));

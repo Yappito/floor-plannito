@@ -11,7 +11,7 @@ function wallFixture() {
     { id: createId(), layerId, x: 4, y: 0 },
   ];
   const wall: Wall = { id: createId(), layerId, startVertexId: vertices[0].id, endVertexId: vertices[1].id, thickness: 0.2, height: 2.7 };
-  const opening: Opening = { id: createId(), layerId, wallId: wall.id, kind: 'door', offset: 1, width: 0.9, sillHeight: 0, height: 2.1 };
+  const opening: Opening = { id: createId(), layerId, wallId: wall.id, kind: 'door', offset: 1, width: 0.9, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive' };
   return { document, vertices, wall, opening };
 }
 
@@ -29,6 +29,36 @@ describe('document command store', () => {
     expect(store.getState().redoStack).toHaveLength(1);
     store.getState().redo();
     expect(store.getState().document.walls[0].id).toBe(wall.id);
+  });
+
+  it('updates door orientation as one named command and supports undo/redo', () => {
+    const { document, vertices, wall, opening } = wallFixture();
+    document.vertices.push(...vertices);
+    document.walls.push(wall);
+    document.openings.push(opening);
+    const store = createDocumentStore(document);
+
+    store.getState().updateOpening(opening.id, { hingeSide: 'end', swingSide: 'negative' });
+    expect(store.getState().document.openings[0]).toMatchObject({ hingeSide: 'end', swingSide: 'negative' });
+    expect(store.getState().undoStack).toHaveLength(1);
+    expect(store.getState().undoStack[0].name).toBe('Update opening');
+
+    store.getState().undo();
+    expect(store.getState().document.openings[0]).toMatchObject({ hingeSide: 'start', swingSide: 'positive' });
+    store.getState().redo();
+    expect(store.getState().document.openings[0]).toMatchObject({ hingeSide: 'end', swingSide: 'negative' });
+  });
+
+  it('rejects door-only orientation changes on windows without recording history', () => {
+    const { document, vertices, wall, opening } = wallFixture();
+    document.vertices.push(...vertices);
+    document.walls.push(wall);
+    document.openings.push({ id: opening.id, layerId: opening.layerId, wallId: opening.wallId, kind: 'window', offset: opening.offset, width: opening.width, sillHeight: .9, height: 1.2 });
+    const store = createDocumentStore(document);
+
+    expect(() => store.getState().updateOpening(opening.id, { hingeSide: 'end' })).toThrow();
+    expect(store.getState().document.openings[0]).not.toHaveProperty('hingeSide');
+    expect(store.getState().undoStack).toHaveLength(0);
   });
 
   it('cascades wall openings and removes only orphaned endpoint vertices', () => {

@@ -24,6 +24,9 @@ type SettingsChanges = {
   snap?: Partial<ProjectDocument['settings']['snap']>;
 };
 
+type EntityChanges<Entity> = Entity extends unknown ? Partial<Omit<Entity, 'id'>> : never;
+type OpeningChanges = EntityChanges<Opening>;
+
 interface HistoryItem {
   name: string;
   forward: Patch[];
@@ -49,7 +52,7 @@ export interface DocumentState {
   updateWall: (id: string, changes: Partial<Omit<Wall, 'id'>>) => void;
   deleteWall: (id: string) => void;
   addOpening: (opening: Opening) => void;
-  updateOpening: (id: string, changes: Partial<Omit<Opening, 'id'>>) => void;
+  updateOpening: (id: string, changes: OpeningChanges) => void;
   deleteOpening: (id: string) => void;
   addItem: (item: PlanItem) => void;
   updateItem: (id: string, changes: Partial<Omit<PlanItem, 'id'>>) => void;

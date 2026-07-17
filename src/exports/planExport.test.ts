@@ -6,7 +6,7 @@ function plan() {
   const document = createDefaultProject('A & <plan>'); const layer = document.layers[0];
   const start = { id: createId(), layerId: layer.id, x: 0, y: 0 }; const end = { id: createId(), layerId: layer.id, x: 4, y: 0 }; const wallId = createId();
   document.vertices.push(start, end); document.walls.push({ id: wallId, layerId: layer.id, startVertexId: start.id, endVertexId: end.id, thickness: .2, height: 2.7 });
-  document.openings.push({ id: createId(), layerId: layer.id, wallId, kind: 'door', offset: 1, width: .9, sillHeight: 0, height: 2.1 });
+  document.openings.push({ id: createId(), layerId: layer.id, wallId, kind: 'door', offset: 1, width: .9, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive' });
   document.labels.push({ id: createId(), layerId: layer.id, text: '<script>& room', position: { x: 1, y: 1 }, rotation: 0, fontSize: .2 });
   return document;
 }
@@ -41,5 +41,47 @@ describe('clean plan SVG export', () => {
     expect(result.svg).toContain('text-anchor="middle"');
     expect(result.viewBox[0]).toBeLessThan(0);
     expect(result.viewBox[0] + result.viewBox[2]).toBeGreaterThan(12);
+  });
+
+  it.each([
+    ['start', 'positive', 'M 1.9 0 A 0.9 0.9 0 0 1 1 0.9'],
+    ['start', 'negative', 'M 1.9 0 A 0.9 0.9 0 0 0 1 -0.9'],
+    ['end', 'positive', 'M 1 0 A 0.9 0.9 0 0 0 1.9 0.9'],
+    ['end', 'negative', 'M 1 0 A 0.9 0.9 0 0 1 1.9 -0.9'],
+  ] as const)('exports the exact %s/%s door swing path', async (hingeSide, swingSide, path) => {
+    const document = plan();
+    const opening = document.openings[0];
+    if (opening.kind !== 'door') throw new Error('Expected a door fixture');
+    opening.hingeSide = hingeSide;
+    opening.swingSide = swingSide;
+    const result = await generatePlanSvg(document, { layerMode: 'active', activeLayerId: document.layers[0].id, includeBackground: false });
+    expect(result.svg).toContain(`<path d="${path}"/>`);
+  });
+
+  it('includes positive and negative oriented swing points in export bounds', async () => {
+    const positiveDocument = plan();
+    positiveDocument.labels = [];
+    const positive = await generatePlanSvg(positiveDocument, { layerMode: 'active', activeLayerId: positiveDocument.layers[0].id, includeBackground: false });
+    expect(positive.viewBox[1] + positive.viewBox[3]).toBeGreaterThan(.9);
+
+    const negativeDocument = plan();
+    negativeDocument.labels = [];
+    const negativeDoor = negativeDocument.openings[0];
+    if (negativeDoor.kind !== 'door') throw new Error('Expected a door fixture');
+    negativeDoor.swingSide = 'negative';
+    const negative = await generatePlanSvg(negativeDocument, { layerMode: 'active', activeLayerId: negativeDocument.layers[0].id, includeBackground: false });
+    expect(negative.viewBox[1]).toBeLessThan(-.9);
+  });
+
+  it('includes a rotated door swing arc interior extremum and margin in export bounds', async () => {
+    const document = createDefaultProject(); const layerId = document.layers[0].id;
+    const start = { id: createId(), layerId, x: 0, y: 0 }; const end = { id: createId(), layerId, x: Math.sqrt(50), y: Math.sqrt(50) }; const wallId = createId();
+    document.vertices.push(start, end); document.walls.push({ id: wallId, layerId, startVertexId: start.id, endVertexId: end.id, thickness: .2, height: 2.7 });
+    document.openings.push({ id: createId(), layerId, wallId, kind: 'door', offset: 1, width: 9, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive' });
+    const result = await generatePlanSvg(document, { layerMode: 'active', activeLayerId: layerId, includeBackground: false });
+    const rawMinX = Math.SQRT1_2 - 9 * Math.SQRT1_2;
+    const rawMaxX = Math.sqrt(50) + .1;
+    const margin = (rawMaxX - rawMinX) * .04;
+    expect(result.viewBox[1] + result.viewBox[3]).toBeCloseTo(Math.SQRT1_2 + 9 + margin);
   });
 });

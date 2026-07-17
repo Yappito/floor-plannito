@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { PlanItem, ProjectDocument } from '../domain/model';
 import { indexProjectDocument } from '../domain/documentIndexes';
+import { doorLocalGeometry } from '../geometry/doors';
 import { deriveClosedRooms, cameraSideHiddenWallIds } from '../geometry/rooms';
 import { deriveWallSolidBlocks } from '../geometry/walls';
 import type { DocumentState } from '../state/documentStore';
@@ -66,7 +67,8 @@ function furnitureObject(item: PlanItem, document: ProjectDocument, selected: bo
   return group;
 }
 
-function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, layerIds: Set<string>, selectedIds: readonly string[]): Map<string, THREE.Group> {
+// eslint-disable-next-line react-refresh/only-export-components -- Exported for scene-only tests without WebGL.
+export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, layerIds: Set<string>, selectedIds: readonly string[]): Map<string, THREE.Group> {
   const wallGroups = new Map<string, THREE.Group>();
   const selected = new Set(selectedIds);
   const indexes = indexProjectDocument(document);
@@ -82,7 +84,12 @@ function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, layerId
       for (const block of deriveWallSolidBlocks(wall, length, openings)) addBox(group, [block.width, block.height, block.depth], [block.x + block.width / 2, block.z + block.height / 2, 0], '#d9d2c5', selected.has(wall.id));
       for (const opening of openings) {
         if (opening.kind === 'window') addBox(group, [opening.width * .94, opening.height * .94, .025], [opening.offset + opening.width / 2, opening.sillHeight + opening.height / 2, 0], '#9bc8cf', selected.has(opening.id));
-        else addBox(group, [opening.width * .92, opening.height, .035], [opening.offset + opening.width * .46, opening.height / 2, -wall.thickness * .55], '#987151', selected.has(opening.id));
+        else {
+          const geometry = doorLocalGeometry(opening);
+          const closedDirection = Math.sign(geometry.closedLeafEnd.x - geometry.hinge.x);
+          const door = addBox(group, [opening.width * .92, opening.height, .035], [geometry.hinge.x + closedDirection * opening.width * .46, opening.height / 2, -geometry.normalSign * wall.thickness * .55], '#987151', selected.has(opening.id));
+          door.name = `door:${opening.id}`;
+        }
       }
       group.position.set(start.x, layer.elevation, -start.y); group.rotation.y = Math.atan2(end.y - start.y, end.x - start.x); scene.add(group); wallGroups.set(wall.id, group);
     }
