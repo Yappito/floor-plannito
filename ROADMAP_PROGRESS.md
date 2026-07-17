@@ -1,8 +1,8 @@
 ---
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
-last_updated: 2026-07-17
-next_package: "Wave 1 (P0.2 → P0.6 → P0.7 → P0.9), resume at P0.2 / define reproducible corpus shapes and benchmark budgets"
+last_updated: 2026-07-18
+next_package: "Wave 1 (P0.2 → P0.6 → P0.7 → P0.9), resume at P0.6 / inventory every existing command and shortcut"
 ---
 
 # Floor Plannito roadmap progress
@@ -69,7 +69,7 @@ Rules:
 
 | Wave | Packages (execution order) | Theme | Status |
 | --- | --- | --- | --- |
-| **W1** | P0.2 → P0.6 → P0.7 → P0.9 | Performance evidence + command registry + first drawing commands | **current** — resume at P0.2 |
+| **W1** | P0.2 → P0.6 → P0.7 → P0.9 | Performance evidence + command registry + first drawing commands | **current** — P0.2 done; resume at P0.6 |
 | **W2** | P0.3 → P0.4 → P0.5 | Spatial index, worker geometry, face extraction, threshold viewport | pending |
 | **W3** | P0.8 → P0.10 → P1.3 → P1.4 | Wall verbs, undo hardening, snapping v2, multi-select + measure v2 | pending |
 | **W4** | P1.1 → P1.2 → P1.6 → P1.10 | Rooms first-class, curved walls, opening subtypes, calculators | pending |
@@ -103,8 +103,10 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### State
 
-- **P0.1 is done and uncommitted.** The matching Playwright Chromium executable was already present when work resumed on 2026-07-17; the focused regression set, `npm run verify`, and the Chromium E2E suite all pass in the current working tree. Independent review and security audit remain complete with no unresolved findings.
-- **Blockers:** None for starting P0.2. P0.3 remains intentionally blocked on P0.2 evidence, and the known selector-interaction and reversed-wall 3D test gaps are non-blocking P0.1 residual coverage risks.
+- **P0.1 is done and committed** as `ff17d0b` (`feat: add schema v2 door orientation`). The known selector-interaction and reversed-wall 3D test gaps remain non-blocking residual coverage risks.
+- **P0.2 is done.** Deterministic small, large, and raw pro fixtures plus a production-mode Chromium harness now record parse/validation, IndexedDB load/save, SVG viewport render, DOM hit-testing, pointer snapping, geometry, SVG/PNG export, and staged JS-heap/DOM evidence. The historical baseline is `performance/baselines/P0.2-ff17d0b.json`; ordinary reruns write only ignored current-run evidence.
+- **Limits decision:** All current entity, archive, media, and import limits remain unchanged. The valid large fixture passed every budget, but raw pro was not run through validation/persistence and its 75.8-megapixel 1× PNG correctly hit the existing 40-megapixel cap. This evidence does not justify widening a persisted or resource-security boundary.
+- **Blockers:** None for P0.6. P0.3 is now ready, but remains scheduled for W2 after W1 completes. P0.5 remains blocked on P0.3.
 - The current project document version is schema v2. A separate strict schema-v1 parser feeds a v1-to-v2 migration that adds default door orientation without repairing malformed input.
 - IndexedDB remains Dexie schema version 1. Loading a schema-v1 row migrates only the in-memory value; the stored row and persisted revision remain unchanged until the next normal save. Duplicating a v1 row creates a v2 copy without rewriting the source.
 - `.floorplannito` remains archive format version 1. Import accepts a matching project schema 1 or 2 and persists an imported v2 project; export writes project schema 2.
@@ -113,11 +115,11 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W1** (P0.2 → P0.6 → P0.7 → P0.9). P0.1 remains uncommitted because this session explicitly prohibited commits; preserve it and do not perform the batch protocol's commit step unless a future user request explicitly authorizes commits. Then:
+Current wave: **W1** (P0.2 → P0.6 → P0.7 → P0.9). P0.1 is committed and P0.2 is complete. Then:
 
-1. Start **P0.2** by defining reproducible small, large, and pro-scale corpus shapes plus benchmark budgets for parse, load, save, render, hit-test, geometry, export, and memory behavior.
-2. Capture the unchanged current baseline before revising any entity or import limit. Keep fixture generation deterministic and measurements reproducible across runs.
-3. Leave **P0.6** ready as the independent command-system track; do not start P0.3 or choose index/worker implementations until P0.2 evidence exists.
+1. Start **P0.6** by inventorying every existing command and shortcut, then define stable command IDs and conflict-checked shortcut serialization rules.
+2. Use one central registry to power menus, a discoverable command palette, editable shortcuts, and the complete default shortcut map. Preserve current command/store validation and keyboard accessibility.
+3. After P0.6 passes every package gate and is committed, continue immediately to **P0.7** in W1. Do not start P0.3 until W1 completes even though P0.2 has now supplied its evidence.
 
 ## Work packages
 
@@ -127,9 +129,9 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 
 | ID | Status | Dependencies | Deliverable / acceptance summary | Next action |
 | --- | --- | --- | --- | --- |
-| **P0.1** | **done** | None | Schema v2, strict immutable v1 parser and v1→v2 migration; lazy IndexedDB migration; archive-format-1 schema compatibility; four door orientations across persistence, 2D, bounds, SVG, 3D, inspector, and undo/redo. | Complete; preserve the uncommitted package and resume at P0.2. |
-| **P0.2** | **ready** | P0.1 closure recommended | Build representative small/large/pro-scale performance fixtures; measure parse, load, save, render, hit-test, geometry, export, and memory behavior; revise entity/import limits only from recorded evidence. | Define reproducible corpus shapes and benchmark budgets; capture the current baseline before changing limits. |
-| **P0.3** | **blocked** | P0.2 | Add a maintained spatial index and bounded geometry worker protocol; move hit-testing, snapping queries, and expensive derivation off pointer-event O(n) paths without changing results. | After P0.2, choose/index a CSP-safe bundled implementation and specify worker messages, cancellation, stale-result handling, and tests. |
+| **P0.1** | **done** | None | Schema v2, strict immutable v1 parser and v1→v2 migration; lazy IndexedDB migration; archive-format-1 schema compatibility; four door orientations across persistence, 2D, bounds, SVG, 3D, inspector, and undo/redo. | Complete and committed as `ff17d0b`. |
+| **P0.2** | **done** | P0.1 closure recommended | Build representative small/large/pro-scale performance fixtures; measure parse, load, save, render, hit-test, geometry, export, and memory behavior; revise entity/import limits only from recorded evidence. | Complete; retain the corpus/baseline for P0.3 and P0.5 comparisons. Limits remain unchanged. |
+| **P0.3** | **ready** | P0.2 | Add a maintained spatial index and bounded geometry worker protocol; move hit-testing, snapping queries, and expensive derivation off pointer-event O(n) paths without changing results. | In W2, compare candidates against the P0.2 corpus; specify bundled index and worker messages, cancellation, stale-result handling, and tests. |
 | **P0.4** | **blocked** | P0.3 | Replace degree-two loop room derivation with deterministic planar face extraction supporting shared, branched, intersecting, and nested wall networks. | Define topology tolerances and a face-extraction corpus after indexed geometry is available. |
 | **P0.5** | **blocked** | P0.2, P0.3 | Introduce a canvas/WebGL interactive viewport above an evidence-based threshold while retaining SVG export fidelity, selection parity, and accessible editor controls. | Use P0.2 measurements to set the switch threshold; design renderer/index invalidation around P0.3. |
 | **P0.6** | **ready** | P0.1 closure recommended | Central command registry powering menus, palette, discoverability, conflict-checked editable shortcuts, and a complete default shortcut map. | Inventory every existing command and shortcut, then define stable command IDs and conflict/serialization rules. |
@@ -240,6 +242,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **D-003 Migration does not create hidden revisions** | 2026-07-16 | Migrate old IndexedDB rows in memory on load. Persist v2 only through the next normal save so revision/conflict behavior stays user-driven and observable. Duplication may write the new copy as current schema but must not rewrite its source. |
 | **D-004 Door orientation follows wall direction** | 2026-07-16 | `start`/`end` are opening jambs along directed wall geometry; `positive`/`negative` are wall-normal sides. Do not rename these as inside/outside because room context and wall direction can change. |
 | **D-005 Founding constraints remain mandatory** | 2026-07-16 | All packages remain browser-local with no backend; dependencies bundle same-origin and remain CSP-safe; imports are strictly bounded; compliance/analysis is advisory; standard and pro modes use one format, and standard mode must preserve/render pro data harmlessly. |
+| **D-006 Performance evidence does not relax safety bounds by proxy** | 2026-07-18 | Keep deterministic generated small/large/raw-pro fixtures and versioned Chromium evidence. Timing budgets are comparative rather than normal-CI assertions. Entity evidence may inform P0.3/P0.5 thresholds, but cannot relax archive/media/import security bounds; any persisted-limit change requires a validated candidate rerun. P0.2 leaves all limits unchanged. |
 
 ## Verification log
 
@@ -269,6 +272,15 @@ The first four rows are implementation-subagent reports, not independently captu
 | 2026-07-17 | `npm run test:e2e` after arc-bounds repair | **Pass** | Playwright Chromium launched successfully; 2/2 tests passed in 4.4s with no failures or skips. |
 | 2026-07-17 | `git diff --check` after arc-bounds repair | **Pass** | No whitespace errors. |
 | 2026-07-17 | Final focused re-review | **Pass** | The original clipping defect is fully resolved. Sweep direction, wraparound, consumer parity, and regressions were accepted with no remaining source findings; only this ledger evidence update remained. |
+| 2026-07-18 | Resume-protocol P0.1 focused regression command before P0.2 edits | **Pass** | 11/11 files and 100/100 tests passed in 1.61s. The working tree contained only the expected untracked user-owned `ROADMAP.md` and `.opencode/`; P0.1 was confirmed already committed as `ff17d0b`. |
+| 2026-07-18 | P0.2 historical production-mode Chromium capture | **Pass** | `npm run capture:perf-baseline` built the opt-in harness and passed 1/1 serial Chromium benchmark. `performance/baselines/P0.2-ff17d0b.json` records raw samples for all accepted operations, staged JS heap/DOM counters, exact expected pro rejections, and no unexpected request, WebSocket, page, console, or page error. |
+| 2026-07-18 | P0.2 ordinary performance rerun and historical-artifact guard | **Pass** | `npm run test:perf` passed 1/1 and wrote only ignored `test-results` evidence. The committed baseline SHA-256 remained `09b9f24da2d8bbe2985d86e1d0c5a2f834f1d7003ff63a84f4474d6dab5e7d6c` before and after; ordinary mode forces historical capture off. |
+| 2026-07-18 | P0.2 final focused tests | **Pass** | 9/9 files and 78/78 tests passed in 1.28s, covering deterministic corpus counts/checksums/catalog references, current-limit behavior, migration/database paths, room/wall geometry, SVG/raster bounds, and archive regressions. |
+| 2026-07-18 | `npm run verify` for P0.2 | **Pass** | Typecheck and lint passed; 22/22 unit-test files and 144/144 tests passed; normal production build passed with 166 modules transformed. Vite emitted only the existing non-blocking chunk-size warning. |
+| 2026-07-18 | Normal-build isolation with inherited performance flag | **Pass** | `VITE_PERFORMANCE_HARNESS=1 npm run build` still forced the normal build flag to `0`, transformed 166 modules, and emitted no performance-harness chunk or marker. The opt-in performance build remains separate and ignored. |
+| 2026-07-18 | `npm run test:e2e` for P0.2 | **Pass** | Playwright Chromium passed 2/2 tests in 4.2s, including the existing external-request and deployed-CSP assertions. |
+| 2026-07-18 | `git diff --check` for P0.2 | **Pass** | No whitespace errors after all implementation, report, and ledger changes. |
+| 2026-07-18 | P0.2 full-diff review and security review | **Pass after repairs** | Review findings for catalog coherence, baseline overwrite/provenance, expected-error matching, cleanup, network-policy claims, and inherited build flags were repaired and rerun. Final self-review confirmed no backend, dependency, runtime fetch, import-limit relaxation, schema split, or ordinary-production harness impact; `ROADMAP.md` and `.opencode/` remain untouched and excluded. Residual evidence limits (single headless Darwin arm64 host, no portable process/GPU memory, synthetic isolated-room topology) are documented in `performance/P0.2.md`. |
 
 ## Resume notes
 

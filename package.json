@@ -5,12 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && VITE_PERFORMANCE_HARNESS=0 vite build",
+    "build:perf": "tsc -b && VITE_PERFORMANCE_HARNESS=1 vite build --outDir dist-performance",
+    "preview:perf": "vite preview --outDir dist-performance",
     "typecheck": "tsc -b --pretty false",
-    "lint": "eslint .",
+    "lint": "eslint . --ignore-pattern dist-performance",
     "test": "vitest run",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
+    "test:perf": "npm run build:perf && PLAYWRIGHT_PERFORMANCE_CAPTURE_BASELINE=0 playwright test --config playwright.performance.config.ts",
+    "capture:perf-baseline": "node tests/performance/baselineCapturePreflight.mjs && npm run build:perf && PLAYWRIGHT_PERFORMANCE_CAPTURE_BASELINE=1 playwright test --config playwright.performance.config.ts",
     "verify": "npm run typecheck && npm run lint && npm run test:unit && npm run build"
   },
   "dependencies": {

@@ -1,0 +1,1564 @@
+{
+  "artifactVersion": "p0.2-baseline-v2",
+  "captureMode": "historical-baseline",
+  "applicationCommit": "ff17d0b764a7cdefcbfcdcf59c813acb1a7767f6",
+  "baselineApplicationCommit": "ff17d0b",
+  "capturedAt": "2026-07-17T21:57:22.544Z",
+  "environment": {
+    "operatingSystem": "darwin",
+    "architecture": "arm64",
+    "node": "v22.22.1",
+    "browser": "Chromium 149.0.7827.55",
+    "headless": true,
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "deviceScaleFactor": 1,
+    "workers": 1,
+    "chromiumFlags": [
+      "--enable-precise-memory-info"
+    ],
+    "serverMode": "Vite production build and preview"
+  },
+  "network": {
+    "allowedOrigin": "http://127.0.0.1:4174",
+    "serviceWorkers": "blocked by the Playwright browser context",
+    "policy": "Browser-context routing allows only same-origin GET document, script, stylesheet, image, and font resources. Every other routed request is aborted and reported; every routed WebSocket is closed and reported.",
+    "connectLikeCoverage": "XHR, fetch, EventSource, beacon/ping-equivalent, non-GET, cross-origin, and other non-static requests visible to Playwright routing are blocked. WebSockets are routed at context level and observed on every page.",
+    "cspCoverage": "Not exercised: this run uses Vite preview and makes no claim about deployed CSP headers.",
+    "allowedStaticRequests": [
+      {
+        "method": "GET",
+        "resourceType": "document",
+        "url": "http://127.0.0.1:4174/"
+      },
+      {
+        "method": "GET",
+        "resourceType": "script",
+        "url": "http://127.0.0.1:4174/assets/index-owfMvpcl.js"
+      },
+      {
+        "method": "GET",
+        "resourceType": "stylesheet",
+        "url": "http://127.0.0.1:4174/assets/index-mrOwzxJM.css"
+      },
+      {
+        "method": "GET",
+        "resourceType": "script",
+        "url": "http://127.0.0.1:4174/assets/PerformanceHarness-tHzmRX0_.js"
+      },
+      {
+        "method": "GET",
+        "resourceType": "script",
+        "url": "http://127.0.0.1:4174/assets/rooms-Cs5CmDOb.js"
+      }
+    ],
+    "unexpectedRequests": [],
+    "routedWebSockets": [],
+    "observedWebSockets": [],
+    "unexpectedPages": []
+  },
+  "memoryCoverage": {
+    "jsHeapUsed": "supported via CDP Performance.getMetrics JSHeapUsedSize",
+    "jsHeapTotal": "supported via CDP Performance.getMetrics JSHeapTotalSize (allocated V8 heap, not system RAM)",
+    "domCounters": "supported via CDP Memory.getDOMCounters",
+    "processTotalMemory": {
+      "status": "unsupported",
+      "reason": "Portable total process memory is not exposed by the selected CDP counters."
+    },
+    "gpuMemory": {
+      "status": "unsupported",
+      "reason": "Chromium does not expose a stable per-page GPU-memory counter through this harness."
+    }
+  },
+  "metadata": {
+    "harnessVersion": "p0.2-harness-v2",
+    "corpus": [
+      {
+        "corpusVersion": "p0.2-corpus-v2",
+        "name": "small",
+        "moduleCount": 12,
+        "columns": 4,
+        "fixedTimestamp": "2026-01-01T00:00:00.000Z",
+        "counts": {
+          "layers": 1,
+          "vertices": 48,
+          "walls": 48,
+          "openings": 24,
+          "doors": 12,
+          "windows": 12,
+          "items": 12,
+          "customFurnitureDefinitions": 0,
+          "labels": 12,
+          "dimensions": 12,
+          "backgrounds": 0,
+          "assets": 0,
+          "totalEntities": 157
+        },
+        "jsonBytes": 30795,
+        "jsonCrc32": "ca810620"
+      },
+      {
+        "corpusVersion": "p0.2-corpus-v2",
+        "name": "large",
+        "moduleCount": 1000,
+        "columns": 40,
+        "fixedTimestamp": "2026-01-01T00:00:00.000Z",
+        "counts": {
+          "layers": 1,
+          "vertices": 4000,
+          "walls": 4000,
+          "openings": 2000,
+          "doors": 1000,
+          "windows": 1000,
+          "items": 1000,
+          "customFurnitureDefinitions": 0,
+          "labels": 1000,
+          "dimensions": 1000,
+          "backgrounds": 0,
+          "assets": 0,
+          "totalEntities": 13001
+        },
+        "jsonBytes": 2529274,
+        "jsonCrc32": "0a8e5738"
+      },
+      {
+        "corpusVersion": "p0.2-corpus-v2",
+        "name": "pro",
+        "moduleCount": 2004,
+        "columns": 48,
+        "fixedTimestamp": "2026-01-01T00:00:00.000Z",
+        "counts": {
+          "layers": 1,
+          "vertices": 8016,
+          "walls": 8016,
+          "openings": 4008,
+          "doors": 2004,
+          "windows": 2004,
+          "items": 2004,
+          "customFurnitureDefinitions": 0,
+          "labels": 2004,
+          "dimensions": 2004,
+          "backgrounds": 0,
+          "assets": 0,
+          "totalEntities": 26053
+        },
+        "jsonBytes": 5065001,
+        "jsonCrc32": "32f3789c"
+      }
+    ],
+    "budgets": {
+      "version": "p0.2-budgets-v1",
+      "timingP95Ms": {
+        "small": {
+          "jsonParse": 5,
+          "parseMigrate": 20,
+          "indexedDbColdLoad": 30,
+          "indexedDbWarmLoad": 15,
+          "indexedDbColdSave": 30,
+          "indexedDbWarmSave": 20,
+          "viewportMount": 300,
+          "elementFromPointPerEvent": 0.1,
+          "pointerSnapPerEvent": 0.1,
+          "indexing": 3,
+          "bounds": 5,
+          "roomDerivation": 5,
+          "wallPlanDerivation": 5,
+          "wallSolidDerivation": 5,
+          "svgGeneration": 20,
+          "pngRasterization": 300
+        },
+        "large": {
+          "jsonParse": 80,
+          "parseMigrate": 800,
+          "indexedDbColdLoad": 900,
+          "indexedDbWarmLoad": 750,
+          "indexedDbColdSave": 900,
+          "indexedDbWarmSave": 800,
+          "viewportMount": 4000,
+          "elementFromPointPerEvent": 0.15,
+          "pointerSnapPerEvent": 4,
+          "indexing": 30,
+          "bounds": 120,
+          "roomDerivation": 150,
+          "wallPlanDerivation": 120,
+          "wallSolidDerivation": 120,
+          "svgGeneration": 1500,
+          "pngRasterization": 5000
+        },
+        "pro": {
+          "jsonParse": 160,
+          "parseMigrate": 20,
+          "indexedDbColdLoad": 0,
+          "indexedDbWarmLoad": 0,
+          "indexedDbColdSave": 0,
+          "indexedDbWarmSave": 0,
+          "viewportMount": 8000,
+          "elementFromPointPerEvent": 0.2,
+          "pointerSnapPerEvent": 8,
+          "indexing": 60,
+          "bounds": 250,
+          "roomDerivation": 300,
+          "wallPlanDerivation": 250,
+          "wallSolidDerivation": 250,
+          "svgGeneration": 3000,
+          "pngRasterization": 0
+        }
+      },
+      "memory": {
+        "unit": "bytes",
+        "stage": "after the fixture viewport is mounted and export operations have completed",
+        "jsHeapUsed": {
+          "small": 134217728,
+          "large": 536870912,
+          "pro": 805306368
+        }
+      }
+    },
+    "samplePolicy": {
+      "version": "p0.2-samples-v1",
+      "percentileMethod": "nearest-rank on ascending measured samples",
+      "clock": "browser performance.now()",
+      "timingAssertionPolicy": "Decision evidence only; benchmark budgets are never test assertions.",
+      "warmups": {
+        "small": 1,
+        "large": 1,
+        "pro": 1
+      },
+      "measuredSamples": {
+        "small": 7,
+        "large": 5,
+        "pro": 3
+      },
+      "viewportSamples": {
+        "small": 5,
+        "large": 3,
+        "pro": 3
+      },
+      "rasterSamples": {
+        "small": 3,
+        "large": 3,
+        "pro": 1
+      },
+      "queryEventsPerSample": {
+        "small": 1000,
+        "large": 200,
+        "pro": 100
+      }
+    }
+  },
+  "results": [
+    {
+      "fixture": "small",
+      "manifest": {
+        "corpusVersion": "p0.2-corpus-v2",
+        "name": "small",
+        "moduleCount": 12,
+        "columns": 4,
+        "fixedTimestamp": "2026-01-01T00:00:00.000Z",
+        "counts": {
+          "layers": 1,
+          "vertices": 48,
+          "walls": 48,
+          "openings": 24,
+          "doors": 12,
+          "windows": 12,
+          "items": 12,
+          "customFurnitureDefinitions": 0,
+          "labels": 12,
+          "dimensions": 12,
+          "backgrounds": 0,
+          "assets": 0,
+          "totalEntities": 157
+        },
+        "jsonBytes": 30795,
+        "jsonCrc32": "ca810620"
+      },
+      "parsing": {
+        "jsonParse": {
+          "metric": "jsonParse",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            0.1
+          ],
+          "rawSamples": [
+            0,
+            0,
+            0.1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "median": 0,
+          "p95": 0.1,
+          "budgetP95": 5,
+          "budgetOutcome": "pass",
+          "details": {
+            "schemaVersion": 2,
+            "entityCount": 157,
+            "jsonBytes": 30795
+          }
+        },
+        "parseMigrate": {
+          "metric": "parseMigrate",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            3.3
+          ],
+          "rawSamples": [
+            0.5,
+            0.3,
+            0.3,
+            0.2,
+            0.2,
+            0.3,
+            0.2
+          ],
+          "median": 0.3,
+          "p95": 0.5,
+          "budgetP95": 20,
+          "budgetOutcome": "pass",
+          "details": {
+            "schemaVersion": 2,
+            "validated": true,
+            "entityCount": 157
+          }
+        }
+      },
+      "persistence": {
+        "coldLoad": {
+          "metric": "indexedDbColdLoad",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            1
+          ],
+          "rawSamples": [
+            0.6,
+            0.7,
+            0.5,
+            0.6,
+            0.5,
+            0.7,
+            0.4
+          ],
+          "median": 0.6,
+          "p95": 0.7,
+          "budgetP95": 30,
+          "budgetOutcome": "pass",
+          "details": {
+            "persistedRevision": 0,
+            "entityCount": 157
+          }
+        },
+        "warmLoad": {
+          "metric": "indexedDbWarmLoad",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            0.4
+          ],
+          "rawSamples": [
+            0.2,
+            0.4,
+            0.4,
+            0.3,
+            0.3,
+            0.3,
+            0.3
+          ],
+          "median": 0.3,
+          "p95": 0.4,
+          "budgetP95": 15,
+          "budgetOutcome": "pass",
+          "details": {
+            "persistedRevision": 0,
+            "entityCount": 157
+          }
+        },
+        "coldSave": {
+          "metric": "indexedDbColdSave",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            1.6
+          ],
+          "rawSamples": [
+            0.8,
+            0.7,
+            0.8,
+            0.9,
+            0.7,
+            0.7,
+            0.7
+          ],
+          "median": 0.7,
+          "p95": 0.9,
+          "budgetP95": 30,
+          "budgetOutcome": "pass",
+          "details": {
+            "finalPersistedRevision": 8,
+            "committed": true
+          }
+        },
+        "warmSave": {
+          "metric": "indexedDbWarmSave",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            0.6
+          ],
+          "rawSamples": [
+            0.5,
+            0.5,
+            0.5,
+            0.5,
+            0.8,
+            0.5,
+            0.4
+          ],
+          "median": 0.5,
+          "p95": 0.8,
+          "budgetP95": 20,
+          "budgetOutcome": "pass",
+          "details": {
+            "finalPersistedRevision": 16,
+            "committed": true
+          }
+        }
+      },
+      "viewport": {
+        "metric": "viewportMount",
+        "unit": "ms",
+        "status": "measured",
+        "warmupSamples": [
+          38.7
+        ],
+        "rawSamples": [
+          49.6,
+          50,
+          51.8,
+          50.1,
+          49.4
+        ],
+        "median": 50,
+        "p95": 51.8,
+        "budgetP95": 300,
+        "budgetOutcome": "pass",
+        "details": {
+          "viewportWidth": 1082,
+          "viewportHeight": 900,
+          "domElements": 642,
+          "svgElements": 441,
+          "svgGroups": 122,
+          "svgLines": 192,
+          "accessibleEntityButtons": 108
+        }
+      },
+      "queries": {
+        "elementFromPoint": {
+          "metric": "elementFromPointPerEvent",
+          "unit": "ms/event",
+          "status": "measured",
+          "warmupSamples": [
+            0.0009
+          ],
+          "rawSamples": [
+            0.0007,
+            0.0008,
+            0.0008,
+            0.0007,
+            0.0007,
+            0.0007,
+            0.0007
+          ],
+          "median": 0.0007,
+          "p95": 0.0008,
+          "budgetP95": 0.1,
+          "budgetOutcome": "pass",
+          "details": {
+            "eventsPerSample": 1000,
+            "entityHits": 1000,
+            "clientX": 566,
+            "clientY": 343.75
+          }
+        },
+        "pointerSnap": {
+          "metric": "pointerSnapPerEvent",
+          "unit": "ms/event",
+          "status": "measured",
+          "warmupSamples": [
+            0.0165
+          ],
+          "rawSamples": [
+            0.0117,
+            0.0107,
+            0.0097,
+            0.0089,
+            0.0089,
+            0.0083,
+            0.0083
+          ],
+          "median": 0.0089,
+          "p95": 0.0117,
+          "budgetP95": 0.1,
+          "budgetOutcome": "pass",
+          "details": {
+            "eventsPerSample": 1000,
+            "delivered": 1000,
+            "activeVerticesScannedPerEvent": 48,
+            "activeWallsScannedPerEvent": 48,
+            "productionPointerMoveObserved": true,
+            "productionPointerMoveProbe": "measure overlay endpoint changed from 2,1.275 to 3.28,1.275",
+            "path": "PlanEditor pointermove -> worldPoint -> snapPoint (vertices, then walls)"
+          }
+        }
+      },
+      "geometry": {
+        "indexing": {
+          "metric": "indexing",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            0
+          ],
+          "rawSamples": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "median": 0,
+          "p95": 0,
+          "budgetP95": 3,
+          "budgetOutcome": "pass",
+          "details": {
+            "verticesIndexed": 48,
+            "wallsIndexed": 48,
+            "wallsWithOpenings": 24
+          }
+        },
+        "bounds": {
+          "metric": "bounds",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            0.3
+          ],
+          "rawSamples": [
+            0.1,
+            0.1,
+            0,
+            0.1,
+            0.1,
+            0,
+            0
+          ],
+          "median": 0.1,
+          "p95": 0.1,
+          "budgetP95": 5,
+          "budgetOutcome": "pass",
+          "details": {
+            "minX": 0,
+            "minY": -0.7,
+            "maxX": 8.06,
+            "maxY": 4.54
+          }
+        },
+        "rooms": {
+          "metric": "roomDerivation",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            0.2
+          ],
+          "rawSamples": [
+            0.1,
+            0.1,
+            0,
+            0,
+            0,
+            0.1,
+            0
+          ],
+          "median": 0,
+          "p95": 0.1,
+          "budgetP95": 5,
+          "budgetOutcome": "pass",
+          "details": {
+            "rooms": 12
+          }
+        },
+        "wallPlan": {
+          "metric": "wallPlanDerivation",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            0.1
+          ],
+          "rawSamples": [
+            0,
+            0,
+            0,
+            0.1,
+            0,
+            0.1,
+            0
+          ],
+          "median": 0,
+          "p95": 0.1,
+          "budgetP95": 5,
+          "budgetOutcome": "pass",
+          "details": {
+            "walls": 48,
+            "planSegments": 72
+          }
+        },
+        "wallSolid": {
+          "metric": "wallSolidDerivation",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            0.1
+          ],
+          "rawSamples": [
+            0,
+            0,
+            0,
+            0,
+            0.1,
+            0.1,
+            0
+          ],
+          "median": 0,
+          "p95": 0.1,
+          "budgetP95": 5,
+          "budgetOutcome": "pass",
+          "details": {
+            "walls": 48,
+            "solidBlocks": 108
+          }
+        }
+      },
+      "export": {
+        "svg": {
+          "metric": "svgGeneration",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            0.8
+          ],
+          "rawSamples": [
+            0.2,
+            0.2,
+            0.2,
+            0.1,
+            0.1,
+            0.2,
+            0.2
+          ],
+          "median": 0.2,
+          "p95": 0.2,
+          "budgetP95": 20,
+          "budgetOutcome": "pass",
+          "details": {
+            "bytes": 15892,
+            "crc32": "b701e03a",
+            "width": 884,
+            "height": 596,
+            "viewBox": "-0.3872,-1.0272,8.8344,5.9544"
+          }
+        },
+        "png": {
+          "metric": "pngRasterization",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            17.9
+          ],
+          "rawSamples": [
+            3.7,
+            3.5,
+            3.2
+          ],
+          "median": 3.5,
+          "p95": 3.7,
+          "budgetP95": 300,
+          "budgetOutcome": "pass",
+          "details": {
+            "bytes": 52433,
+            "width": 884,
+            "height": 596,
+            "scale": 1,
+            "background": "white",
+            "crc32": "e76eaac6"
+          }
+        }
+      }
+    },
+    {
+      "fixture": "large",
+      "manifest": {
+        "corpusVersion": "p0.2-corpus-v2",
+        "name": "large",
+        "moduleCount": 1000,
+        "columns": 40,
+        "fixedTimestamp": "2026-01-01T00:00:00.000Z",
+        "counts": {
+          "layers": 1,
+          "vertices": 4000,
+          "walls": 4000,
+          "openings": 2000,
+          "doors": 1000,
+          "windows": 1000,
+          "items": 1000,
+          "customFurnitureDefinitions": 0,
+          "labels": 1000,
+          "dimensions": 1000,
+          "backgrounds": 0,
+          "assets": 0,
+          "totalEntities": 13001
+        },
+        "jsonBytes": 2529274,
+        "jsonCrc32": "0a8e5738"
+      },
+      "parsing": {
+        "jsonParse": {
+          "metric": "jsonParse",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            3.4
+          ],
+          "rawSamples": [
+            2.7,
+            3.2,
+            2.4,
+            2.6,
+            2.9
+          ],
+          "median": 2.7,
+          "p95": 3.2,
+          "budgetP95": 80,
+          "budgetOutcome": "pass",
+          "details": {
+            "schemaVersion": 2,
+            "entityCount": 13001,
+            "jsonBytes": 2529274
+          }
+        },
+        "parseMigrate": {
+          "metric": "parseMigrate",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            22
+          ],
+          "rawSamples": [
+            21.5,
+            16.2,
+            14.5,
+            14.9,
+            15.4
+          ],
+          "median": 15.4,
+          "p95": 21.5,
+          "budgetP95": 800,
+          "budgetOutcome": "pass",
+          "details": {
+            "schemaVersion": 2,
+            "validated": true,
+            "entityCount": 13001
+          }
+        }
+      },
+      "persistence": {
+        "coldLoad": {
+          "metric": "indexedDbColdLoad",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            17.4
+          ],
+          "rawSamples": [
+            15.9,
+            15.8,
+            15.6,
+            14.4,
+            15.8
+          ],
+          "median": 15.8,
+          "p95": 15.9,
+          "budgetP95": 900,
+          "budgetOutcome": "pass",
+          "details": {
+            "persistedRevision": 0,
+            "entityCount": 13001
+          }
+        },
+        "warmLoad": {
+          "metric": "indexedDbWarmLoad",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            15.5
+          ],
+          "rawSamples": [
+            14.2,
+            14.8,
+            14.2,
+            15.4,
+            13.9
+          ],
+          "median": 14.2,
+          "p95": 15.4,
+          "budgetP95": 750,
+          "budgetOutcome": "pass",
+          "details": {
+            "persistedRevision": 0,
+            "entityCount": 13001
+          }
+        },
+        "coldSave": {
+          "metric": "indexedDbColdSave",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            21.2
+          ],
+          "rawSamples": [
+            20.7,
+            21.4,
+            19.8,
+            21.5,
+            22
+          ],
+          "median": 21.4,
+          "p95": 22,
+          "budgetP95": 900,
+          "budgetOutcome": "pass",
+          "details": {
+            "finalPersistedRevision": 6,
+            "committed": true
+          }
+        },
+        "warmSave": {
+          "metric": "indexedDbWarmSave",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            20.7
+          ],
+          "rawSamples": [
+            19.2,
+            20.9,
+            20.9,
+            20.5,
+            25.4
+          ],
+          "median": 20.9,
+          "p95": 25.4,
+          "budgetP95": 800,
+          "budgetOutcome": "pass",
+          "details": {
+            "finalPersistedRevision": 12,
+            "committed": true
+          }
+        }
+      },
+      "viewport": {
+        "metric": "viewportMount",
+        "unit": "ms",
+        "status": "measured",
+        "warmupSamples": [
+          232.5
+        ],
+        "rawSamples": [
+          220.4,
+          215.4,
+          247
+        ],
+        "median": 220.4,
+        "p95": 247,
+        "budgetP95": 4000,
+        "budgetOutcome": "pass",
+        "details": {
+          "viewportWidth": 1082,
+          "viewportHeight": 900,
+          "domElements": 45102,
+          "svgElements": 36009,
+          "svgGroups": 10002,
+          "svgLines": 16000,
+          "accessibleEntityButtons": 9000
+        }
+      },
+      "queries": {
+        "elementFromPoint": {
+          "metric": "elementFromPointPerEvent",
+          "unit": "ms/event",
+          "status": "measured",
+          "warmupSamples": [
+            0.0055
+          ],
+          "rawSamples": [
+            0.005,
+            0.0055,
+            0.005,
+            0.005,
+            0.005
+          ],
+          "median": 0.005,
+          "p95": 0.0055,
+          "budgetP95": 0.15,
+          "budgetOutcome": "pass",
+          "details": {
+            "eventsPerSample": 200,
+            "entityHits": 200,
+            "clientX": 566,
+            "clientY": 343.75
+          }
+        },
+        "pointerSnap": {
+          "metric": "pointerSnapPerEvent",
+          "unit": "ms/event",
+          "status": "measured",
+          "warmupSamples": [
+            0.189
+          ],
+          "rawSamples": [
+            0.1695,
+            0.1655,
+            0.167,
+            0.166,
+            0.166
+          ],
+          "median": 0.166,
+          "p95": 0.1695,
+          "budgetP95": 4,
+          "budgetOutcome": "pass",
+          "details": {
+            "eventsPerSample": 200,
+            "delivered": 200,
+            "activeVerticesScannedPerEvent": 4000,
+            "activeWallsScannedPerEvent": 4000,
+            "productionPointerMoveObserved": true,
+            "productionPointerMoveProbe": "measure overlay endpoint changed from 2,1.275 to 3.28,1.275",
+            "path": "PlanEditor pointermove -> worldPoint -> snapPoint (vertices, then walls)"
+          }
+        }
+      },
+      "geometry": {
+        "indexing": {
+          "metric": "indexing",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            0.9
+          ],
+          "rawSamples": [
+            0.5,
+            0.4,
+            0.4,
+            0.3,
+            0.3
+          ],
+          "median": 0.4,
+          "p95": 0.5,
+          "budgetP95": 30,
+          "budgetOutcome": "pass",
+          "details": {
+            "verticesIndexed": 4000,
+            "wallsIndexed": 4000,
+            "wallsWithOpenings": 2000
+          }
+        },
+        "bounds": {
+          "metric": "bounds",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            3.1
+          ],
+          "rawSamples": [
+            1.3,
+            1.4,
+            1.3,
+            1.6,
+            1.1
+          ],
+          "median": 1.3,
+          "p95": 1.6,
+          "budgetP95": 120,
+          "budgetOutcome": "pass",
+          "details": {
+            "minX": 0,
+            "minY": -0.7,
+            "maxX": 80.78,
+            "maxY": 37.98
+          }
+        },
+        "rooms": {
+          "metric": "roomDerivation",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            2.6
+          ],
+          "rawSamples": [
+            1.6,
+            1.5,
+            1.5,
+            1.6,
+            1.5
+          ],
+          "median": 1.5,
+          "p95": 1.6,
+          "budgetP95": 150,
+          "budgetOutcome": "pass",
+          "details": {
+            "rooms": 1000
+          }
+        },
+        "wallPlan": {
+          "metric": "wallPlanDerivation",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            0.8
+          ],
+          "rawSamples": [
+            0.5,
+            1,
+            0.6,
+            0.5,
+            0.6
+          ],
+          "median": 0.6,
+          "p95": 1,
+          "budgetP95": 120,
+          "budgetOutcome": "pass",
+          "details": {
+            "walls": 4000,
+            "planSegments": 6000
+          }
+        },
+        "wallSolid": {
+          "metric": "wallSolidDerivation",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            1.2
+          ],
+          "rawSamples": [
+            0.6,
+            0.6,
+            0.6,
+            0.5,
+            0.6
+          ],
+          "median": 0.6,
+          "p95": 0.6,
+          "budgetP95": 120,
+          "budgetOutcome": "pass",
+          "details": {
+            "walls": 4000,
+            "solidBlocks": 9000
+          }
+        }
+      },
+      "export": {
+        "svg": {
+          "metric": "svgGeneration",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            15.4
+          ],
+          "rawSamples": [
+            16.5,
+            13.9,
+            14.4,
+            15,
+            12.9
+          ],
+          "median": 14.4,
+          "p95": 16.5,
+          "budgetP95": 1500,
+          "budgetOutcome": "pass",
+          "details": {
+            "bytes": 1323185,
+            "crc32": "30a54e17",
+            "width": 8738,
+            "height": 4522,
+            "viewBox": "-3.296,-3.936,87.372,45.212"
+          }
+        },
+        "png": {
+          "metric": "pngRasterization",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            256.4
+          ],
+          "rawSamples": [
+            191.2,
+            192.5,
+            193.6
+          ],
+          "median": 192.5,
+          "p95": 193.6,
+          "budgetP95": 5000,
+          "budgetOutcome": "pass",
+          "details": {
+            "bytes": 3128244,
+            "width": 8738,
+            "height": 4522,
+            "scale": 1,
+            "background": "white",
+            "crc32": "481aebe5"
+          }
+        }
+      }
+    },
+    {
+      "fixture": "pro",
+      "manifest": {
+        "corpusVersion": "p0.2-corpus-v2",
+        "name": "pro",
+        "moduleCount": 2004,
+        "columns": 48,
+        "fixedTimestamp": "2026-01-01T00:00:00.000Z",
+        "counts": {
+          "layers": 1,
+          "vertices": 8016,
+          "walls": 8016,
+          "openings": 4008,
+          "doors": 2004,
+          "windows": 2004,
+          "items": 2004,
+          "customFurnitureDefinitions": 0,
+          "labels": 2004,
+          "dimensions": 2004,
+          "backgrounds": 0,
+          "assets": 0,
+          "totalEntities": 26053
+        },
+        "jsonBytes": 5065001,
+        "jsonCrc32": "32f3789c"
+      },
+      "parsing": {
+        "jsonParse": {
+          "metric": "jsonParse",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            6.1
+          ],
+          "rawSamples": [
+            5.6,
+            7.4,
+            5.3
+          ],
+          "median": 5.6,
+          "p95": 7.4,
+          "budgetP95": 160,
+          "budgetOutcome": "pass",
+          "details": {
+            "schemaVersion": 2,
+            "entityCount": 26053,
+            "jsonBytes": 5065001
+          }
+        },
+        "parseMigrate": {
+          "metric": "parseMigrate",
+          "unit": "ms",
+          "status": "expected-rejection",
+          "warmupSamples": [
+            23.3
+          ],
+          "rawSamples": [
+            4.9,
+            4.9,
+            6.1
+          ],
+          "median": 4.9,
+          "p95": 6.1,
+          "budgetP95": null,
+          "budgetOutcome": "not-applicable",
+          "details": {
+            "rejection": "Project collection exceeds the 8,000 vertices limit."
+          }
+        }
+      },
+      "persistence": {
+        "coldLoad": {
+          "metric": "indexedDbColdLoad",
+          "unit": "ms",
+          "status": "blocked-preflight",
+          "warmupSamples": [],
+          "rawSamples": [],
+          "median": null,
+          "p95": null,
+          "budgetP95": null,
+          "budgetOutcome": "not-applicable",
+          "details": {
+            "rejection": "Project collection exceeds the 8,000 vertices limit.",
+            "persisted": false,
+            "reason": "The benchmark-only pro fixture is never inserted into production persistence."
+          }
+        },
+        "warmLoad": {
+          "metric": "indexedDbWarmLoad",
+          "unit": "ms",
+          "status": "blocked-preflight",
+          "warmupSamples": [],
+          "rawSamples": [],
+          "median": null,
+          "p95": null,
+          "budgetP95": null,
+          "budgetOutcome": "not-applicable",
+          "details": {
+            "rejection": "Project collection exceeds the 8,000 vertices limit.",
+            "persisted": false,
+            "reason": "The benchmark-only pro fixture is never inserted into production persistence."
+          }
+        },
+        "coldSave": {
+          "metric": "indexedDbColdSave",
+          "unit": "ms",
+          "status": "blocked-preflight",
+          "warmupSamples": [],
+          "rawSamples": [],
+          "median": null,
+          "p95": null,
+          "budgetP95": null,
+          "budgetOutcome": "not-applicable",
+          "details": {
+            "rejection": "Project collection exceeds the 8,000 vertices limit.",
+            "persisted": false,
+            "reason": "The benchmark-only pro fixture is never inserted into production persistence."
+          }
+        },
+        "warmSave": {
+          "metric": "indexedDbWarmSave",
+          "unit": "ms",
+          "status": "blocked-preflight",
+          "warmupSamples": [],
+          "rawSamples": [],
+          "median": null,
+          "p95": null,
+          "budgetP95": null,
+          "budgetOutcome": "not-applicable",
+          "details": {
+            "rejection": "Project collection exceeds the 8,000 vertices limit.",
+            "persisted": false,
+            "reason": "The benchmark-only pro fixture is never inserted into production persistence."
+          }
+        }
+      },
+      "viewport": {
+        "metric": "viewportMount",
+        "unit": "ms",
+        "status": "measured",
+        "warmupSamples": [
+          432.2
+        ],
+        "rawSamples": [
+          463.6,
+          451.2,
+          451.1
+        ],
+        "median": 451.2,
+        "p95": 463.6,
+        "budgetP95": 8000,
+        "budgetOutcome": "pass",
+        "details": {
+          "viewportWidth": 1082,
+          "viewportHeight": 900,
+          "domElements": 90282,
+          "svgElements": 72153,
+          "svgGroups": 20042,
+          "svgLines": 32064,
+          "accessibleEntityButtons": 18036
+        }
+      },
+      "queries": {
+        "elementFromPoint": {
+          "metric": "elementFromPointPerEvent",
+          "unit": "ms/event",
+          "status": "measured",
+          "warmupSamples": [
+            0.009
+          ],
+          "rawSamples": [
+            0.01,
+            0.01,
+            0.009
+          ],
+          "median": 0.01,
+          "p95": 0.01,
+          "budgetP95": 0.2,
+          "budgetOutcome": "pass",
+          "details": {
+            "eventsPerSample": 100,
+            "entityHits": 100,
+            "clientX": 566,
+            "clientY": 343.75
+          }
+        },
+        "pointerSnap": {
+          "metric": "pointerSnapPerEvent",
+          "unit": "ms/event",
+          "status": "measured",
+          "warmupSamples": [
+            0.375
+          ],
+          "rawSamples": [
+            0.329,
+            0.326,
+            0.326
+          ],
+          "median": 0.326,
+          "p95": 0.329,
+          "budgetP95": 8,
+          "budgetOutcome": "pass",
+          "details": {
+            "eventsPerSample": 100,
+            "delivered": 100,
+            "activeVerticesScannedPerEvent": 8016,
+            "activeWallsScannedPerEvent": 8016,
+            "productionPointerMoveObserved": true,
+            "productionPointerMoveProbe": "measure overlay endpoint changed from 2,1.275 to 3.28,1.275",
+            "path": "PlanEditor pointermove -> worldPoint -> snapPoint (vertices, then walls)"
+          }
+        }
+      },
+      "geometry": {
+        "indexing": {
+          "metric": "indexing",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            1.6
+          ],
+          "rawSamples": [
+            0.6,
+            0.7,
+            0.6
+          ],
+          "median": 0.6,
+          "p95": 0.7,
+          "budgetP95": 60,
+          "budgetOutcome": "pass",
+          "details": {
+            "verticesIndexed": 8016,
+            "wallsIndexed": 8016,
+            "wallsWithOpenings": 4008
+          }
+        },
+        "bounds": {
+          "metric": "bounds",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            4.6
+          ],
+          "rawSamples": [
+            3.2,
+            2.3,
+            2
+          ],
+          "median": 2.3,
+          "p95": 3.2,
+          "budgetP95": 250,
+          "budgetOutcome": "pass",
+          "details": {
+            "minX": 0,
+            "minY": -0.7,
+            "maxX": 96.94,
+            "maxY": 63.82
+          }
+        },
+        "rooms": {
+          "metric": "roomDerivation",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            2.6
+          ],
+          "rawSamples": [
+            2.5,
+            2.4,
+            2.5
+          ],
+          "median": 2.5,
+          "p95": 2.5,
+          "budgetP95": 300,
+          "budgetOutcome": "pass",
+          "details": {
+            "rooms": 2004
+          }
+        },
+        "wallPlan": {
+          "metric": "wallPlanDerivation",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            1.2
+          ],
+          "rawSamples": [
+            1.2,
+            1,
+            0.9
+          ],
+          "median": 1,
+          "p95": 1.2,
+          "budgetP95": 250,
+          "budgetOutcome": "pass",
+          "details": {
+            "walls": 8016,
+            "planSegments": 12024
+          }
+        },
+        "wallSolid": {
+          "metric": "wallSolidDerivation",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            1.4
+          ],
+          "rawSamples": [
+            1.2,
+            1,
+            1.3
+          ],
+          "median": 1.2,
+          "p95": 1.3,
+          "budgetP95": 250,
+          "budgetOutcome": "pass",
+          "details": {
+            "walls": 8016,
+            "solidBlocks": 18036
+          }
+        }
+      },
+      "export": {
+        "svg": {
+          "metric": "svgGeneration",
+          "unit": "ms",
+          "status": "measured",
+          "warmupSamples": [
+            26.8
+          ],
+          "rawSamples": [
+            24.3,
+            23,
+            23
+          ],
+          "median": 23,
+          "p95": 24.3,
+          "budgetP95": 3000,
+          "budgetOutcome": "pass",
+          "details": {
+            "bytes": 2656407,
+            "crc32": "fcbadd9e",
+            "width": 10483,
+            "height": 7235,
+            "viewBox": "-3.9424,-4.5824,104.8248,72.3448"
+          }
+        },
+        "png": {
+          "metric": "pngRasterization",
+          "unit": "ms",
+          "status": "expected-rejection",
+          "warmupSamples": [
+            0.8
+          ],
+          "rawSamples": [
+            0
+          ],
+          "median": 0,
+          "p95": 0,
+          "budgetP95": null,
+          "budgetOutcome": "not-applicable",
+          "details": {
+            "rejection": "The requested PNG exceeds the safe 40 megapixel limit.",
+            "width": 10483,
+            "height": 7235,
+            "scale": 1,
+            "background": "white"
+          }
+        }
+      }
+    }
+  ],
+  "memory": {
+    "stages": [
+      {
+        "stage": "harness-ready",
+        "jsHeapUsedBytes": 15566744,
+        "jsHeapTotalBytes": 16334848,
+        "documents": 1,
+        "nodes": 32,
+        "jsEventListeners": 158
+      },
+      {
+        "stage": "after-small",
+        "jsHeapUsedBytes": 19328364,
+        "jsHeapTotalBytes": 20152320,
+        "documents": 1,
+        "nodes": 894,
+        "jsEventListeners": 434
+      },
+      {
+        "stage": "after-large",
+        "jsHeapUsedBytes": 46167096,
+        "jsHeapTotalBytes": 48201728,
+        "documents": 1,
+        "nodes": 56222,
+        "jsEventListeners": 9326
+      },
+      {
+        "stage": "after-pro",
+        "jsHeapUsedBytes": 73763260,
+        "jsHeapTotalBytes": 75726848,
+        "documents": 1,
+        "nodes": 112446,
+        "jsEventListeners": 18362
+      },
+      {
+        "stage": "after-cleanup",
+        "jsHeapUsedBytes": 18426892,
+        "jsHeapTotalBytes": 19628032,
+        "documents": 1,
+        "nodes": 32,
+        "jsEventListeners": 158
+      }
+    ],
+    "outcomes": {
+      "small": {
+        "budgetJsHeapUsedBytes": 134217728,
+        "outcome": "pass"
+      },
+      "large": {
+        "budgetJsHeapUsedBytes": 536870912,
+        "outcome": "pass"
+      },
+      "pro": {
+        "budgetJsHeapUsedBytes": 805306368,
+        "outcome": "pass"
+      }
+    }
+  },
+  "diagnostics": {
+    "consoleErrors": [],
+    "pageErrors": []
+  }
+}
