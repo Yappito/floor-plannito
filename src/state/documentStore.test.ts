@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDefaultProject, createId } from '../domain/defaults';
-import { PROJECT_COLLECTION_LIMITS, type Opening, type Vertex, type Wall } from '../domain/model';
+import { PROJECT_COLLECTION_LIMITS, type Opening, type PlanItem, type Vertex, type Wall } from '../domain/model';
 import { createDocumentStore } from './documentStore';
 
 function wallFixture() {
@@ -257,5 +257,157 @@ describe('document command store', () => {
     store.getState().updateLayer(document.layers[0].id, { locked: false });
     store.getState().updateWall(wall.id, { thickness: .3 });
     expect(store.getState().document.walls[0].thickness).toBe(.3);
+  });
+
+  it('preserves patch integrity for cross-entity undo/redo across walls, openings, items, and labels', () => {
+    const store = createDocumentStore(createDefaultProject());
+    const layerId = store.getState().document.layers[0].id;
+
+    // Add a wall
+    const v1: Vertex = { id: createId(), layerId, x: 0, y: 0 };
+    const v2: Vertex = { id: createId(), layerId, x: 4, y: 0 };
+    const wall: Wall = { id: createId(), layerId, startVertexId: v1.id, endVertexId: v2.id, thickness: 0.2, height: 2.7 };
+    store.getState().addWall(wall, [v1, v2]);
+    expect(store.getState().document.walls).toHaveLength(1);
+    expect(store.getState().document.vertices).toHaveLength(2);
+
+    // Add an opening on the wall
+    const opening: Opening = { id: createId(), layerId, wallId: wall.id, kind: 'door', offset: 1, width: 0.9, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive' };
+    store.getState().addOpening(opening);
+    expect(store.getState().document.openings).toHaveLength(1);
+
+    // Add an item
+    const item: PlanItem = { id: createId(), layerId, category: 'chair', catalogItemId: 'chair-1', customItemId: null, transform: { x: 2, y: 2, elevation: 0, rotation: 0 }, width: 0.6, depth: 0.6, height: 0.9 };
+    store.getState().addItem(item);
+    expect(store.getState().document.items).toHaveLength(1);
+
+    // Add a label
+    store.getState().addAnnotation({ kind: 'label', value: { id: createId(), layerId, text: 'Test label', position: { x: 1, y: 1 }, rotation: 0, fontSize: 0.24 } });
+    expect(store.getState().document.labels).toHaveLength(1);
+
+    // Undo all four operations
+    expect(store.getState().undoStack).toHaveLength(4);
+    store.getState().undo(); // undo label
+    expect(store.getState().document.labels).toHaveLength(0);
+    store.getState().undo(); // undo item
+    expect(store.getState().document.items).toHaveLength(0);
+    store.getState().undo(); // undo opening
+    expect(store.getState().document.openings).toHaveLength(0);
+    store.getState().undo(); // undo wall
+    expect(store.getState().document.walls).toHaveLength(0);
+    expect(store.getState().document.vertices).toHaveLength(0);
+
+    // Redo all four
+    expect(store.getState().redoStack).toHaveLength(4);
+    store.getState().redo(); // redo wall
+    expect(store.getState().document.walls).toHaveLength(1);
+    expect(store.getState().document.vertices).toHaveLength(2);
+    store.getState().redo(); // redo opening
+    expect(store.getState().document.openings).toHaveLength(1);
+    store.getState().redo(); // redo item
+    expect(store.getState().document.items).toHaveLength(1);
+    store.getState().redo(); // redo label
+    expect(store.getState().document.labels).toHaveLength(1);
+
+    // Final state matches original
+    expect(store.getState().document.walls[0].id).toBe(wall.id);
+    expect(store.getState().document.openings[0].id).toBe(opening.id);
+    expect(store.getState().document.items[0].id).toBe(item.id);
+  });
+
+  it('bounds history at MAX_HISTORY and preserves saveStatus across undo/redo', () => {
+    const store = createDocumentStore(createDefaultProject());
+    const layerId = store.getState().document.layers[0].id;
+
+    // Perform many operations to exceed the history bound
+    for (let i = 0; i < 110; i++) {
+      const vId1 = createId();
+      const vId2 = createId();
+      store.getState().addWall(
+        { id: createId(), layerId, startVertexId: vId1, endVertexId: vId2, thickness: 0.2, height: 2.7 },
+        [{ id: vId1, layerId, x: i, y: 0 }, { id: vId2, layerId, x: i + 1, y: 0 }],
+      );
+    }
+
+    // History is bounded to MAX_HISTORY
+    expect(store.getState().undoStack.length).toBeLessThanOrEqual(100);
+    expect(store.getState().undoStack).toHaveLength(100);
+
+    // Save status remains 'dirty' after operations
+    expect(store.getState().saveStatus).toBe('dirty');
+
+    // Undoing resets saveStatus to dirty (it was already dirty)
+    store.getState().undo();
+    expect(store.getState().saveStatus).toBe('dirty');
+
+    // Simulate marking saved
+    store.getState().markSaved(1);
+    expect(store.getState().saveStatus).toBe('saved');
+
+    // Undo transitions from saved to dirty
+    store.getState().undo();
+    expect(store.getState().saveStatus).toBe('dirty');
+
+    // Redo transitions from dirty back... still dirty (no saved state)
+    store.getState().redo();
+    expect(store.getState().saveStatus).toBe('dirty');
+  });
+
+  it('maintains cross-entity undo/redo across background operations', () => {
+    const store = createDocumentStore(createDefaultProject());
+    const layerId = store.getState().document.layers[0].id;
+
+    // Add a dimension
+    store.getState().addAnnotation({ kind: 'dimension', value: { id: createId(), layerId, start: { x: 0, y: 0 }, end: { x: 4, y: 0 }, offset: 0.5, labelOverride: null } });
+    expect(store.getState().document.dimensions).toHaveLength(1);
+
+    // Add a background (requires asset)
+    const assetId = createId();
+    store.getState().execute('Add asset metadata', (draft) => {
+      draft.assets.push({ id: assetId, fileName: 'test.png', mimeType: 'image/png', byteSize: 100, createdAt: new Date().toISOString() });
+    });
+    store.getState().addBackground({ id: createId(), layerId, assetId, kind: 'image', pageNumber: null, pixelWidth: 100, pixelHeight: 100, opacity: 0.8, transform: { x: 0, y: 0, rotation: 0, scaleX: 0.01, scaleY: 0.01 }, metresPerPixel: 0.01 });
+
+    expect(store.getState().document.dimensions).toHaveLength(1);
+    expect(store.getState().document.backgrounds).toHaveLength(1);
+
+    // Undo background
+    store.getState().undo();
+    expect(store.getState().document.backgrounds).toHaveLength(0);
+
+    // Undo asset metadata
+    store.getState().undo();
+    expect(store.getState().document.assets).toHaveLength(0);
+
+    // Undo dimension
+    store.getState().undo();
+    expect(store.getState().document.dimensions).toHaveLength(0);
+
+    // No more operations
+    store.getState().undo();
+    expect(store.getState().undoStack).toHaveLength(0);
+  });
+
+  it('undo/redo stack content is independently recorded via named history steps', () => {
+    const store = createDocumentStore(createDefaultProject());
+    const layerId = store.getState().document.layers[0].id;
+
+    const vId1 = createId();
+    const vId2 = createId();
+    store.getState().addWall(
+      { id: createId(), layerId, startVertexId: vId1, endVertexId: vId2, thickness: 0.2, height: 2.7 },
+      [{ id: vId1, layerId, x: 0, y: 0 }, { id: vId2, layerId, x: 4, y: 0 }],
+    );
+    store.getState().execute('Custom step', (draft) => { draft.metadata.name = 'Renamed'; });
+
+    expect(store.getState().undoStack).toHaveLength(2);
+    expect(store.getState().undoStack[0].name).toBe('Add wall');
+    expect(store.getState().undoStack[1].name).toBe('Custom step');
+
+    store.getState().undo();
+    expect(store.getState().document.metadata.name).toBe('Untitled plan');
+
+    store.getState().undo();
+    expect(store.getState().document.walls).toHaveLength(0);
   });
 });

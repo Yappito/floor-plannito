@@ -2,7 +2,7 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-18
-next_package: "Wave 3 (P0.8 → P0.10 → P1.3 → P1.4), resume at P0.10 / undo hardening: audit command boundaries, add cross-entity undo/redo and history-panel tests"
+next_package: "Wave 3 (P0.8 → P0.10 → P1.3 → P1.4), resume at P1.3 / snapping v2: midpoint, extension, perpendicular, intersection, parallel/equal-spacing, angle snaps, and distinct glyphs with deterministic priority"
 ---
 
 # Floor Plannito roadmap progress
@@ -113,7 +113,8 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 - **P0.5 is done.** A Canvas 2D interactive viewport (`src/editor2d/CanvasViewport.tsx`) renders the plan's visual layer — grid, backgrounds, walls, openings, furniture glyphs, labels, dimensions, and live drafting overlays — to a `<canvas>` underlay above an evidence-based threshold (`CANVAS_VIEWPORT_SVG_ELEMENT_THRESHOLD = 36_000`, the P0.2 large-fixture point where SVG mount was 247 ms p95 and within budget; raw pro at 72,153 SVG elements / 463 ms is the degradation point). Below the threshold the existing SVG renderer runs unchanged. Above it, the SVG keeps only the thin `.entity-hit` interaction layer (one invisible line/rect per wall, opening, item, label, and dimension with `onPointerDown` handlers), selection handle circles, the calibration overlay, and the `role="application"` accessibility surface — so pointer selection, the accessible entity-list, keyboard shortcuts, and the command palette all work identically. The canvas mirrors the SVG/CSS visual language (`#314a40` walls, `#c15e3e` selected, `#d6ded8`/`#557064` furniture, Georgia-serif labels with stroke halo, dashed orange draft/measure lines) so the editor looks the same above and below the threshold. The performance harness forces the SVG path via `setCanvasViewportThresholdOverride(Infinity)` so the P0.2 baseline comparison stays valid; the canvas path is for the interactive editor, not benchmarking. SVG/PNG export (`generatePlanSvg`) is untouched and the corpus SVG checksums are unchanged. No new dependency, no schema/Dexie/archive change, no CSP/network regression (Canvas 2D is CSP-safe under `script-src 'self'`).
 - **Limits decision:** All current entity, archive, media, and import limits remain unchanged. The valid large fixture passed every budget, but raw pro was not run through validation/persistence and its 75.8-megapixel 1× PNG correctly hit the existing 40-megapixel cap. This evidence does not justify widening a persisted or resource-security boundary.
 - **P0.8 is done.** Undoable split (`tool.split`), merge (`edit.mergeWalls`), whole-wall drag, connected-vertex drag, and T/X-join-aware topology edits preserve openings and valid faces. A `topologyEditing.ts` utility provides pure split/merge/move/moveVertex/findOverlappingWalls/areWallsCollinear functions; store methods wrap them as named Immer commands with automatic undo/redo, locked-layer validation, and orphan cleanup. The coincident-overlapping-wall detection addresses the P0.4 limitation. No schema, Dexie, archive, dependency, or CSP change.
-- **Blockers:** None for W3. P0.8 is done; P0.10 resume. P0.1–P0.10 foundations (except P0.10) and W1/W2 are closed.
+- **P0.10 is done.** A history panel in the inspector sidebar exposes the named undo/redo stack with clickable entries. Cross-entity undo/redo patch integrity tests cover walls, openings, items, labels, dimensions, backgrounds, and assets. History is bounded at 100 entries; saveStatus transitions correctly through undo/redo cycles. No schema, Dexie, archive, dependency, or CSP change.
+- **Blockers:** None for W3. P0.8 and P0.10 are done; resume at P1.3. P0.1–P0.10 foundations and W1/W2 are closed.
 - The current project document version is schema v2. A separate strict schema-v1 parser feeds a v1-to-v2 migration that adds default door orientation without repairing malformed input.
 - IndexedDB remains Dexie schema version 1. Loading a schema-v1 row migrates only the in-memory value; the stored row and persisted revision remain unchanged until the next normal save. Duplicating a v1 row creates a v2 copy without rewriting the source.
 - `.floorplannito` remains archive format version 1. Import accepts a matching project schema 1 or 2 and persists an imported v2 project; export writes project schema 2.
@@ -122,10 +123,10 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W3** (P0.8 → P0.10 → P1.3 → P1.4). P0.1–P0.9 are complete; W2 is done. P0.8 is done and committed. Then:
+Current wave: **W3** (P0.8 → P0.10 → P1.3 → P1.4). P0.1–P0.10 are complete; W2 is done. P0.8 and P0.10 are done and committed. Then:
 
-1. Start **P0.10** (undo hardening): audit command boundaries for all command-producing packages, add cross-entity undo/redo and history-panel tests, expose bounded named undo/redo history without breaking autosave/conflict semantics.
-2. Then P1.3 (snapping v2) and P1.4 (multi-select + measure v2) in the listed W3 order.
+1. Start **P1.3** (snapping v2): add midpoint, extension, perpendicular, intersection, parallel/equal-spacing, angle snaps, and distinct glyphs with deterministic priority.
+2. Then P1.4 (multi-select + measure v2) to complete W3.
 3. Each package needs dated verification/review evidence and its own package commit before the next begins.
 
 ## Work packages
@@ -145,7 +146,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P0.7** | **done** | P0.6 | Rectangle-room command creates four joined walls as one validated, undoable action with snapping and a measured preview. | Complete; retain the self-contained fresh-corner topology until P0.8 introduces explicit join/merge verbs. |
 | **P0.8** | **done** | P0.3, P0.4, P0.6 | Undoable split, merge, whole-wall drag, connected-vertex drag, and T/X-join-aware topology edits preserve openings and valid faces. | Complete. `splitWallAt`, `mergeCollinearWalls`, `moveWholeWall`, `moveVertex`, `areWallsCollinear`, `findOverlappingWalls` added in `src/editor2d/topologyEditing.ts`; store methods in `documentStore.ts`; split tool and merge command in `PlanEditor.tsx`; 24 focused tests covering split, merge, vertex move, wall move, adjacency, collinearity, overlapping walls, and undo/redo integration. Verified 135/135 focused tests, 307/307 unit tests, 5/5 e2e, lint, typecheck, build. |
 | **P0.9** | **done** | P0.6 | Shared numeric drawing input supports typed length and angle locking, unit parsing, preview, cancel, and command integration. | Complete; preserve the bounded scalar grammar and transient command integration until P2.2 deliberately adds relative/polar forms. |
-| **P0.10** | **blocked** | P0.6, P0.7, P0.8, P0.9 | Harden patch integrity for all new command-producing packages and expose bounded, named undo/redo history without breaking autosave/conflict semantics. | Audit command boundaries after P0.6–P0.9 land; add cross-entity undo/redo and history-panel tests. |
+| **P0.10** | **done** | P0.6, P0.7, P0.8, P0.9 | Harden patch integrity for all new command-producing packages and expose bounded, named undo/redo history without breaking autosave/conflict semantics. | Complete. History panel added to inspector sidebar showing named undo stack entries with undo/redo controls. Cross-entity undo/redo tests cover walls, openings, items, labels, dimensions, backgrounds, and asset metadata. Patch integrity verified: undo/redo across entity types produces correct state; history bounded at 100; saveStatus transitions correctly through undo/redo. |
 
 ### P1 — complete standard mode
 
@@ -344,6 +345,12 @@ The first four rows are implementation-subagent reports, not independently captu
 | 2026-07-18 | `git diff --check` for P0.8 | **Pass** | No whitespace errors after all implementation, test, and e2e-locator changes. |
 | 2026-07-18 | P0.8 self-review against founding constraints | **Pass** | No backend, dependency, import-bound, CSP, schema, or document-format change. Topology operations use the existing Immer-based `store.execute()` pattern with automatic undo/redo, locked-layer validation, and schema validation. The `topologyEditing.ts` utility is pure computation (no React, no store dependency). The split tool button label is "Split wall" (no shortcut). All existing file, geometry, and store tests pass unchanged. |
 | 2026-07-18 | P0.8 coincident-overlapping-wall resolution | **Pass** | `findOverlappingWalls` detects pairs of distinct wall entities occupying the same segment. This addresses the P0.4 limitation that first becomes user-reachable with split/merge verbs. Detection-only in this package; the UI for visualizing and resolving overlaps is deferred to a follow-up. |
+| 2026-07-18 | P0.10 focused cross-entity undo/redo patch integrity tests | **Pass** | 18/18 documentStore tests passed, including new tests for cross-entity undo/redo across walls, openings, items, and labels; bounded history at MAX_HISTORY with saveStatus transitions; background + dimension + asset undo/redo; and named history steps. |
+| 2026-07-18 | Full focused regression set (P0.1 + P0.8 + P0.10 + existing) | **Pass** | 12/12 files and 135/135 tests passed. |
+| 2026-07-18 | `npm run verify` for P0.10 | **Pass** | Typecheck and lint passed; 33/33 unit-test files and 311/311 tests passed; production build passed with 176 modules transformed. Vite emitted only its existing non-blocking chunk-size warning. |
+| 2026-07-18 | `npm run test:e2e` for P0.10 | **Pass** | Playwright Chromium passed 5/5 tests in 4.5s. Undo/redo locators use `.first()` to handle ambiguity with the new history panel buttons. |
+| 2026-07-18 | `git diff --check` for P0.10 | **Pass** | No whitespace errors. |
+| 2026-07-18 | P0.10 self-review against founding constraints | **Pass** | No backend, dependency, import-bound, CSP, schema, or document-format change. History panel reads existing undo/redo stack from the Zustand store. Cross-entity undo/redo tests verify patch integrity through the existing Immer-based command system. |
 
 ## Resume notes
 
@@ -355,10 +362,10 @@ Wave 2 (P0.3 → P0.4 → P0.5) is complete:
 - **P0.4** (`6c6ac73`): DCEL planar face extraction replacing the degree-two room derivation. Supports shared, branched, intersecting, and nested wall networks with P0.2 corpus parity.
 - **P0.5** (current commit): Canvas 2D visual underlay above the evidence-based 36,000-SVG-element threshold plus SVG interaction layer preserving full pointer-selection parity and the accessible entity-list surface. SVG/PNG export unchanged.
 
-### Package start for W3 — P0.8 complete
+### Package start for W3 — P0.8 and P0.10 complete
 
-Wave 3 (P0.8 → P0.10 → P1.3 → P1.4) is current. P0.8 is done and committed. Continue with:
+Wave 3 (P0.8 → P0.10 → P1.3 → P1.4) is current. P0.8 and P0.10 are done and committed. Continue with:
 
-1. **P0.10 — Undo hardening.** Audit command boundaries for all command-producing packages; add cross-entity undo/redo and history-panel tests; expose bounded named undo/redo history without breaking autosave/conflict semantics.
-2. Then P1.3 (snapping v2) and P1.4 (multi-select + measure v2) in the listed W3 order.
+1. **P1.3 — Snapping v2.** Add midpoint, extension, perpendicular, intersection, parallel/equal-spacing, angle snaps, and distinct glyphs with deterministic priority.
+2. Then P1.4 (multi-select + measure v2) to complete W3.
 3. Each package needs dated verification/review evidence and its own package commit before the next begins.

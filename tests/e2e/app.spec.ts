@@ -284,9 +284,9 @@ test('typed wall length and rectangle diagonal share exact drawing input and ang
   await expect(page.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(1);
   await invalidLength.press('Escape');
   await expect(tools.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByRole('button', { name: 'Undo' }).first().click();
   await expect(page.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Redo' }).click();
+  await page.getByRole('button', { name: 'Redo' }).first().click();
   await expect(page.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(1);
 
   await tools.getByRole('button', { name: 'Rectangle room' }).click();
@@ -308,9 +308,9 @@ test('typed wall length and rectangle diagonal share exact drawing input and ang
   await page.mouse.up();
   await expect(page.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(5);
   await expect(tools.getByRole('button', { name: 'Rectangle room' })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByRole('button', { name: 'Undo' }).first().click();
   await expect(page.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(1);
-  await page.getByRole('button', { name: 'Redo' }).click();
+  await page.getByRole('button', { name: 'Redo' }).first().click();
   await expect(page.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(5);
 
   expect(externalRequests).toEqual([]);
