@@ -23,23 +23,30 @@ import { pointAtWallOffset, wallPlanSegments } from './wallGeometry';
 import { FurnitureDialog } from './FurnitureDialog';
 import { FurnitureSymbol } from './FurnitureSymbol';
 import { boundsForDocument } from './documentBounds';
+import { CommandButton, useCommand, useCommandRegistrations } from '../commands/CommandProvider';
+import type { CommandId } from '../commands/definitions';
 
 type Tool = ReturnType<typeof useWorkspaceStore.getState>['tool'];
 type DraftLine = { start: Vec2; startVertexId?: string; current: Vec2; snap: SnapResult };
 type DragState = { start: Vec2; current: Vec2; ids: string[] };
 type FurnitureChoice = Pick<PlanItem, 'category' | 'catalogItemId' | 'customItemId' | 'width' | 'depth' | 'height'>;
 
-const TOOL_BUTTONS: { tool: Tool; icon: string; label: string; key?: string }[] = [
-  { tool: 'select', icon: '↖', label: 'Select', key: 'V' },
-  { tool: 'wall', icon: '╱', label: 'Wall', key: 'W' },
-  { tool: 'door', icon: '◔', label: 'Door' },
-  { tool: 'window', icon: '═', label: 'Window' },
-  { tool: 'item', icon: '▣', label: 'Furniture' },
-  { tool: 'dimension', icon: '↔', label: 'Dimension' },
-  { tool: 'label', icon: 'T', label: 'Label' },
-  { tool: 'measure', icon: '⌁', label: 'Measure' },
+const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
+  { tool: 'select', icon: '↖', commandId: 'tool.select' },
+  { tool: 'wall', icon: '╱', commandId: 'tool.wall' },
+  { tool: 'door', icon: '◔', commandId: 'tool.door' },
+  { tool: 'window', icon: '═', commandId: 'tool.window' },
+  { tool: 'item', icon: '▣', commandId: 'tool.furniture' },
+  { tool: 'dimension', icon: '↔', commandId: 'tool.dimension' },
+  { tool: 'label', icon: 'T', commandId: 'tool.label' },
+  { tool: 'measure', icon: '⌁', commandId: 'tool.measure' },
 ];
 const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'door', 'window', 'item', 'dimension', 'label', 'calibrate']);
+
+function RailCommandButton({ commandId, icon, active, dataTour }: { commandId: CommandId; icon: string; active?: boolean; dataTour?: string }) {
+  const command = useCommand(commandId);
+  return <CommandButton commandId={commandId} data-tour={dataTour} className={active ? 'is-active' : ''} aria-pressed={active}><span aria-hidden="true">{icon}</span><small>{command.definition.label}</small></CommandButton>;
+}
 
 function useAssetUrls(db: FloorPlanDatabase, document: ProjectDocument): { urls: Map<string, string>; error: string | null } {
   const [urls, setUrls] = useState(new Map<string, string>());
@@ -107,9 +114,9 @@ function OpeningSymbol({ opening, wall, start, end, selected, onPointerDown }: {
   </g>;
 }
 
-interface PlanEditorProps { db: FloorPlanDatabase; store: StoreApi<DocumentState>; onSave: () => Promise<void> }
+interface PlanEditorProps { db: FloorPlanDatabase; store: StoreApi<DocumentState> }
 
-export function PlanEditor({ db, store, onSave }: PlanEditorProps) {
+export function PlanEditor({ db, store }: PlanEditorProps) {
   const document = useStore(store, (state) => state.document);
   const undoCount = useStore(store, (state) => state.undoStack.length);
   const redoCount = useStore(store, (state) => state.redoStack.length);
@@ -356,23 +363,14 @@ export function PlanEditor({ db, store, onSave }: PlanEditorProps) {
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target?.matches('input, textarea, select, [contenteditable="true"]') || target?.closest('[role="dialog"], .guided-tour') || globalThis.document.querySelector('.guided-tour')) return;
+      if (target?.matches('input, textarea, select, button, a[href], [contenteditable="true"]') || target?.closest('[role="dialog"], .guided-tour') || globalThis.document.querySelector('.guided-tour')) return;
       if (event.code === 'Space') { event.preventDefault(); setSpaceDown(true); }
-      if (event.key === 'Escape') { setDraft(null); setMeasure(null); setMeasureFixed(false); setCalibrationPoints([]); select([]); setTool('select'); }
-      if (event.key.toLowerCase() === 'v' && !event.ctrlKey && !event.metaKey) setTool('select');
-      if (event.key.toLowerCase() === 'w' && !event.ctrlKey && !event.metaKey) { if (activeLayer.locked) reportLockedLayer(); else setTool('wall'); }
-      const command = event.ctrlKey || event.metaKey;
-      if (command && event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) store.getState().redo(); else store.getState().undo(); }
-      if (command && event.key.toLowerCase() === 'd') { event.preventDefault(); duplicateSelection(); }
-      if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); deleteSelection(); }
-      const amount = event.shiftKey ? 0.1 : 0.01;
-      if (event.key.startsWith('Arrow')) { event.preventDefault(); nudgeSelection({ x: event.key === 'ArrowLeft' ? -amount : event.key === 'ArrowRight' ? amount : 0, y: event.key === 'ArrowUp' ? -amount : event.key === 'ArrowDown' ? amount : 0 }); }
-      if (event.key === 'Enter' && tool === 'wall') { setDraft(null); setTool('select'); }
     };
     const keyup = (event: KeyboardEvent) => { if (event.code === 'Space') setSpaceDown(false); };
-    window.addEventListener('keydown', keydown); window.addEventListener('keyup', keyup);
-    return () => { window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup); };
-  }, [activeLayer.locked, deleteSelection, duplicateSelection, nudgeSelection, select, setTool, store, tool]);
+    const blur = () => setSpaceDown(false);
+    window.addEventListener('keydown', keydown); window.addEventListener('keyup', keyup); window.addEventListener('blur', blur);
+    return () => { window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup); window.removeEventListener('blur', blur); };
+  }, []);
 
   const entityPointerDown = (id: string, event: ReactPointerEvent<SVGElement>) => {
     const kind = entityKind(document, id);
@@ -459,19 +457,52 @@ export function PlanEditor({ db, store, onSave }: PlanEditorProps) {
     try { store.getState().deleteLayer(activeLayer.id); setActiveLayer(next.id); } catch (error) { reportError(error); }
   };
 
+  const selectionDisabledReason = selectedIds.length === 0 ? 'Select an entity first.' : !areEntitiesEditable(document, selectedIds) ? 'Unlock every selected entity layer before editing the selection.' : null;
+  const lockedLayerReason = activeLayer.locked ? 'Unlock the active layer before using this command.' : null;
+  const activateTool = (nextTool: Tool) => {
+    setTool(nextTool);
+    if (nextTool === 'item') setFurnitureOpen(true);
+    setDraft(null); setMeasure(null); setMeasureFixed(false);
+  };
+  useCommandRegistrations([
+    ['edit.undo', { handler: () => store.getState().undo(), disabledReason: undoCount ? null : 'There is nothing to undo.' }],
+    ['edit.redo', { handler: () => store.getState().redo(), disabledReason: redoCount ? null : 'There is nothing to redo.' }],
+    ['selection.duplicate', { handler: duplicateSelection, disabledReason: selectionDisabledReason }],
+    ['selection.delete', { handler: deleteSelection, disabledReason: selectionDisabledReason }],
+    ['selection.nudge.left', { handler: () => nudgeSelection({ x: -.01, y: 0 }), disabledReason: selectionDisabledReason }],
+    ['selection.nudge.right', { handler: () => nudgeSelection({ x: .01, y: 0 }), disabledReason: selectionDisabledReason }],
+    ['selection.nudge.up', { handler: () => nudgeSelection({ x: 0, y: -.01 }), disabledReason: selectionDisabledReason }],
+    ['selection.nudge.down', { handler: () => nudgeSelection({ x: 0, y: .01 }), disabledReason: selectionDisabledReason }],
+    ['selection.nudgeLarge.left', { handler: () => nudgeSelection({ x: -.1, y: 0 }), disabledReason: selectionDisabledReason }],
+    ['selection.nudgeLarge.right', { handler: () => nudgeSelection({ x: .1, y: 0 }), disabledReason: selectionDisabledReason }],
+    ['selection.nudgeLarge.up', { handler: () => nudgeSelection({ x: 0, y: -.1 }), disabledReason: selectionDisabledReason }],
+    ['selection.nudgeLarge.down', { handler: () => nudgeSelection({ x: 0, y: .1 }), disabledReason: selectionDisabledReason }],
+    ['drawing.cancel', { handler: () => { setDraft(null); setMeasure(null); setMeasureFixed(false); setCalibrationPoints([]); select([]); setTool('select'); } }],
+    ['drawing.finish', { handler: () => { setDraft(null); setTool('select'); }, disabledReason: tool === 'wall' ? null : 'The wall tool is not active.' }],
+    ...TOOL_BUTTONS.map((entry) => [entry.commandId, { handler: () => activateTool(entry.tool), active: tool === entry.tool, disabledReason: activeLayer.locked && LAYER_EDITING_TOOLS.has(entry.tool) ? lockedLayerReason : null }] as const),
+    ['project.importReference', { handler: () => setImportOpen(true), disabledReason: lockedLayerReason }],
+    ['background.calibrate', { handler: () => { setTool('calibrate'); setCalibrationPoints([]); setMessage('Calibration: click two known points on the image.'); }, disabledReason: !selectedBackground ? 'Select a reference background first.' : !selectedEditable ? 'Unlock the selected background layer before calibrating.' : null }],
+    ['view.fit', { handler: () => setCamera(fitCamera(boundsForDocument(document), viewport)) }],
+    ['view.zoomIn', { handler: () => setCamera((value) => ({ ...value, zoom: Math.min(800, value.zoom * 1.25) })) }],
+    ['view.zoomOut', { handler: () => setCamera((value) => ({ ...value, zoom: Math.max(4, value.zoom / 1.25) })) }],
+    ['layer.add', { handler: addLayer }],
+    ['layer.rename', { handler: renameLayer }],
+    ['layer.delete', { handler: removeLayer, disabledReason: document.layers.length === 1 ? 'A project must keep at least one layer.' : null }],
+  ]);
+
   return <div className="editor-layout">
     <nav className="tool-rail" data-tour="editor-tools" aria-label="Drawing tools">
-      {TOOL_BUTTONS.map((entry) => <button key={entry.tool} disabled={activeLayer.locked && LAYER_EDITING_TOOLS.has(entry.tool)} className={tool === entry.tool ? 'is-active' : ''} aria-pressed={tool === entry.tool} title={`${entry.label}${entry.key ? ` (${entry.key})` : ''}`} onClick={() => { setTool(entry.tool); if (entry.tool === 'item') setFurnitureOpen(true); setDraft(null); setMeasure(null); setMeasureFixed(false); }}><span aria-hidden="true">{entry.icon}</span><small>{entry.label}</small></button>)}
-      <button data-tour="editor-import" title={activeLayer.locked ? 'Unlock the active layer before importing' : 'Import local plan'} disabled={activeLayer.locked} onClick={() => setImportOpen(true)}><span aria-hidden="true">⇧</span><small>Import plan</small></button>
+      {TOOL_BUTTONS.map((entry) => <RailCommandButton key={entry.tool} commandId={entry.commandId} icon={entry.icon} active={tool === entry.tool} />)}
+      <RailCommandButton commandId="project.importReference" icon="⇧" dataTour="editor-import" />
     </nav>
     <section className="plan-stage" data-tour="editor-canvas">
       <div className="view-actions" aria-label="View actions">
-        <button disabled={!undoCount} onClick={() => store.getState().undo()} title="Undo">↶</button>
-        <button disabled={!redoCount} onClick={() => store.getState().redo()} title="Redo">↷</button>
-        <button onClick={() => setCamera(fitCamera(boundsForDocument(document), viewport))}>Fit</button>
-        <button onClick={() => setCamera((value) => ({ ...value, zoom: Math.min(800, value.zoom * 1.25) }))}>+</button>
-        <button onClick={() => setCamera((value) => ({ ...value, zoom: Math.max(4, value.zoom / 1.25) }))}>−</button>
-        <button onClick={() => void onSave()}>Save now</button>
+        <CommandButton commandId="edit.undo">↶</CommandButton>
+        <CommandButton commandId="edit.redo">↷</CommandButton>
+        <CommandButton commandId="view.fit">Fit</CommandButton>
+        <CommandButton commandId="view.zoomIn">+</CommandButton>
+        <CommandButton commandId="view.zoomOut">−</CommandButton>
+        <CommandButton commandId="project.save" />
       </div>
       <svg ref={svgRef} className={`plan-svg ${pan || spaceDown ? 'is-panning' : ''}`} viewBox={viewBox.join(' ')} preserveAspectRatio="none" aria-label="2D floor plan editor" role="application" onPointerDown={svgPointerDown} onPointerMove={svgPointerMove} onPointerUp={() => { setPan(null); finishDrag(); }} onPointerCancel={() => { setPan(null); setDrag(null); }} onWheel={onWheel} onDoubleClick={() => { if (tool === 'wall') { setDraft(null); setTool('select'); } }}>
         <defs>
@@ -508,9 +539,9 @@ export function PlanEditor({ db, store, onSave }: PlanEditorProps) {
       <div className="editor-status" role="status"><span>{assets.error ?? message}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${draft?.snap.kind !== 'none' ? ` · ${draft?.snap.kind}` : ''}` : 'Snap off'}</span></div>
     </section>
     <aside className="inspector" data-tour="editor-inspector" aria-label="Layers and properties">
-       <section><div className="panel-heading"><div><span className="eyebrow">Structure</span><h2>Layers</h2></div><button className="top-action" onClick={addLayer} title="Create floor layer">＋ Add</button></div>
+       <section><div className="panel-heading"><div><span className="eyebrow">Structure</span><h2>Layers</h2></div><CommandButton commandId="layer.add" className="top-action" /></div>
          <div className="layers-list">{document.layers.map((layer) => <div key={layer.id} className={`inspector-layer ${layer.id === activeLayerId ? 'is-active' : ''}`}><button className="layer-name" onClick={() => setActiveLayer(layer.id)}><strong>{layer.name}</strong><small>{layer.elevation} m · {layer.height} m</small></button><button aria-label={`${layer.visible ? 'Hide' : 'Show'} ${layer.name}`} onClick={() => store.getState().updateLayer(layer.id, { visible: !layer.visible })}>{layer.visible ? '◉' : '○'}</button><button aria-label={`${layer.locked ? 'Unlock' : 'Lock'} ${layer.name}`} onClick={() => store.getState().updateLayer(layer.id, { locked: !layer.locked })}>{layer.locked ? '▣' : '▢'}</button></div>)}</div>
-         <div className="layer-controls"><button onClick={renameLayer}>Rename</button><button className="danger-link" disabled={document.layers.length === 1} onClick={removeLayer}>Delete</button><PropertyField label="Elevation" value={activeLayer.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) { try { store.getState().updateLayer(activeLayer.id, { elevation: value }); } catch (error) { reportError(error); } } }} /><PropertyField label="Height" value={activeLayer.height} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0) { try { store.getState().updateLayer(activeLayer.id, { height: value }); } catch (error) { reportError(error); } } }} /></div>
+         <div className="layer-controls"><CommandButton commandId="layer.rename" /><CommandButton commandId="layer.delete" className="danger-link" /><PropertyField label="Elevation" value={activeLayer.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) { try { store.getState().updateLayer(activeLayer.id, { elevation: value }); } catch (error) { reportError(error); } } }} /><PropertyField label="Height" value={activeLayer.height} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0) { try { store.getState().updateLayer(activeLayer.id, { height: value }); } catch (error) { reportError(error); } } }} /></div>
        </section>
        <section className="settings-section"><span className="eyebrow">Project</span><h2>Settings</h2><label className="property-field"><span>Units</span><select value={document.settings.displayUnit} onChange={(event) => store.getState().updateSettings({ displayUnit: event.target.value as ProjectDocument['settings']['displayUnit'] })}><option value="metric">Metric</option><option value="imperial">Imperial</option></select></label><label className="check-row"><input type="checkbox" checked={document.settings.grid.enabled} onChange={(event) => store.getState().updateSettings({ grid: { enabled: event.target.checked } })} /> Show grid</label><PropertyField label="Grid spacing" value={document.settings.grid.spacing} suffix="m" onCommit={(value) => { if (value > 0) store.getState().updateSettings({ grid: { spacing: value } }); }} /><label className="check-row"><input type="checkbox" checked={document.settings.snap.enabled} onChange={(event) => store.getState().updateSettings({ snap: { enabled: event.target.checked } })} /> Enable snapping</label></section>
       <section className="properties-section"><span className="eyebrow">Selection</span><h2>Properties</h2>
@@ -518,11 +549,11 @@ export function PlanEditor({ db, store, onSave }: PlanEditorProps) {
         {selectedIds.length > 1 && <p>{selectedIds.length} entities selected</p>}
         {selectedWall && (() => { const start = indexes.verticesById.get(selectedWall.startVertexId)!; const end = indexes.verticesById.get(selectedWall.endVertexId)!; return <div className="property-grid"><strong>Wall · {formatLength(distance(start, end), document.settings.displayUnit)}</strong><PropertyField disabled={!selectedEditable} label="Thickness" value={selectedWall.thickness} suffix="m" onCommit={(value) => { try { store.getState().updateWall(selectedWall.id, { thickness: value }); } catch (error) { reportError(error); } }} /><PropertyField disabled={!selectedEditable} label="Height" value={selectedWall.height} suffix="m" onCommit={(value) => { try { store.getState().updateWall(selectedWall.id, { height: value }); } catch (error) { reportError(error); } }} /><h3>Start point</h3><PropertyField disabled={!selectedEditable} label="X" value={start.x} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(start.id, 'x', value)} /><PropertyField disabled={!selectedEditable} label="Y" value={start.y} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(start.id, 'y', value)} /><h3>End point</h3><PropertyField disabled={!selectedEditable} label="X" value={end.x} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(end.id, 'x', value)} /><PropertyField disabled={!selectedEditable} label="Y" value={end.y} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(end.id, 'y', value)} /></div>; })()}
         {selectedOpening && <div className="property-grid"><strong>{selectedOpening.kind === 'door' ? 'Door' : 'Window'}</strong>{(['offset', 'width', 'height', 'sillHeight'] as const).map((key) => <PropertyField key={key} disabled={!selectedEditable} label={key === 'sillHeight' ? 'Sill' : key[0].toUpperCase() + key.slice(1)} value={selectedOpening[key]} suffix="m" onCommit={(value) => { if (!Number.isFinite(value)) return; try { store.getState().updateOpening(selectedOpening.id, { [key]: value }); } catch (error) { reportError(error); } }} />)}{selectedOpening.kind === 'door' && <><label className="property-field"><span>Door hinge side</span><select disabled={!selectedEditable} value={selectedOpening.hingeSide} onChange={(event) => { try { store.getState().updateOpening(selectedOpening.id, { hingeSide: event.target.value === 'start' ? 'start' : 'end' }); } catch (error) { reportError(error); } }}><option value="start">Start jamb</option><option value="end">End jamb</option></select></label><label className="property-field"><span>Door swing side</span><select disabled={!selectedEditable} value={selectedOpening.swingSide} onChange={(event) => { try { store.getState().updateOpening(selectedOpening.id, { swingSide: event.target.value === 'positive' ? 'positive' : 'negative' }); } catch (error) { reportError(error); } }}><option value="positive">Positive wall normal</option><option value="negative">Negative wall normal</option></select></label></>}</div>}
-        {selectedBackground && <div className="property-grid"><strong>{document.assets.find((asset) => asset.id === selectedBackground.assetId)?.fileName ?? 'Background'}</strong><span className={`calibration-badge ${selectedBackground.calibrated ? 'is-calibrated' : ''}`}>{selectedBackground.calibrated ? `Calibrated · ${selectedBackground.metresPerPixel.toPrecision(4)} m/px` : 'Uncalibrated · measurements are provisional'}</span><PropertyField disabled={!selectedEditable} label="Opacity" value={selectedBackground.opacity * 100} suffix="%" onCommit={(value) => { try { store.getState().updateBackground(selectedBackground.id, { opacity: Math.max(0, Math.min(1, value / 100)) }); } catch (error) { reportError(error); } }} /><button className="button button--secondary" disabled={!selectedEditable} onClick={() => { setTool('calibrate'); setCalibrationPoints([]); setMessage('Calibration: click two known points on the image.'); }}>Calibrate scale</button></div>}
-        {selectedItem && <div className="property-grid"><strong>{furnitureName(selectedItem, document.customFurnitureDefinitions, ORIGINAL_CATALOG)}</strong><small>Type · {selectedItem.category}</small><PropertyField disabled={!selectedEditable} label="X" value={selectedItem.transform.x} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, x: value } }); }} /><PropertyField disabled={!selectedEditable} label="Y" value={selectedItem.transform.y} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, y: value } }); }} />{(['width', 'depth', 'height'] as const).map((key) => <LengthField key={key} disabled={!selectedEditable} label={key[0].toUpperCase() + key.slice(1)} value={selectedItem[key]} unit={document.settings.displayUnit} onCommit={(value) => { try { store.getState().updateItem(selectedItem.id, { [key]: value }); } catch (error) { reportError(error); } }} />)}<PropertyField disabled={!selectedEditable} label="Elevation" value={selectedItem.transform.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, elevation: value } }); }} /><PropertyField disabled={!selectedEditable} label="Rotation" value={selectedItem.transform.rotation * 180 / Math.PI} suffix="°" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, rotation: value * Math.PI / 180 } }); }} /><button className="button button--secondary" disabled={!selectedEditable} onClick={duplicateSelection}>Duplicate</button></div>}
+        {selectedBackground && <div className="property-grid"><strong>{document.assets.find((asset) => asset.id === selectedBackground.assetId)?.fileName ?? 'Background'}</strong><span className={`calibration-badge ${selectedBackground.calibrated ? 'is-calibrated' : ''}`}>{selectedBackground.calibrated ? `Calibrated · ${selectedBackground.metresPerPixel.toPrecision(4)} m/px` : 'Uncalibrated · measurements are provisional'}</span><PropertyField disabled={!selectedEditable} label="Opacity" value={selectedBackground.opacity * 100} suffix="%" onCommit={(value) => { try { store.getState().updateBackground(selectedBackground.id, { opacity: Math.max(0, Math.min(1, value / 100)) }); } catch (error) { reportError(error); } }} /><CommandButton commandId="background.calibrate" className="button button--secondary" /></div>}
+        {selectedItem && <div className="property-grid"><strong>{furnitureName(selectedItem, document.customFurnitureDefinitions, ORIGINAL_CATALOG)}</strong><small>Type · {selectedItem.category}</small><PropertyField disabled={!selectedEditable} label="X" value={selectedItem.transform.x} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, x: value } }); }} /><PropertyField disabled={!selectedEditable} label="Y" value={selectedItem.transform.y} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, y: value } }); }} />{(['width', 'depth', 'height'] as const).map((key) => <LengthField key={key} disabled={!selectedEditable} label={key[0].toUpperCase() + key.slice(1)} value={selectedItem[key]} unit={document.settings.displayUnit} onCommit={(value) => { try { store.getState().updateItem(selectedItem.id, { [key]: value }); } catch (error) { reportError(error); } }} />)}<PropertyField disabled={!selectedEditable} label="Elevation" value={selectedItem.transform.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, elevation: value } }); }} /><PropertyField disabled={!selectedEditable} label="Rotation" value={selectedItem.transform.rotation * 180 / Math.PI} suffix="°" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, rotation: value * Math.PI / 180 } }); }} /><CommandButton commandId="selection.duplicate" className="button button--secondary" /></div>}
         {selectedLabel && <div className="property-grid"><strong>Label</strong><label className="property-field"><span>Text</span><input disabled={!selectedEditable} defaultValue={selectedLabel.text} onBlur={(event) => store.getState().updateAnnotation('label', selectedLabel.id, { text: event.target.value })} /></label></div>}
         {selectedDimension && <div className="property-grid"><strong>Dimension · {formatLength(distance(selectedDimension.start, selectedDimension.end), document.settings.displayUnit)}</strong></div>}
-        {selected && <button className="danger-button" disabled={!selectedEditable} onClick={deleteSelection}>Delete selection</button>}
+        {selected && <CommandButton commandId="selection.delete" className="danger-button" />}
       </section>
       <section className="entity-section"><span className="eyebrow">Accessible selection</span><h2>Entities</h2><div className="entity-list">{([
         ...activeWalls.map((entry, index) => ({ id: entry.id, label: `Wall ${index + 1}` })),

@@ -47,6 +47,10 @@ async function completeTour(page: Page, name: 'Project library tour' | 'Editor t
   await expect(dialog).not.toBeVisible();
 }
 
+async function primaryModifier(page: Page): Promise<'Meta' | 'Control'> {
+  return page.evaluate(() => /Mac|iPhone|iPad|iPod/i.test(navigator.platform) ? 'Meta' : 'Control');
+}
+
 test('creates, edits, persists, previews, and exposes portable backup controls', async ({ context, page }) => {
   const externalRequests = await rejectExternalRequests(context);
   const cspViolations = await trackCspViolations(page);
@@ -115,6 +119,55 @@ test('onboarding and project library expose a semantic local-only workflow', asy
   await expect(page.getByRole('main')).toBeVisible();
   await expect(page.getByRole('heading', { level: 2, name: 'Projects' })).toBeVisible();
   await expect(page.getByLabel('Local storage notice')).toContainText('No cloud, account, or telemetry');
+  expect(externalRequests).toEqual([]);
+  expect(cspViolations).toEqual([]);
+});
+
+test('command palette and editable shortcuts stay discoverable and local', async ({ context, page }) => {
+  const externalRequests = await rejectExternalRequests(context);
+  const cspViolations = await trackCspViolations(page);
+  await page.goto('/');
+  await completeOnboarding(page);
+  await completeTour(page, 'Project library tour');
+  await page.getByRole('button', { name: 'New project' }).click();
+  await completeTour(page, 'Editor tour');
+
+  const primary = await primaryModifier(page);
+  const projectName = page.getByLabel('Project name');
+  await projectName.focus();
+  await page.keyboard.press(`${primary}+K`);
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await expect(palette).toBeVisible();
+  await palette.getByRole('combobox', { name: 'Search commands' }).fill('tool.wall');
+  await palette.getByRole('option', { name: /Wall/ }).click();
+  await expect(page.getByRole('button', { name: 'Wall' })).toHaveAttribute('aria-pressed', 'true');
+
+  await page.getByRole('button', { name: 'Shortcuts' }).click();
+  const shortcuts = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  const wallRow = shortcuts.getByText('tool.wall', { exact: false }).locator('..').locator('..');
+  await wallRow.getByRole('button', { name: 'Remove W from Wall' }).click();
+  await wallRow.getByRole('button', { name: 'Add' }).click();
+  await wallRow.getByRole('button', { name: 'Press shortcut…' }).press('g');
+  await expect(wallRow.getByText('G', { exact: true })).toBeVisible();
+  await shortcuts.getByRole('button', { name: 'Save shortcuts' }).click();
+  await expect(shortcuts).not.toBeVisible();
+
+  await page.getByRole('button', { name: 'Select' }).click();
+  await page.keyboard.press('g');
+  await expect(page.getByRole('button', { name: 'Wall' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Save now' }).first().click();
+  await expect(page.getByRole('status').filter({ hasText: 'Saved locally' })).toBeVisible();
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Open Untitled plan' }).click();
+  await page.keyboard.press('v');
+  await page.keyboard.press('w');
+  await expect(page.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('g');
+  await expect(page.getByRole('button', { name: 'Wall' })).toHaveAttribute('aria-pressed', 'true');
+
+  await page.getByRole('button', { name: 'Commands' }).click();
+  await expect(page.getByRole('menu')).toContainText('Keyboard shortcuts');
   expect(externalRequests).toEqual([]);
   expect(cspViolations).toEqual([]);
 });

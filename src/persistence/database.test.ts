@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createDefaultProject, createId } from '../domain/defaults';
 import { validateProjectDocumentV1 } from '../domain/model';
+import { DEFAULT_SHORTCUT_SETTINGS } from '../commands/shortcuts';
 import {
   createProject,
   deleteProject,
@@ -129,10 +130,10 @@ describe('IndexedDB project persistence', () => {
   it('stores a truthful local profile and onboarding preference', async () => {
     const db = makeDatabase();
     expect((await getAppSettings(db)).onboardingComplete).toBe(false);
-    await saveAppSettings(db, { onboardingComplete: true, localProfile: { displayName: 'Ari', displayUnit: 'imperial' }, tours: { homeCompleted: true, editorCompleted: false } });
-    expect(await getAppSettings(db)).toEqual({ onboardingComplete: true, localProfile: { displayName: 'Ari', displayUnit: 'imperial' }, tours: { homeCompleted: true, editorCompleted: false } });
+    await saveAppSettings(db, { onboardingComplete: true, localProfile: { displayName: 'Ari', displayUnit: 'imperial', shortcuts: { version: 1, overrides: { 'tool.wall': ['B'] } } }, tours: { homeCompleted: true, editorCompleted: false } });
+    expect(await getAppSettings(db)).toEqual({ onboardingComplete: true, localProfile: { displayName: 'Ari', displayUnit: 'imperial', shortcuts: { version: 1, overrides: { 'tool.wall': ['B'] } } }, tours: { homeCompleted: true, editorCompleted: false } });
     await db.settings.put({ key: 'app', value: { onboardingComplete: 'yes' } as never });
-    expect(await getAppSettings(db)).toEqual({ onboardingComplete: false, localProfile: { displayName: null, displayUnit: 'metric' }, tours: { homeCompleted: false, editorCompleted: false } });
+    expect(await getAppSettings(db)).toEqual({ onboardingComplete: false, localProfile: { displayName: null, displayUnit: 'metric', shortcuts: DEFAULT_SHORTCUT_SETTINGS }, tours: { homeCompleted: false, editorCompleted: false } });
   });
 
   it('adds tour defaults to settings saved before tours without resetting onboarding or profile', async () => {
@@ -140,9 +141,37 @@ describe('IndexedDB project persistence', () => {
     await db.settings.put({ key: 'app', value: { onboardingComplete: true, localProfile: { displayName: 'Existing planner', displayUnit: 'imperial' } } as never });
     expect(await getAppSettings(db)).toEqual({
       onboardingComplete: true,
-      localProfile: { displayName: 'Existing planner', displayUnit: 'imperial' },
+      localProfile: { displayName: 'Existing planner', displayUnit: 'imperial', shortcuts: DEFAULT_SHORTCUT_SETTINGS },
       tours: { homeCompleted: false, editorCompleted: false },
     });
+  });
+
+  it('resets only malformed shortcut data while preserving valid profile and tour fields', async () => {
+    const db = makeDatabase();
+    await db.settings.put({ key: 'app', value: {
+      onboardingComplete: true,
+      localProfile: { displayName: 'Existing planner', displayUnit: 'imperial', shortcuts: { version: 1, overrides: { 'tool.wall': ['Mod+L'] } } },
+      tours: { homeCompleted: true, editorCompleted: false },
+    } as never });
+    expect(await getAppSettings(db)).toEqual({
+      onboardingComplete: true,
+      localProfile: { displayName: 'Existing planner', displayUnit: 'imperial', shortcuts: DEFAULT_SHORTCUT_SETTINGS },
+      tours: { homeCompleted: true, editorCompleted: false },
+    });
+  });
+
+  it('strictly rejects malformed shortcut writes without changing the stored row', async () => {
+    const db = makeDatabase();
+    const valid = { onboardingComplete: true, localProfile: { displayName: null, displayUnit: 'metric' as const, shortcuts: { version: 1 as const, overrides: { 'tool.wall': ['B'] } } }, tours: { homeCompleted: false, editorCompleted: false } };
+    await saveAppSettings(db, valid);
+    const before = await db.settings.get('app');
+    await expect(saveAppSettings(db, { ...valid, localProfile: { ...valid.localProfile, shortcuts: { version: 1, overrides: { unknown: ['X'] } } } } as never)).rejects.toThrow('Unknown command ID');
+    expect(await db.settings.get('app')).toEqual(before);
+  });
+
+  it('keeps the existing Dexie schema at version 1', () => {
+    const db = makeDatabase();
+    expect(db.verno).toBe(1);
   });
 
   it('rejects corrupt project-scoped asset row metadata', async () => {

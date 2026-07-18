@@ -2,7 +2,7 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-18
-next_package: "Wave 1 (P0.2 → P0.6 → P0.7 → P0.9), resume at P0.6 / inventory every existing command and shortcut"
+next_package: "Wave 1 (P0.2 → P0.6 → P0.7 → P0.9), resume at P0.7 / implement rectangle-room input, measured preview, and one-step history"
 ---
 
 # Floor Plannito roadmap progress
@@ -69,7 +69,7 @@ Rules:
 
 | Wave | Packages (execution order) | Theme | Status |
 | --- | --- | --- | --- |
-| **W1** | P0.2 → P0.6 → P0.7 → P0.9 | Performance evidence + command registry + first drawing commands | **current** — P0.2 done; resume at P0.6 |
+| **W1** | P0.2 → P0.6 → P0.7 → P0.9 | Performance evidence + command registry + first drawing commands | **current** — P0.2/P0.6 done; resume at P0.7 |
 | **W2** | P0.3 → P0.4 → P0.5 | Spatial index, worker geometry, face extraction, threshold viewport | pending |
 | **W3** | P0.8 → P0.10 → P1.3 → P1.4 | Wall verbs, undo hardening, snapping v2, multi-select + measure v2 | pending |
 | **W4** | P1.1 → P1.2 → P1.6 → P1.10 | Rooms first-class, curved walls, opening subtypes, calculators | pending |
@@ -105,8 +105,9 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 - **P0.1 is done and committed** as `ff17d0b` (`feat: add schema v2 door orientation`). The known selector-interaction and reversed-wall 3D test gaps remain non-blocking residual coverage risks.
 - **P0.2 is done.** Deterministic small, large, and raw pro fixtures plus a production-mode Chromium harness now record parse/validation, IndexedDB load/save, SVG viewport render, DOM hit-testing, pointer snapping, geometry, SVG/PNG export, and staged JS-heap/DOM evidence. The historical baseline is `performance/baselines/P0.2-ff17d0b.json`; ordinary reruns write only ignored current-run evidence.
+- **P0.6 is done.** A typed central command catalog now powers context-aware menus, buttons, a searchable keyboard-accessible palette, and a bounded profile-local shortcut editor. Stable IDs, an exhaustive default map, exact platform-primary `Mod` handling, reserved-key checks, named conflicts, local persistence, and modal/editable-field dispatch rules are covered by focused and Chromium tests.
 - **Limits decision:** All current entity, archive, media, and import limits remain unchanged. The valid large fixture passed every budget, but raw pro was not run through validation/persistence and its 75.8-megapixel 1× PNG correctly hit the existing 40-megapixel cap. This evidence does not justify widening a persisted or resource-security boundary.
-- **Blockers:** None for P0.6. P0.3 is now ready, but remains scheduled for W2 after W1 completes. P0.5 remains blocked on P0.3.
+- **Blockers:** None for P0.7 or P0.9. Execute P0.7 first per W1 order. P0.3 is ready, but remains scheduled for W2 after W1 completes. P0.5 remains blocked on P0.3.
 - The current project document version is schema v2. A separate strict schema-v1 parser feeds a v1-to-v2 migration that adds default door orientation without repairing malformed input.
 - IndexedDB remains Dexie schema version 1. Loading a schema-v1 row migrates only the in-memory value; the stored row and persisted revision remain unchanged until the next normal save. Duplicating a v1 row creates a v2 copy without rewriting the source.
 - `.floorplannito` remains archive format version 1. Import accepts a matching project schema 1 or 2 and persists an imported v2 project; export writes project schema 2.
@@ -115,11 +116,11 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W1** (P0.2 → P0.6 → P0.7 → P0.9). P0.1 is committed and P0.2 is complete. Then:
+Current wave: **W1** (P0.2 → P0.6 → P0.7 → P0.9). P0.1, P0.2, and P0.6 are complete. Then:
 
-1. Start **P0.6** by inventorying every existing command and shortcut, then define stable command IDs and conflict-checked shortcut serialization rules.
-2. Use one central registry to power menus, a discoverable command palette, editable shortcuts, and the complete default shortcut map. Preserve current command/store validation and keyboard accessibility.
-3. After P0.6 passes every package gate and is committed, continue immediately to **P0.7** in W1. Do not start P0.3 until W1 completes even though P0.2 has now supplied its evidence.
+1. Start **P0.7** from the reserved stable `tool.rectangle-room` ID. Define snapped drag input, minimum-size/error behavior, and a measured four-wall preview.
+2. Commit four joined walls and four vertices through one validated `Add rectangle room` document command/history step. Cancel without history and preserve locked-layer and entity-limit enforcement.
+3. After P0.7 passes every package gate and is committed, continue immediately to **P0.9**. Do not start P0.3 until W1 completes.
 
 ## Work packages
 
@@ -134,10 +135,10 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P0.3** | **ready** | P0.2 | Add a maintained spatial index and bounded geometry worker protocol; move hit-testing, snapping queries, and expensive derivation off pointer-event O(n) paths without changing results. | In W2, compare candidates against the P0.2 corpus; specify bundled index and worker messages, cancellation, stale-result handling, and tests. |
 | **P0.4** | **blocked** | P0.3 | Replace degree-two loop room derivation with deterministic planar face extraction supporting shared, branched, intersecting, and nested wall networks. | Define topology tolerances and a face-extraction corpus after indexed geometry is available. |
 | **P0.5** | **blocked** | P0.2, P0.3 | Introduce a canvas/WebGL interactive viewport above an evidence-based threshold while retaining SVG export fidelity, selection parity, and accessible editor controls. | Use P0.2 measurements to set the switch threshold; design renderer/index invalidation around P0.3. |
-| **P0.6** | **ready** | P0.1 closure recommended | Central command registry powering menus, palette, discoverability, conflict-checked editable shortcuts, and a complete default shortcut map. | Inventory every existing command and shortcut, then define stable command IDs and conflict/serialization rules. |
-| **P0.7** | **blocked** | P0.6 | Rectangle-room command creates four joined walls as one validated, undoable action with snapping and a measured preview. | Specify command input/preview and single-history-step behavior once registry conventions exist. |
+| **P0.6** | **done** | P0.1 closure recommended | Central command registry powering menus, palette, discoverability, conflict-checked editable shortcuts, and a complete default shortcut map. | Complete; preserve stable IDs and bounded profile-local shortcut serialization for later commands. |
+| **P0.7** | **ready** | P0.6 | Rectangle-room command creates four joined walls as one validated, undoable action with snapping and a measured preview. | Implement snapped drag input, measured preview, validation, and one `Add rectangle room` history step. |
 | **P0.8** | **blocked** | P0.3, P0.4, P0.6 | Undoable split, merge, whole-wall drag, connected-vertex drag, and T/X-join-aware topology edits preserve openings and valid faces. | Build topology invariants and verb-by-verb fixtures after index, faces, and commands stabilize. |
-| **P0.9** | **blocked** | P0.6 | Shared numeric drawing input supports typed length and angle locking, unit parsing, preview, cancel, and command integration. | Define input state machine and unit/error behavior on top of stable command IDs. |
+| **P0.9** | **ready** | P0.6 | Shared numeric drawing input supports typed length and angle locking, unit parsing, preview, cancel, and command integration. | After P0.7, define the shared state machine and unit/error behavior on the stable command layer. |
 | **P0.10** | **blocked** | P0.6, P0.7, P0.8, P0.9 | Harden patch integrity for all new command-producing packages and expose bounded, named undo/redo history without breaking autosave/conflict semantics. | Audit command boundaries after P0.6–P0.9 land; add cross-entity undo/redo and history-panel tests. |
 
 ### P1 — complete standard mode
@@ -152,7 +153,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P1.6** | **blocked** | P0.1, P1.1, P1.3 | Add sliding, pocket, double, folding, cased, and window subtypes plus door/walkway clearance visualization, preserving four-way orientation and bounded schemas. | Define subtype data/geometry and a new immutable schema migration; test each renderer/export path. |
 | **P1.7** | **blocked** | P1.1, P1.6 | Upgrade 3D with presets/bookmarks, materials, opening frames/glass, clip height, exploded levels, local screenshot/measure, and foundations for later walk/sun/WebXR work. | Specify scene ownership and performance budgets after rooms/opening subtypes stabilize. |
 | **P1.8** | **blocked** | P0.2, P0.5 | Add scaled vector PDF, configurable PNG DPI, clipboard output, trace controls, and bounded whole-workspace backup while preserving local-only processing. | Benchmark export budgets and evaluate CSP-safe bundled PDF generation before selecting a library. |
-| **P1.9** | **blocked** | P0.1, P0.6 | Improve project library with templates, duplicate, tags, star/search/sort, notes, punch/photo pins, and a storage/quota dashboard. | Define which data is project-schema vs profile-local and specify bounded search/storage behavior. |
+| **P1.9** | **ready** | P0.1, P0.6 | Improve project library with templates, duplicate, tags, star/search/sort, notes, punch/photo pins, and a storage/quota dashboard. | In W5, define which data is project-schema vs profile-local and specify bounded search/storage behavior. |
 | **P1.10** | **blocked** | P1.1, P1.6 | Local paint, flooring, and wallpaper calculators derive transparent unit-aware quantities from rooms, walls, and openings and label assumptions. | Specify formulas, exclusions, rounding, and test fixtures after room/opening models stabilize. |
 | **P1.11** | **blocked** | P0.5, P0.6, P0.10, P1.7 | Deliver standard desktop UX: themes/render styles, context menus, minimap, split 2D/3D, persisted view state, and onboarding sample without hiding data. | Create interaction/accessibility acceptance matrix once renderer, commands, history, and 3D are stable. |
 | **P1.12** | **blocked** | P0.5, P0.6, P1.11 | Establish keyboard-only and screen-reader entity workflows, contrast/reduced-motion/color-safe defaults, and baseline pinch pan/zoom while remaining desktop-first. | Audit current semantics and input handling; set automated/manual accessibility and touch criteria. |
@@ -243,6 +244,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **D-004 Door orientation follows wall direction** | 2026-07-16 | `start`/`end` are opening jambs along directed wall geometry; `positive`/`negative` are wall-normal sides. Do not rename these as inside/outside because room context and wall direction can change. |
 | **D-005 Founding constraints remain mandatory** | 2026-07-16 | All packages remain browser-local with no backend; dependencies bundle same-origin and remain CSP-safe; imports are strictly bounded; compliance/analysis is advisory; standard and pro modes use one format, and standard mode must preserve/render pro data harmlessly. |
 | **D-006 Performance evidence does not relax safety bounds by proxy** | 2026-07-18 | Keep deterministic generated small/large/raw-pro fixtures and versioned Chromium evidence. Timing budgets are comparative rather than normal-CI assertions. Entity evidence may inform P0.3/P0.5 thresholds, but cannot relax archive/media/import security bounds; any persisted-limit change requires a validated candidate rerun. P0.2 leaves all limits unchanged. |
+| **D-007 Command IDs and shortcuts are profile-local contracts** | 2026-07-18 | Stable namespaced command IDs describe invocations, not persisted document history names. The exhaustive default map and bounded version-1 overrides live only in the existing local-profile settings row; project schema, archive format, and Dexie schema stay unchanged. `Mod` means the platform primary modifier, conflicts are global and exact, and target-specific row/form actions remain direct. |
 
 ## Verification log
 
@@ -281,6 +283,13 @@ The first four rows are implementation-subagent reports, not independently captu
 | 2026-07-18 | `npm run test:e2e` for P0.2 | **Pass** | Playwright Chromium passed 2/2 tests in 4.2s, including the existing external-request and deployed-CSP assertions. |
 | 2026-07-18 | `git diff --check` for P0.2 | **Pass** | No whitespace errors after all implementation, report, and ledger changes. |
 | 2026-07-18 | P0.2 full-diff review and security review | **Pass after repairs** | Review findings for catalog coherence, baseline overwrite/provenance, expected-error matching, cleanup, network-policy claims, and inherited build flags were repaired and rerun. Final self-review confirmed no backend, dependency, runtime fetch, import-limit relaxation, schema split, or ordinary-production harness impact; `ROADMAP.md` and `.opencode/` remain untouched and excluded. Residual evidence limits (single headless Darwin arm64 host, no portable process/GPU memory, synthetic isolated-room topology) are documented in `performance/P0.2.md`. |
+| 2026-07-18 | P0.6 focused command/UI/persistence regression set | **Pass** | 8/8 files and 74/74 tests passed, covering the exhaustive registry/default map, platform shortcut normalization and bounds, conflicts/serialization, registration lifecycle, editable/modal/menu dispatch, palette/menu focus behavior, shortcut editing, legacy settings, editor/store/3D regressions, and synchronous hidden archive-input activation. |
+| 2026-07-18 | `npm run verify` for P0.6 | **Pass** | Typecheck and lint passed; 25/25 unit-test files and 186/186 tests passed; production build passed with 169 modules transformed. Vite emitted only its existing non-blocking chunk-size warning. |
+| 2026-07-18 | `npm run test:e2e` for P0.6 | **Pass** | Playwright Chromium passed 3/3 tests, including command-palette execution from an editable field, shortcut replacement persistence across reload, command discoverability, and existing no-external-request/deployed-CSP assertions. |
+| 2026-07-18 | P0.6 ordinary performance regression and historical baseline guard | **Pass** | `npm run test:perf` passed 1/1 after wrapping the direct editor mount in the command provider. The historical P0.2 baseline SHA-256 remained `09b9f24da2d8bbe2985d86e1d0c5a2f834f1d7003ff63a84f4474d6dab5e7d6c`. |
+| 2026-07-18 | `git diff --check` for P0.6 | **Pass** | No whitespace errors after the final keyboard-capture and focus-restoration repairs. |
+| 2026-07-18 | P0.6 full-diff review and security review | **Pass after repairs** | Review findings for app-owned shortcuts in inputs, background menu dispatch, platform `Mod`, reserved/non-round-trippable chords, palette ARIA/focused activation, menu/capture focus restoration, hidden file input, and performance-store stability were repaired. Security re-audit found no remaining blocker; document mutations still use existing lock/validation/history paths, save/back still use autosave conflict handling, preferences are bounded, and no backend/dependency/network/import/document-format change exists. |
+| 2026-07-18 | Resume-protocol regression before P0.6 ledger closure | **Pass** | 11/11 P0.1-focused files and 103/103 tests passed in 1.63s in the unchanged completed P0.6 working tree. |
 
 ## Resume notes
 

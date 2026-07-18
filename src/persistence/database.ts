@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { createDefaultProject, createId } from '../domain/defaults';
 import { migrateProjectDocument } from '../domain/migrations';
 import { assetMetadataSchema, displayUnitSchema, validateProjectDocument, type AssetMetadata, type ProjectDocument } from '../domain/model';
+import { DEFAULT_SHORTCUT_SETTINGS, normalizeShortcutSettings, type ShortcutSettings } from '../commands/shortcuts';
 
 export interface ProjectRow {
   id: string;
@@ -27,11 +28,12 @@ interface SettingRow {
   value: AppSettings;
 }
 
-const appSettingsSchema = z.object({
+const storedAppSettingsSchema = z.object({
   onboardingComplete: z.boolean(),
   localProfile: z.object({
     displayName: z.string().trim().min(1).max(120).nullable(),
     displayUnit: displayUnitSchema,
+    shortcuts: z.unknown().optional(),
   }).strict(),
   tours: z.object({
     homeCompleted: z.boolean(),
@@ -39,11 +41,19 @@ const appSettingsSchema = z.object({
   }).strict().default({ homeCompleted: false, editorCompleted: false }),
 }).strict();
 
-export type AppSettings = z.infer<typeof appSettingsSchema>;
+export interface AppSettings {
+  onboardingComplete: boolean;
+  localProfile: {
+    displayName: string | null;
+    displayUnit: z.infer<typeof displayUnitSchema>;
+    shortcuts: ShortcutSettings;
+  };
+  tours: { homeCompleted: boolean; editorCompleted: boolean };
+}
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   onboardingComplete: false,
-  localProfile: { displayName: null, displayUnit: 'metric' },
+  localProfile: { displayName: null, displayUnit: 'metric', shortcuts: DEFAULT_SHORTCUT_SETTINGS },
   tours: { homeCompleted: false, editorCompleted: false },
 };
 
@@ -236,10 +246,17 @@ export async function deleteAsset(db: FloorPlanDatabase, projectId: string, id: 
 export async function getAppSettings(db: FloorPlanDatabase): Promise<AppSettings> {
   const row = await db.settings.get('app');
   if (!row) return structuredClone(DEFAULT_APP_SETTINGS);
-  const parsed = appSettingsSchema.safeParse(row.value);
-  return parsed.success ? parsed.data : structuredClone(DEFAULT_APP_SETTINGS);
+  const parsed = storedAppSettingsSchema.safeParse(row.value);
+  if (!parsed.success) return structuredClone(DEFAULT_APP_SETTINGS);
+  let shortcuts: ShortcutSettings;
+  try { shortcuts = parsed.data.localProfile.shortcuts === undefined ? structuredClone(DEFAULT_SHORTCUT_SETTINGS) : normalizeShortcutSettings(parsed.data.localProfile.shortcuts); }
+  catch { shortcuts = structuredClone(DEFAULT_SHORTCUT_SETTINGS); }
+  return { ...parsed.data, localProfile: { ...parsed.data.localProfile, shortcuts } };
 }
 
 export async function saveAppSettings(db: FloorPlanDatabase, settings: AppSettings): Promise<void> {
-  await db.settings.put({ key: 'app', value: appSettingsSchema.parse(settings) });
+  const parsed = storedAppSettingsSchema.parse(settings);
+  if (parsed.localProfile.shortcuts === undefined) throw new Error('Shortcut settings are required.');
+  const value: AppSettings = { ...parsed, localProfile: { ...parsed.localProfile, shortcuts: normalizeShortcutSettings(parsed.localProfile.shortcuts) } };
+  await db.settings.put({ key: 'app', value });
 }

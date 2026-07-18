@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DisplayUnit } from '../domain/model';
 import {
   createProject,
@@ -16,6 +16,7 @@ import { createProjectArchive, importProjectArchive } from '../portable/projectA
 import { downloadBlob, sanitizeDownloadName } from '../exports/download';
 import { getStorageEstimate, requestPersistentStorage, type StorageEstimate } from '../persistence/storage';
 import { GuidedTour, type GuidedTourStep } from '../ui/GuidedTour';
+import { CommandButton, CommandMenu, useCommandRegistrations } from '../commands/CommandProvider';
 
 interface ProjectHomeProps {
   db: FloorPlanDatabase;
@@ -42,6 +43,7 @@ export function ProjectHome({ db, displayName, displayUnit, showTour, onTourComp
   const [progress, setProgress] = useState<string | null>(null);
   const [storage, setStorage] = useState<StorageEstimate | null>(null);
   const [replayTour, setReplayTour] = useState(false);
+  const archiveInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -109,6 +111,12 @@ export function ProjectHome({ db, displayName, displayUnit, showTour, onTourComp
 
   const formatBytes = (bytes: number | null) => bytes === null ? 'Unavailable' : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 
+  useCommandRegistrations([
+    ['project.new', { handler: create, disabledReason: busy ? 'A project operation is already in progress.' : null }],
+    ['project.openArchive', { handler: () => archiveInputRef.current?.click(), disabledReason: busy ? 'A project operation is already in progress.' : null }],
+    ['help.homeTour', { handler: () => setReplayTour(true) }],
+  ]);
+
   return (
     <main className="home-shell">
       <header className="topbar">
@@ -117,7 +125,8 @@ export function ProjectHome({ db, displayName, displayUnit, showTour, onTourComp
           <span>Floor <strong>Plannito</strong></span>
         </a>
         <div className="home-header-actions">
-          <button className="top-action" onClick={() => setReplayTour(true)}>Show tour</button>
+          <CommandMenu />
+          <CommandButton commandId="help.homeTour" className="top-action">Show tour</CommandButton>
           <div className="profile-chip" title="Stored only in this browser">
             <span aria-hidden="true">{displayName?.charAt(0).toUpperCase() || 'L'}</span>
             <div><strong>{displayName || 'Local profile'}</strong><small>On this device</small></div>
@@ -131,7 +140,7 @@ export function ProjectHome({ db, displayName, displayUnit, showTour, onTourComp
           <h1>{displayName ? `Welcome back, ${displayName}` : 'Shape a space that works.'}</h1>
           <p>Create measured floor plans in a focused workspace. Everything remains locally stored in your browser.</p>
         </div>
-        <div className="hero-actions" data-tour="home-project-actions" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const file = event.dataTransfer.files[0]; if (file && !busy) void openFile(file); }}><button className="button button--primary button--new" disabled={busy} onClick={() => void create()}><span aria-hidden="true">＋</span> New project</button><label className={`button button--secondary file-button ${busy ? 'is-disabled' : ''}`} title="Choose or drop a .floorplannito file">Open project file<input type="file" accept=".floorplannito,application/vnd.floor-plannito+zip" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) void openFile(file); event.currentTarget.value = ''; }} /></label></div>
+        <div className="hero-actions" data-tour="home-project-actions" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const file = event.dataTransfer.files[0]; if (file && !busy) void openFile(file); }}><CommandButton commandId="project.new" className="button button--primary button--new"><span aria-hidden="true">＋</span> New project</CommandButton><CommandButton commandId="project.openArchive" className="button button--secondary">Open project file</CommandButton><input ref={archiveInputRef} type="file" hidden tabIndex={-1} aria-label="Choose a Floor Plannito project file" accept=".floorplannito,application/vnd.floor-plannito+zip" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) void openFile(file); event.currentTarget.value = ''; }} /></div>
       </section>
 
       <div data-tour="home-local-storage">
@@ -151,7 +160,7 @@ export function ProjectHome({ db, displayName, displayUnit, showTour, onTourComp
             <div className="empty-state__drawing" aria-hidden="true"><span /><span /><span /></div>
             <h3>No plans here yet</h3>
             <p>Start with a blank ground floor. You can add more levels and measurements in the planner.</p>
-            <button className="button button--secondary" disabled={busy} onClick={() => void create()}>Create your first project</button>
+            <CommandButton commandId="project.new" className="button button--secondary">Create your first project</CommandButton>
           </div>
         ) : (
           <div className="project-grid">

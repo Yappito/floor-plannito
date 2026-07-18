@@ -10,6 +10,7 @@ import { deriveClosedRooms, cameraSideHiddenWallIds } from '../geometry/rooms';
 import { deriveWallSolidBlocks } from '../geometry/walls';
 import type { DocumentState } from '../state/documentStore';
 import { useWorkspaceStore } from '../state/workspaceStore';
+import { CommandButton, useCommandRegistrations } from '../commands/CommandProvider';
 
 interface ThreeDViewProps { store: StoreApi<DocumentState> }
 
@@ -117,6 +118,15 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
   const [cutaway, setCutaway] = useState(true);
   const [hiddenCount, setHiddenCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const resetCameraRef = useRef<(() => void) | null>(null);
+
+  useCommandRegistrations([
+    ['view.3d.activeLevel', { handler: () => setLevelMode('active'), active: levelMode === 'active' }],
+    ['view.3d.visibleLevels', { handler: () => setLevelMode('all'), active: levelMode === 'all' }],
+    ['view.3d.autoCutaway', { handler: () => setCutaway(true), active: cutaway }],
+    ['view.3d.showAll', { handler: () => setCutaway(false), active: !cutaway }],
+    ['view.3d.resetCamera', { handler: () => resetCameraRef.current?.(), disabledReason: error }],
+  ]);
 
   useEffect(() => {
     const mount = mountRef.current; if (!mount) return;
@@ -132,6 +142,7 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
     const wallGroups = addDocumentScene(scene, document, layerIds, selectedIds);
     const points = document.vertices.filter((vertex) => layerIds.has(vertex.layerId)); const minX = points.length ? Math.min(...points.map((point) => point.x)) : -3; const maxX = points.length ? Math.max(...points.map((point) => point.x)) : 3; const minY = points.length ? Math.min(...points.map((point) => point.y)) : -3; const maxY = points.length ? Math.max(...points.map((point) => point.y)) : 3; const span = Math.max(6, maxX - minX, maxY - minY);
     const resetCamera = () => { controls.target.set((minX + maxX) / 2, document.layers.find((layer) => layer.id === activeLayerId)?.elevation ?? 0, -(minY + maxY) / 2); camera.position.set(controls.target.x + span, controls.target.y + span * .85, controls.target.z + span); controls.update(); };
+    resetCameraRef.current = resetCamera;
     const rooms = [...layerIds].flatMap((layerId) => deriveClosedRooms(document, layerId));
     const render = () => renderer.render(scene, camera);
     const updateCutaway = () => {
@@ -141,9 +152,8 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
     const resize = () => { const width = mount.clientWidth; const height = mount.clientHeight; if (!width || !height) return; renderer.setSize(width, height, false); camera.aspect = width / height; camera.updateProjectionMatrix(); render(); };
     const observer = new ResizeObserver(resize); observer.observe(mount); controls.addEventListener('change', updateCutaway);
     resetCamera(); updateCutaway(); resize();
-    const resetButton = mount.parentElement?.querySelector<HTMLButtonElement>('[data-reset-camera]'); resetButton?.addEventListener('click', resetCamera);
-    return () => { resetButton?.removeEventListener('click', resetCamera); controls.removeEventListener('change', updateCutaway); observer.disconnect(); controls.dispose(); disposeScene(scene); renderer.dispose(); renderer.domElement.remove(); };
+    return () => { if (resetCameraRef.current === resetCamera) resetCameraRef.current = null; controls.removeEventListener('change', updateCutaway); observer.disconnect(); controls.dispose(); disposeScene(scene); renderer.dispose(); renderer.domElement.remove(); };
   }, [activeLayerId, cutaway, document, levelMode, selectedIds]);
 
-  return <section className="three-view" aria-label="Interactive 3D floor plan preview"><div className="three-toolbar" aria-label="3D view controls"><span>Preview mode—return to 2D to edit.</span><div className="segmented"><button className={levelMode === 'active' ? 'is-active' : ''} aria-pressed={levelMode === 'active'} onClick={() => setLevelMode('active')}>Active level</button><button className={levelMode === 'all' ? 'is-active' : ''} aria-pressed={levelMode === 'all'} onClick={() => setLevelMode('all')}>All visible</button></div><div className="segmented" aria-label="Wall visibility"><button className={cutaway ? 'is-active' : ''} aria-pressed={cutaway} onClick={() => setCutaway(true)}>Auto cutaway</button><button className={!cutaway ? 'is-active' : ''} aria-pressed={!cutaway} onClick={() => setCutaway(false)}>Show all</button></div><button data-reset-camera>Reset camera</button></div><div ref={mountRef} className="three-canvas">{error && <div className="three-error" role="alert"><p>{error}</p></div>}</div><div className="three-status" role="status">{cutaway ? `Auto cutaway · ${hiddenCount} wall${hiddenCount === 1 ? '' : 's'} hidden` : 'All walls shown'}</div></section>;
+  return <section className="three-view" aria-label="Interactive 3D floor plan preview"><div className="three-toolbar" aria-label="3D view controls"><span>Preview mode—return to 2D to edit.</span><div className="segmented"><CommandButton commandId="view.3d.activeLevel" className={levelMode === 'active' ? 'is-active' : ''} aria-pressed={levelMode === 'active'}>Active level</CommandButton><CommandButton commandId="view.3d.visibleLevels" className={levelMode === 'all' ? 'is-active' : ''} aria-pressed={levelMode === 'all'}>All visible</CommandButton></div><div className="segmented" aria-label="Wall visibility"><CommandButton commandId="view.3d.autoCutaway" className={cutaway ? 'is-active' : ''} aria-pressed={cutaway}>Auto cutaway</CommandButton><CommandButton commandId="view.3d.showAll" className={!cutaway ? 'is-active' : ''} aria-pressed={!cutaway}>Show all</CommandButton></div><CommandButton commandId="view.3d.resetCamera" /></div><div ref={mountRef} className="three-canvas">{error && <div className="three-error" role="alert"><p>{error}</p></div>}</div><div className="three-status" role="status">{cutaway ? `Auto cutaway · ${hiddenCount} wall${hiddenCount === 1 ? '' : 's'} hidden` : 'All walls shown'}</div></section>;
 }

@@ -9,6 +9,7 @@ import { useWorkspaceStore } from '../state/workspaceStore';
 import { ExportDialog } from '../ui/ExportDialog';
 import { requestPersistentStorage } from '../persistence/storage';
 import { GuidedTour, type GuidedTourStep } from '../ui/GuidedTour';
+import { CommandButton, CommandMenu, useCommandRegistrations } from '../commands/CommandProvider';
 
 const ThreeDView = lazy(() => import('../editor3d/ThreeDView'));
 
@@ -37,7 +38,6 @@ export function PlannerWorkspace({ db, project, showTour, onTourComplete, onBack
   const previousDocument = useRef(document);
   const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
   const [exportOpen, setExportOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
   const [storageMessage, setStorageMessage] = useState<string | null>(null);
   const [tourOpen, setTourOpen] = useState(showTour);
   const persistenceRequested = useRef(false);
@@ -77,10 +77,19 @@ export function PlannerWorkspace({ db, project, showTour, onTourComplete, onBack
     if (status === 'saved') onBack();
   };
 
+  useCommandRegistrations([
+    ['workspace.back', { handler: leave }],
+    ['project.save', { handler: () => autosave.flush() }],
+    ['project.export', { handler: () => setExportOpen(true) }],
+    ['help.editorTour', { handler: () => { setViewMode('2d'); setTourOpen(true); } }],
+    ['view.plan2d', { handler: () => setViewMode('2d'), active: viewMode === '2d' }],
+    ['view.preview3d', { handler: () => setViewMode('3d'), active: viewMode === '3d' }],
+  ]);
+
   return (
     <main className="workspace-shell">
       <header className="workspace-bar">
-        <button className="icon-button" onClick={() => void leave()} aria-label="Back to projects">←</button>
+        <CommandButton commandId="workspace.back" className="icon-button" aria-label="Back to projects">←</CommandButton>
         <div className="workspace-title">
           <label htmlFor="project-name">Project name</label>
           <input id="project-name" value={document.metadata.name} onChange={(event) => changeName(event.target.value)} />
@@ -88,19 +97,19 @@ export function PlannerWorkspace({ db, project, showTour, onTourComplete, onBack
         <div className={`save-state save-state--${saveStatus}`} role="status">
           <span aria-hidden="true" /> {saveStatus === 'saved' ? 'Saved locally' : saveStatus === 'dirty' ? 'Unsaved changes' : saveStatus === 'saving' ? 'Saving locally…' : saveStatus === 'conflict' ? 'Save conflict' : 'Save failed'}
         </div>
-        <div className="segmented workspace-view-toggle" data-tour="editor-view-toggle" aria-label="Workspace view"><button className={viewMode === '2d' ? 'is-active' : ''} aria-pressed={viewMode === '2d'} onClick={() => setViewMode('2d')}>2D</button><button className={viewMode === '3d' ? 'is-active' : ''} aria-pressed={viewMode === '3d'} onClick={() => setViewMode('3d')}>3D</button></div>
-        <button className="top-action tour-replay" onClick={() => { setViewMode('2d'); setTourOpen(true); }}>Tour</button>
-        <button className="top-action" title="Keyboard shortcuts" onClick={() => setHelpOpen(true)}>Help</button>
-        <button className="top-action" data-tour="editor-export" onClick={() => setExportOpen(true)}>Export</button>
-        <button className="top-action" onClick={() => void autosave.flush()}>Save now</button>
+        <div className="segmented workspace-view-toggle" data-tour="editor-view-toggle" aria-label="Workspace view"><CommandButton commandId="view.plan2d" className={viewMode === '2d' ? 'is-active' : ''} aria-pressed={viewMode === '2d'}>2D</CommandButton><CommandButton commandId="view.preview3d" className={viewMode === '3d' ? 'is-active' : ''} aria-pressed={viewMode === '3d'}>3D</CommandButton></div>
+        <CommandMenu />
+        <CommandButton commandId="help.editorTour" className="top-action tour-replay">Tour</CommandButton>
+        <CommandButton commandId="app.shortcutSettings" className="top-action">Shortcuts</CommandButton>
+        <CommandButton commandId="project.export" className="top-action" data-tour="editor-export" />
+        <CommandButton commandId="project.save" className="top-action" />
       </header>
       {saveError && <div className="workspace-error" role="alert">{saveError}</div>}
       {storageMessage && <div className="workspace-error" role="status">{storageMessage}</div>}
       <div className="workspace-body">
-        {viewMode === '2d' ? <PlanEditor db={db} store={store} onSave={() => autosave.flush()} /> : <Suspense fallback={<div className="loading-screen"><p>Loading local 3D preview…</p></div>}><ThreeDView store={store} /></Suspense>}
+        {viewMode === '2d' ? <PlanEditor db={db} store={store} /> : <Suspense fallback={<div className="loading-screen"><p>Loading local 3D preview…</p></div>}><ThreeDView store={store} /></Suspense>}
       </div>
       {exportOpen && <ExportDialog db={db} document={document} activeLayerId={useWorkspaceStore.getState().activeLayerId ?? document.layers[0].id} flush={() => autosave.flush()} onClose={() => setExportOpen(false)} />}
-      {helpOpen && <div className="dialog-backdrop"><section className="editor-dialog editor-dialog--small shortcuts-dialog" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title"><div className="eyebrow">Reference</div><h2 id="shortcuts-title">Keyboard shortcuts</h2><dl><div><dt>V / W</dt><dd>Select / wall tool</dd></div><div><dt>Ctrl/⌘ Z</dt><dd>Undo; add Shift to redo</dd></div><div><dt>Ctrl/⌘ D</dt><dd>Duplicate selection</dd></div><div><dt>Delete</dt><dd>Delete selection</dd></div><div><dt>Arrow keys</dt><dd>Nudge; Shift for larger step</dd></div><div><dt>Space + drag</dt><dd>Pan the plan</dd></div><div><dt>Escape</dt><dd>Cancel the current tool</dd></div></dl><div className="dialog-actions"><button autoFocus className="button button--primary" onClick={() => setHelpOpen(false)}>Close</button></div></section></div>}
       {tourOpen && <GuidedTour ariaLabel="Editor tour" steps={EDITOR_TOUR_STEPS} onComplete={() => { setTourOpen(false); void onTourComplete().catch(() => setStorageMessage('The tour preference could not be saved in browser storage.')); }} />}
     </main>
   );

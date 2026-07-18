@@ -33,18 +33,28 @@ Download a `.floorplannito` backup after important changes and store it somewher
 4. To trace a reference, choose **Import**, select a supported image or PDF, select the resulting background, and choose **Calibrate scale**. Click two points with a known separation and enter that distance. Measurements are provisional until calibration.
 5. Use **3D** for the read-only preview. Use **Export** for an editable project backup, SVG, or PNG.
 
-Essential shortcuts:
+Use the visible **Commands** menu on either the project library or workspace to discover actions available in the current context. `Ctrl`/`Cmd` + `K` opens the searchable command palette. **Shortcuts** opens the profile-local shortcut editor; it lists every command, supports up to two exact chords per command, reports named conflicts and reserved browser chords, and saves only explicit differences from the defaults below. In stored shortcut data, `Mod` is canonical: it uses `Cmd`/`⌘` on Apple platforms and `Ctrl` elsewhere; textual `Ctrl` and `Meta` aliases normalize to that platform-aware `Mod` representation.
+
+Complete bound default shortcut map:
 
 | Shortcut | Action |
 | --- | --- |
-| `V` / `W` | Select / wall tool |
-| `Ctrl`/`Cmd` + `Z` | Undo; add `Shift` to redo |
-| `Ctrl`/`Cmd` + `D` | Duplicate the selection |
+| `Ctrl`/`Cmd` + `K` | Open command palette |
+| `Ctrl`/`Cmd` + `S` | Save now |
+| `V` | Select tool |
+| `W` | Wall tool |
+| `Ctrl`/`Cmd` + `Z` | Undo |
+| `Ctrl`/`Cmd` + `Shift` + `Z` | Redo |
+| `Ctrl`/`Cmd` + `D` | Duplicate selection |
 | `Delete` / `Backspace` | Delete the selection |
-| Arrow keys | Nudge; hold `Shift` for a larger step |
-| `Space` + drag | Pan |
-| `Escape` | Cancel the current tool |
-| `Enter` | Finish a wall run |
+| `←` / `→` / `↑` / `↓` | Nudge selection by 0.01 m |
+| `Shift` + arrow key | Nudge selection by 0.1 m |
+| `Escape` | Cancel drawing and return to Select |
+| `Enter` | Finish drawing a wall run |
+
+The following commands are deliberately unbound by default and remain available through registered buttons, the Commands menu, palette, and shortcut editor: shortcut settings; new/open/export project; library/editor tours; back to projects; 2D/3D view; Door, Window, Furniture, Dimension, Label, and Measure tools; import plan; calibrate scale; fit/zoom; layer add/rename/delete; and all 3D level, cutaway, wall, and camera actions. `tool.rectangle-room` is reserved as the stable future rectangle-room command ID and is not currently visible or bound. Card-specific, per-layer-row, property, and form actions remain direct target actions rather than no-argument palette commands.
+
+Fixed gestures are discoverable in the shortcut editor but are not editable one-shot commands: hold `Space` while dragging to pan; hold `Shift` while drawing to constrain a wall or while clicking entities to extend the selection.
 
 ## Formats and limits
 

@@ -3,6 +3,7 @@ import { getAppSettings, saveAppSettings, database, type AppSettings, type Proje
 import { OnboardingDialog } from '../ui/OnboardingDialog';
 import { PlannerWorkspace } from './PlannerWorkspace';
 import { ProjectHome } from './ProjectHome';
+import { CommandProvider } from '../commands/CommandProvider';
 
 interface ErrorBoundaryState { error: Error | null }
 
@@ -43,17 +44,19 @@ function Application() {
     setSettings(next);
   };
 
-  const completeOnboarding = async (localProfile: AppSettings['localProfile']) => {
-    await updateSettings((current) => ({ ...current, onboardingComplete: true, localProfile }));
+  const completeOnboarding = async (localProfile: Pick<AppSettings['localProfile'], 'displayName' | 'displayUnit'>) => {
+    await updateSettings((current) => ({ ...current, onboardingComplete: true, localProfile: { ...current.localProfile, ...localProfile } }));
   };
 
-  if (activeProject) return <PlannerWorkspace db={database} project={activeProject} showTour={!settings.tours.editorCompleted} onTourComplete={() => updateSettings((current) => ({ ...current, tours: { ...current.tours, editorCompleted: true } }))} onBack={() => setActiveProject(null)} />;
-
   return (
-    <>
-      <ProjectHome db={database} displayName={settings.localProfile.displayName} displayUnit={settings.localProfile.displayUnit} showTour={settings.onboardingComplete && !settings.tours.homeCompleted} onTourComplete={() => updateSettings((current) => ({ ...current, tours: { ...current.tours, homeCompleted: true } }))} onOpen={setActiveProject} />
-      {!settings.onboardingComplete && <OnboardingDialog onComplete={completeOnboarding} />}
-    </>
+    <CommandProvider shortcutSettings={settings.localProfile.shortcuts} onSaveShortcuts={(shortcuts) => updateSettings((current) => ({ ...current, localProfile: { ...current.localProfile, shortcuts } }))}>
+      {activeProject
+        ? <PlannerWorkspace db={database} project={activeProject} showTour={!settings.tours.editorCompleted} onTourComplete={() => updateSettings((current) => ({ ...current, tours: { ...current.tours, editorCompleted: true } }))} onBack={() => setActiveProject(null)} />
+        : <>
+          <ProjectHome db={database} displayName={settings.localProfile.displayName} displayUnit={settings.localProfile.displayUnit} showTour={settings.onboardingComplete && !settings.tours.homeCompleted} onTourComplete={() => updateSettings((current) => ({ ...current, tours: { ...current.tours, homeCompleted: true } }))} onOpen={setActiveProject} />
+          {!settings.onboardingComplete && <OnboardingDialog onComplete={completeOnboarding} />}
+        </>}
+    </CommandProvider>
   );
 }
 

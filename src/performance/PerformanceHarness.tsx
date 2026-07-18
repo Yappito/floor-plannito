@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { crc32 } from '../checksum';
 import { indexProjectDocument } from '../domain/documentIndexes';
@@ -27,12 +27,19 @@ import {
   type PerformanceFixtureName,
 } from './corpus';
 import type { PerformanceFixtureEvidence, PerformanceHarnessApi, TimingEvidence } from './benchmarkTypes';
+import { CommandProvider, useCommandRegistrations } from '../commands/CommandProvider';
 
 interface ActiveMount {
   root: Root;
   container: HTMLDivElement;
   database: FloorPlanDatabase;
   svg: SVGSVGElement;
+}
+
+function PerformanceEditor({ database, document }: { database: FloorPlanDatabase; document: ProjectDocument }) {
+  const store = useMemo(() => createDocumentStore(document), [document]);
+  useCommandRegistrations([['project.save', { handler: async () => undefined }]]);
+  return <PlanEditor db={database} store={store} />;
 }
 
 const round = (value: number): number => Number(value.toFixed(6));
@@ -248,7 +255,7 @@ async function mountEditor(host: HTMLDivElement, fixture: PerformanceFixtureName
   let root: Root | null = null;
   try {
     root = createRoot(container);
-    root.render(<PlanEditor db={database} store={createDocumentStore(document)} onSave={async () => undefined} />);
+    root.render(<CommandProvider><PerformanceEditor database={database} document={document} /></CommandProvider>);
     let svg: SVGSVGElement | null = null;
     for (let frame = 0; frame < 120 && !svg; frame += 1) {
       await nextFrame();
