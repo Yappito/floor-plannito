@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { createDefaultProject, createId } from '../domain/defaults';
-import type { DoorOpening } from '../domain/model';
-import { addDocumentScene } from './ThreeDView';
+import type { DoorOpening, ProjectDocument } from '../domain/model';
+import { deriveClosedRooms } from '../geometry/rooms';
+import { addDocumentScene, addFloors } from './ThreeDView';
 
 type Orientation = Pick<DoorOpening, 'hingeSide' | 'swingSide'>;
 
@@ -23,6 +24,31 @@ function sceneWithDoor(orientation: Orientation) {
   return mesh;
 }
 
+function floorMeshes(scene: THREE.Scene): { position: number[]; geometry: number[] }[] {
+  const floors: { position: number[]; geometry: number[] }[] = [];
+  scene.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (mesh.isMesh && mesh.geometry instanceof THREE.ShapeGeometry) {
+      floors.push({
+        position: [mesh.position.x, mesh.position.y, mesh.position.z],
+        geometry: Array.from((mesh.geometry.attributes.position as THREE.BufferAttribute).array),
+      });
+    }
+  });
+  return floors;
+}
+
+function rectangleWithRooms(): ProjectDocument {
+  const document = createDefaultProject();
+  const layerId = document.layers[0].id;
+  const vertices = [[0, 0], [4, 0], [4, 3], [0, 3]].map(([x, y]) => ({ id: createId(), layerId, x, y }));
+  document.vertices.push(...vertices);
+  for (let index = 0; index < vertices.length; index += 1) {
+    document.walls.push({ id: `wall-${index}`, layerId, startVertexId: vertices[index].id, endVertexId: vertices[(index + 1) % vertices.length].id, thickness: .2, height: 2.7 });
+  }
+  return document;
+}
+
 describe('3D door scene geometry', () => {
   it.each([
     ['start', 'positive', 1 + .9 * .46, -.2 * .55],
@@ -41,5 +67,49 @@ describe('3D door scene geometry', () => {
   it('keeps the previous start/positive transform as the default', () => {
     const mesh = sceneWithDoor({ hingeSide: 'start', swingSide: 'positive' });
     expect(mesh.position.toArray()).toEqual([1 + .9 * .46, 2.1 / 2, -.2 * .55]);
+  });
+});
+
+describe('3D scene floor parity between addFloors and inline derivation', () => {
+  it('produces identical floor meshes when rooms are derived separately via addFloors', () => {
+    const document = rectangleWithRooms();
+    const layerIds = new Set(document.layers.map((layer) => layer.id));
+
+    // Reference: derive rooms inline and build floors directly (the old monolithic path).
+    const referenceScene = new THREE.Scene();
+    const referenceLayerId = document.layers[0].id;
+    for (const room of deriveClosedRooms(document, referenceLayerId)) {
+      const shape = new THREE.Shape();
+      room.points.forEach((point, index) => (index ? shape.lineTo(point.x, point.y) : shape.moveTo(point.x, point.y)));
+      shape.closePath();
+      const floor = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: '#d8d0bf' }));
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.y = document.layers[0].elevation + .008;
+      referenceScene.add(floor);
+    }
+
+    // Test: new split path — addDocumentScene (no floors) then addFloors with pre-derived rooms.
+    const testScene = new THREE.Scene();
+    addDocumentScene(testScene, document, layerIds, []);
+    const roomsByLayer = new Map<string, ReturnType<typeof deriveClosedRooms>>();
+    for (const layerId of layerIds) roomsByLayer.set(layerId, deriveClosedRooms(document, layerId));
+    addFloors(testScene, document, layerIds, roomsByLayer);
+
+    const referenceFloors = floorMeshes(referenceScene);
+    const testFloors = floorMeshes(testScene);
+
+    expect(testFloors).toHaveLength(referenceFloors.length);
+    for (let index = 0; index < referenceFloors.length; index += 1) {
+      expect(testFloors[index].position).toEqual(referenceFloors[index].position);
+      expect(testFloors[index].geometry).toEqual(referenceFloors[index].geometry);
+    }
+  });
+
+  it('addDocumentScene no longer adds floor meshes', () => {
+    const document = rectangleWithRooms();
+    const layerIds = new Set(document.layers.map((layer) => layer.id));
+    const scene = new THREE.Scene();
+    addDocumentScene(scene, document, layerIds, []);
+    expect(floorMeshes(scene)).toHaveLength(0);
   });
 });

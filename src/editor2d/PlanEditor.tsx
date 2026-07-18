@@ -9,6 +9,7 @@ import { indexProjectDocument } from '../domain/documentIndexes';
 import type { CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Vertex, Wall } from '../domain/model';
 import { doorPlanGeometry } from '../geometry/doors';
 import { deriveRectangleRoom, MAX_RECTANGLE_ROOM_SIDE_METRES } from '../geometry/rectangleRoom';
+import { buildSpatialIndex } from '../geometry/spatialIndex';
 import { formatArea, formatLength, parseLength } from '../geometry/units';
 import { closestPointOnSegment, distance, normalize, type Vec2 } from '../geometry/vector';
 import { planToSource } from '../geometry/transforms';
@@ -245,12 +246,14 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     const end = indexes.verticesById.get(wall.endVertexId);
     return start && end ? [{ id: wall.id, start, end }] : [];
   }), [activeWalls, indexes]);
+  const spatialIndex = useMemo(() => buildSpatialIndex(activeVertices, wallSnapEntries, document.settings.grid.spacing || 1), [activeVertices, wallSnapEntries, document.settings.grid.spacing]);
   const snapped = useCallback((point: Vec2) => snapPoint({
     point, gridSpacing: document.settings.grid.spacing, tolerance: Math.max(document.settings.snap.tolerance, 10 / camera.zoom),
     vertices: activeVertices, walls: wallSnapEntries, grid: document.settings.snap.enabled && document.settings.snap.grid,
     snapVertices: document.settings.snap.enabled && document.settings.snap.vertices,
     snapWalls: document.settings.snap.enabled && document.settings.snap.walls,
-  }), [activeVertices, camera.zoom, document.settings, wallSnapEntries]);
+    index: spatialIndex,
+  }), [activeVertices, camera.zoom, document.settings, spatialIndex, wallSnapEntries]);
   const drawingMaxMetres = tool === 'rectangle-room' ? MAX_TYPED_RECTANGLE_DIAGONAL_METRES : MAX_TYPED_WALL_LENGTH_METRES;
   const drawingLengthStatus = useMemo(
     () => parseDrawingLength(drawingText ?? '', document.settings.displayUnit, drawingMaxMetres),

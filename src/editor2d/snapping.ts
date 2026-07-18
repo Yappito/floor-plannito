@@ -1,4 +1,5 @@
 import type { Vertex } from '../domain/model';
+import type { SpatialIndex } from '../geometry/spatialIndex';
 import { closestPointOnSegment, distance, type Vec2 } from '../geometry/vector';
 
 export interface SnapResult {
@@ -16,6 +17,8 @@ interface SnapOptions {
   grid?: boolean;
   snapVertices?: boolean;
   snapWalls?: boolean;
+  /** Maintained spatial index. When present, vertex and wall queries iterate only the cells overlapping the tolerance box. */
+  index?: SpatialIndex;
 }
 
 export function constrainOrthogonal(start: Vec2, point: Vec2): Vec2 {
@@ -27,20 +30,35 @@ export function constrainOrthogonal(start: Vec2, point: Vec2): Vec2 {
 export function snapPoint(options: SnapOptions): SnapResult {
   const { point, tolerance, vertices } = options;
   if (options.snapVertices !== false) {
-    const nearest = vertices.reduce<{ vertex: Vertex; distance: number } | null>((best, vertex) => {
-      const candidateDistance = distance(point, vertex);
-      return candidateDistance <= tolerance && (!best || candidateDistance < best.distance) ? { vertex, distance: candidateDistance } : best;
-    }, null);
+    let nearest: { vertex: Vertex; distance: number } | null = null;
+    if (options.index) {
+      const candidate = options.index.queryNearestVertex(point, tolerance);
+      if (candidate) nearest = { vertex: candidate, distance: distance(point, candidate) };
+    } else {
+      nearest = vertices.reduce<{ vertex: Vertex; distance: number } | null>((best, vertex) => {
+        const candidateDistance = distance(point, vertex);
+        return candidateDistance <= tolerance && (!best || candidateDistance < best.distance) ? { vertex, distance: candidateDistance } : best;
+      }, null);
+    }
     if (nearest) return { point: { x: nearest.vertex.x, y: nearest.vertex.y }, kind: 'vertex', targetId: nearest.vertex.id };
   }
 
   if (options.snapWalls && options.walls) {
-    const nearest = options.walls.reduce<{ id: string; point: Vec2; distance: number } | null>((best, wall) => {
-      const projected = closestPointOnSegment(point, wall.start, wall.end);
-      return projected.distance <= tolerance && (!best || projected.distance < best.distance)
-        ? { id: wall.id, point: projected.point, distance: projected.distance }
-        : best;
-    }, null);
+    let nearest: { id: string; point: Vec2; distance: number } | null = null;
+    if (options.index) {
+      const candidate = options.index.queryNearestWall(point, tolerance);
+      if (candidate) {
+        const projected = closestPointOnSegment(point, candidate.start, candidate.end);
+        nearest = { id: candidate.id, point: projected.point, distance: projected.distance };
+      }
+    } else {
+      nearest = options.walls.reduce<{ id: string; point: Vec2; distance: number } | null>((best, wall) => {
+        const projected = closestPointOnSegment(point, wall.start, wall.end);
+        return projected.distance <= tolerance && (!best || projected.distance < best.distance)
+          ? { id: wall.id, point: projected.point, distance: projected.distance }
+          : best;
+      }, null);
+    }
     if (nearest) return { point: nearest.point, kind: 'wall', targetId: nearest.id };
   }
 

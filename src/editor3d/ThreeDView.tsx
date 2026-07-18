@@ -6,8 +6,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { PlanItem, ProjectDocument } from '../domain/model';
 import { indexProjectDocument } from '../domain/documentIndexes';
 import { doorLocalGeometry } from '../geometry/doors';
-import { deriveClosedRooms, cameraSideHiddenWallIds } from '../geometry/rooms';
+import type { DerivedRoom } from '../geometry/rooms';
 import { deriveWallSolidBlocks } from '../geometry/walls';
+import { createGeometryWorkerClient, type GeometryWorkerClient } from '../geometry/geometryWorkerClient';
 import type { DocumentState } from '../state/documentStore';
 import { useWorkspaceStore } from '../state/workspaceStore';
 import { CommandButton, useCommandRegistrations } from '../commands/CommandProvider';
@@ -74,10 +75,6 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
   const selected = new Set(selectedIds);
   const indexes = indexProjectDocument(document);
   for (const layer of document.layers.filter((entry) => layerIds.has(entry.id))) {
-    for (const room of deriveClosedRooms(document, layer.id)) {
-      const shape = new THREE.Shape(); room.points.forEach((point, index) => index ? shape.lineTo(point.x, point.y) : shape.moveTo(point.x, point.y)); shape.closePath();
-      const floor = new THREE.Mesh(new THREE.ShapeGeometry(shape), material('#d8d0bf')); floor.rotation.x = -Math.PI / 2; floor.position.y = layer.elevation + .008; floor.receiveShadow = true; scene.add(floor);
-    }
     for (const wall of document.walls.filter((entry) => entry.layerId === layer.id)) {
       const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId); if (!start || !end) continue;
       const length = Math.hypot(end.x - start.x, end.y - start.y); const group = new THREE.Group(); group.name = `wall:${wall.id}`;
@@ -97,6 +94,24 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
     document.items.filter((item) => item.layerId === layer.id).forEach((item) => scene.add(furnitureObject(item, document, selected.has(item.id))));
   }
   return wallGroups;
+}
+
+/**
+ * Add floor meshes for pre-derived rooms. Rooms are derived off the main
+ * thread (geometry worker) when available; this function applies the result
+ * to the scene so the main thread is not blocked by room derivation.
+ */
+// eslint-disable-next-line react-refresh/only-export-components -- Exported for scene-only tests without WebGL.
+export function addFloors(scene: THREE.Scene, document: ProjectDocument, layerIds: Set<string>, roomsByLayer: Map<string, DerivedRoom[]>): THREE.Mesh[] {
+  const floors: THREE.Mesh[] = [];
+  for (const layer of document.layers.filter((entry) => layerIds.has(entry.id))) {
+    const rooms = roomsByLayer.get(layer.id) ?? [];
+    for (const room of rooms) {
+      const shape = new THREE.Shape(); room.points.forEach((point, index) => index ? shape.lineTo(point.x, point.y) : shape.moveTo(point.x, point.y)); shape.closePath();
+      const floor = new THREE.Mesh(new THREE.ShapeGeometry(shape), material('#d8d0bf')); floor.rotation.x = -Math.PI / 2; floor.position.y = layer.elevation + .008; floor.receiveShadow = true; scene.add(floor); floors.push(floor);
+    }
+  }
+  return floors;
 }
 
 function disposeScene(scene: THREE.Scene): void {
@@ -119,6 +134,7 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
   const [hiddenCount, setHiddenCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const resetCameraRef = useRef<(() => void) | null>(null);
+  const workerClientRef = useRef<GeometryWorkerClient | null>(null);
 
   useCommandRegistrations([
     ['view.3d.activeLevel', { handler: () => setLevelMode('active'), active: levelMode === 'active' }],
@@ -129,7 +145,15 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
   ]);
 
   useEffect(() => {
+    workerClientRef.current = createGeometryWorkerClient();
+    return () => { workerClientRef.current?.terminate(); workerClientRef.current = null; };
+  }, []);
+
+  useEffect(() => {
     const mount = mountRef.current; if (!mount) return;
+    const client = workerClientRef.current;
+    if (!client) return;
+    let cancelled = false;
     let renderer: THREE.WebGLRenderer;
     try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false }); }
     catch { setError('3D preview is unavailable because WebGL could not start. Your plan is safe—return to 2D to continue editing.'); return; }
@@ -140,19 +164,35 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
     const camera = new THREE.PerspectiveCamera(42, 1, .05, 150); const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = false; controls.maxPolarAngle = Math.PI * .49; controls.minDistance = 2; controls.maxDistance = 80;
     const layerIds = new Set(document.layers.filter((layer) => layer.visible && (levelMode === 'all' || layer.id === activeLayerId)).map((layer) => layer.id));
     const wallGroups = addDocumentScene(scene, document, layerIds, selectedIds);
+    const floors: THREE.Mesh[] = [];
     const points = document.vertices.filter((vertex) => layerIds.has(vertex.layerId)); const minX = points.length ? Math.min(...points.map((point) => point.x)) : -3; const maxX = points.length ? Math.max(...points.map((point) => point.x)) : 3; const minY = points.length ? Math.min(...points.map((point) => point.y)) : -3; const maxY = points.length ? Math.max(...points.map((point) => point.y)) : 3; const span = Math.max(6, maxX - minX, maxY - minY);
     const resetCamera = () => { controls.target.set((minX + maxX) / 2, document.layers.find((layer) => layer.id === activeLayerId)?.elevation ?? 0, -(minY + maxY) / 2); camera.position.set(controls.target.x + span, controls.target.y + span * .85, controls.target.z + span); controls.update(); };
     resetCameraRef.current = resetCamera;
-    const rooms = [...layerIds].flatMap((layerId) => deriveClosedRooms(document, layerId));
     const render = () => renderer.render(scene, camera);
     const updateCutaway = () => {
-      const hidden = cutaway ? cameraSideHiddenWallIds(rooms, { x: camera.position.x, y: -camera.position.z }, { x: controls.target.x, y: -controls.target.z }) : [];
-      const hiddenIds = new Set(hidden); wallGroups.forEach((group, id) => { group.visible = !hiddenIds.has(id); }); setHiddenCount(hidden.length); render();
+      if (!cutaway) {
+        wallGroups.forEach((group) => { group.visible = true; });
+        setHiddenCount(0); render();
+        return;
+      }
+      const cameraPoint = { x: camera.position.x, y: -camera.position.z };
+      const targetPoint = { x: controls.target.x, y: -controls.target.z };
+      client.cameraSideHiddenWallIds(cameraPoint, targetPoint).then((hidden) => {
+        if (cancelled) return;
+        const hiddenIds = new Set(hidden); wallGroups.forEach((group, id) => { group.visible = !hiddenIds.has(id); }); setHiddenCount(hidden.length); render();
+      });
     };
     const resize = () => { const width = mount.clientWidth; const height = mount.clientHeight; if (!width || !height) return; renderer.setSize(width, height, false); camera.aspect = width / height; camera.updateProjectionMatrix(); render(); };
     const observer = new ResizeObserver(resize); observer.observe(mount); controls.addEventListener('change', updateCutaway);
-    resetCamera(); updateCutaway(); resize();
-    return () => { if (resetCameraRef.current === resetCamera) resetCameraRef.current = null; controls.removeEventListener('change', updateCutaway); observer.disconnect(); controls.dispose(); disposeScene(scene); renderer.dispose(); renderer.domElement.remove(); };
+    resetCamera(); resize();
+    // Derive rooms off the main thread (geometry worker when available, sync fallback otherwise),
+    // then add floors and apply the initial cutaway. Stale results are dropped by the worker client.
+    client.setDocument(document, [...layerIds]).then((roomsByLayer) => {
+      if (cancelled) return;
+      for (const floor of addFloors(scene, document, layerIds, roomsByLayer)) floors.push(floor);
+      updateCutaway();
+    });
+    return () => { cancelled = true; if (resetCameraRef.current === resetCamera) resetCameraRef.current = null; controls.removeEventListener('change', updateCutaway); observer.disconnect(); controls.dispose(); for (const floor of floors) { floor.geometry.dispose(); (floor.material as THREE.Material).dispose(); scene.remove(floor); } disposeScene(scene); renderer.dispose(); renderer.domElement.remove(); };
   }, [activeLayerId, cutaway, document, levelMode, selectedIds]);
 
   return <section className="three-view" aria-label="Interactive 3D floor plan preview"><div className="three-toolbar" aria-label="3D view controls"><span>Preview mode—return to 2D to edit.</span><div className="segmented"><CommandButton commandId="view.3d.activeLevel" className={levelMode === 'active' ? 'is-active' : ''} aria-pressed={levelMode === 'active'}>Active level</CommandButton><CommandButton commandId="view.3d.visibleLevels" className={levelMode === 'all' ? 'is-active' : ''} aria-pressed={levelMode === 'all'}>All visible</CommandButton></div><div className="segmented" aria-label="Wall visibility"><CommandButton commandId="view.3d.autoCutaway" className={cutaway ? 'is-active' : ''} aria-pressed={cutaway}>Auto cutaway</CommandButton><CommandButton commandId="view.3d.showAll" className={!cutaway ? 'is-active' : ''} aria-pressed={!cutaway}>Show all</CommandButton></div><CommandButton commandId="view.3d.resetCamera" /></div><div ref={mountRef} className="three-canvas">{error && <div className="three-error" role="alert"><p>{error}</p></div>}</div><div className="three-status" role="status">{cutaway ? `Auto cutaway · ${hiddenCount} wall${hiddenCount === 1 ? '' : 's'} hidden` : 'All walls shown'}</div></section>;
