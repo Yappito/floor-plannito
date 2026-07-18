@@ -19,6 +19,7 @@ import type { DocumentState } from '../state/documentStore';
 import { useWorkspaceStore } from '../state/workspaceStore';
 import { ImportDialog } from '../ui/ImportDialog';
 import { calibrateBackground } from './calibration';
+import { CanvasViewport } from './CanvasViewport';
 import { constrainOrthogonal, snapPoint, type SnapResult } from './snapping';
 import { cameraViewBox, clientToWorld, fitCamera, zoomAroundClient, type ViewportCamera } from './viewport';
 import { pointAtWallOffset, wallPlanSegments } from './wallGeometry';
@@ -57,6 +58,36 @@ const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
 ];
 const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'dimension', 'label', 'calibrate']);
 const MAX_TYPED_RECTANGLE_DIAGONAL_METRES = Math.SQRT2 * MAX_RECTANGLE_ROOM_SIDE_METRES;
+/**
+ * Evidence-based threshold (P0.5) above which the interactive viewport switches
+ * its visual rendering from SVG DOM to a Canvas 2D underlay. The P0.2 baseline
+ * measured the valid-large fixture at 36,009 SVG elements / 247 ms mount
+ * (within budget) and raw pro at 72,153 / 463 ms (degradation). The threshold
+ * sits at the large-fixture point so the validated corpus continues to use the
+ * SVG renderer (preserving e2e locators and the performance harness) while
+ * larger plans get the canvas underlay. The SVG interaction layer (hit-lines,
+ * selection handles, overlays) and the `role="application"` accessibility
+ * surface always remain, so selection parity and accessible controls are
+ * preserved either way. SVG/PNG export is unaffected.
+ */
+export const CANVAS_VIEWPORT_SVG_ELEMENT_THRESHOLD = 36_000;
+
+/** Test-only override for the canvas-viewport threshold. Production code leaves this null. */
+export let canvasViewportThresholdOverride: number | null = null;
+/** Test-only setter for the threshold override. */
+// eslint-disable-next-line react-refresh/only-export-components -- test-only override hook for the canvas-viewport threshold.
+export function setCanvasViewportThresholdOverride(value: number | null): void { canvasViewportThresholdOverride = value; }
+
+/**
+ * Estimate the SVG element count the visual rendering would produce. Each wall
+ * contributes roughly 1 wall-line per plan segment + 1 entity-hit + up to 1
+ * door (3 elements) or window (2 elements) opening symbol; each item ~2; each
+ * label 1; each dimension 5; each background 1 image. Exported for tests.
+ */
+// eslint-disable-next-line react-refresh/only-export-components -- exported for threshold tests.
+export function estimateSvgElementCount(document: Pick<ProjectDocument, 'walls' | 'openings' | 'items' | 'labels' | 'dimensions' | 'backgrounds'>): number {
+  return document.walls.length * 4 + document.openings.length * 3 + document.items.length * 2 + document.labels.length + document.dimensions.length * 5 + document.backgrounds.length;
+}
 
 function RailCommandButton({ commandId, icon, active, dataTour }: { commandId: CommandId; icon: string; active?: boolean; dataTour?: string }) {
   const command = useCommand(commandId);
@@ -664,6 +695,9 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
   const dragDelta = drag ? { x: drag.current.x - drag.start.x, y: drag.current.y - drag.start.y } : { x: 0, y: 0 };
   const gridMinor = document.settings.grid.spacing / document.settings.grid.subdivisions;
   const viewBox = cameraViewBox(camera, viewport);
+  const estimatedSvgElements = estimateSvgElementCount(document);
+  const threshold = canvasViewportThresholdOverride ?? CANVAS_VIEWPORT_SVG_ELEMENT_THRESHOLD;
+  const useCanvasViewport = estimatedSvgElements > threshold;
 
   const updateSelectedWallEndpoint = (vertexId: string, axis: 'x' | 'y', value: number) => {
     if (!Number.isFinite(value)) return;
@@ -807,15 +841,31 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
         {drawingInputError && <span id="drawing-input-error" role="alert">{drawingInputError}</span>}
         <span id="drawing-input-status" aria-live="polite">{drawingLengthStatus.status === 'valid' ? `Parsed length ${formatLength(drawingLengthStatus.metres, document.settings.displayUnit)}.` : drawingLengthStatus.status === 'empty' ? 'Enter a positive length.' : 'Length is invalid.'} {lockedAngle === null ? 'Angle unlocked.' : `Angle locked at ${formatAngle(lockedAngle)}.`}</span>
       </div>}
+      {useCanvasViewport && <CanvasViewport
+        document={document}
+        indexes={indexes}
+        camera={camera}
+        viewport={viewport}
+        selectedIds={selectedIds}
+        activeLayerId={activeLayerId}
+        assetUrls={urls}
+        dragDelta={drag ? dragDelta : null}
+        draft={draft ? { start: draft.start, current: tool === 'wall' && wallResolution ? wallResolution.point : draft.current } : null}
+        draftLabel={draft ? formatLength(distance(draft.start, tool === 'wall' && wallResolution ? wallResolution.point : draft.current), document.settings.displayUnit) : null}
+        measure={measure}
+        rectangleRoomPreview={rectangleRoomPreview}
+        placementPreview={tool === 'item' && furnitureChoice && placementPoint ? { point: placementPoint, category: furnitureChoice.category, width: furnitureChoice.width, depth: furnitureChoice.depth } : null}
+        displayUnit={document.settings.displayUnit}
+      />}
       <svg ref={svgRef} className={`plan-svg ${pan || spaceDown ? 'is-panning' : ''}`} viewBox={viewBox.join(' ')} preserveAspectRatio="none" aria-label="2D floor plan editor" role="application" onPointerDown={svgPointerDown} onPointerMove={svgPointerMove} onPointerUp={svgPointerUp} onPointerCancel={svgPointerCancel} onWheel={onWheel} onDoubleClick={() => { if (tool === 'wall') { setDraft(null); resetDrawingInput(); setTool('select'); } }}>
-        <defs>
+        {!useCanvasViewport && <defs>
           <pattern id="minorGrid" width={gridMinor} height={gridMinor} patternUnits="userSpaceOnUse"><path d={`M ${gridMinor} 0 L 0 0 0 ${gridMinor}`} fill="none" stroke="#d9d8d2" strokeWidth={0.5 / camera.zoom} /></pattern>
           <pattern id="majorGrid" width={document.settings.grid.spacing} height={document.settings.grid.spacing} patternUnits="userSpaceOnUse"><rect width={document.settings.grid.spacing} height={document.settings.grid.spacing} fill="url(#minorGrid)" /><path d={`M ${document.settings.grid.spacing} 0 L 0 0 0 ${document.settings.grid.spacing}`} fill="none" stroke="#c3c5bd" strokeWidth={0.8 / camera.zoom} /></pattern>
-        </defs>
+        </defs>}
         <g>
-          <rect x={-10000} y={-10000} width={20000} height={20000} fill={document.settings.grid.enabled ? 'url(#majorGrid)' : '#f3f2ed'} />
+          {!useCanvasViewport && <rect x={-10000} y={-10000} width={20000} height={20000} fill={document.settings.grid.enabled ? 'url(#majorGrid)' : '#f3f2ed'} />}
           {document.layers.filter((layer) => layer.visible).map((layer) => <g key={layer.id} opacity={layer.id === activeLayerId ? 1 : 0.25} pointerEvents={layer.id === activeLayerId && !layer.locked ? 'auto' : 'none'}>
-            {document.backgrounds.filter((background) => background.layerId === layer.id).map((background) => {
+            {!useCanvasViewport && document.backgrounds.filter((background) => background.layerId === layer.id).map((background) => {
               const url = urls.get(background.assetId); const selectedBackgroundNow = selectedIds.includes(background.id); const dragging = drag?.ids.includes(background.id);
               return url && <image key={background.id} href={url} width={background.pixelWidth} height={background.pixelHeight} opacity={background.opacity} className={selectedBackgroundNow ? 'is-selected' : ''} transform={`translate(${background.transform.x + (dragging ? dragDelta.x : 0)} ${background.transform.y + (dragging ? dragDelta.y : 0)}) rotate(${background.transform.rotation * 180 / Math.PI}) scale(${background.metresPerPixel * background.transform.scaleX} ${background.metresPerPixel * background.transform.scaleY})`} onPointerDown={(event) => entityPointerDown(background.id, event)} />;
             })}
@@ -823,25 +873,29 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
               const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId); if (!start || !end) return null;
               const openings = indexes.openingsByWallId.get(wall.id) ?? []; const isSelected = selectedIds.includes(wall.id);
               return <g key={wall.id} className={isSelected ? 'is-selected' : ''}>
-                {wallPlanSegments(wall, start, end, openings).map((segment, index) => <line key={index} className="wall-line" x1={segment.start.x} y1={segment.start.y} x2={segment.end.x} y2={segment.end.y} strokeWidth={wall.thickness} />)}
+                {!useCanvasViewport && wallPlanSegments(wall, start, end, openings).map((segment, index) => <line key={index} className="wall-line" x1={segment.start.x} y1={segment.start.y} x2={segment.end.x} y2={segment.end.y} strokeWidth={wall.thickness} />)}
                 <line className="entity-hit" x1={start.x} y1={start.y} x2={end.x} y2={end.y} onPointerDown={(event) => { if (tool === 'door' || tool === 'window') { event.stopPropagation(); placeOpening(wall, worldPoint(event.clientX, event.clientY), tool); } else entityPointerDown(wall.id, event); }} />
                 {isSelected && <><circle className="entity-handle" cx={start.x} cy={start.y} r={6 / camera.zoom} /><circle className="entity-handle" cx={end.x} cy={end.y} r={6 / camera.zoom} /></>}
-                {openings.map((opening) => <OpeningSymbol key={opening.id} opening={opening} wall={wall} start={start} end={end} selected={selectedIds.includes(opening.id)} onPointerDown={(event) => entityPointerDown(opening.id, event)} />)}
+                {!useCanvasViewport && openings.map((opening) => <OpeningSymbol key={opening.id} opening={opening} wall={wall} start={start} end={end} selected={selectedIds.includes(opening.id)} onPointerDown={(event) => entityPointerDown(opening.id, event)} />)}
+                {useCanvasViewport && openings.map((opening) => { const begin = pointAtWallOffset(start, end, opening.offset); const finish = pointAtWallOffset(start, end, opening.offset + opening.width); return <line key={opening.id} className="entity-hit" x1={begin.x} y1={begin.y} x2={finish.x} y2={finish.y} onPointerDown={(event) => entityPointerDown(opening.id, event)} />; })}
               </g>;
             })}
-            {document.items.filter((item) => item.layerId === layer.id).map((item) => { const dragging = drag?.ids.includes(item.id); return <g key={item.id} transform={`translate(${item.transform.x + (dragging ? dragDelta.x : 0)} ${item.transform.y + (dragging ? dragDelta.y : 0)}) rotate(${item.transform.rotation * 180 / Math.PI})`} className={`plan-item ${selectedIds.includes(item.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(item.id, event)}><FurnitureSymbol item={item} /></g>; })}
-            {document.labels.filter((label) => label.layerId === layer.id).map((label) => { const dragging = drag?.ids.includes(label.id); return <text key={label.id} className={`plan-label ${selectedIds.includes(label.id) ? 'is-selected' : ''}`} x={label.position.x + (dragging ? dragDelta.x : 0)} y={label.position.y + (dragging ? dragDelta.y : 0)} fontSize={label.fontSize} transform={`rotate(${label.rotation * 180 / Math.PI} ${label.position.x} ${label.position.y})`} onPointerDown={(event) => entityPointerDown(label.id, event)}>{label.text}</text>; })}
-            {document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => <g key={dimension.id} className={`dimension ${selectedIds.includes(dimension.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(dimension.id, event)}><line x1={dimension.start.x} y1={dimension.start.y} x2={dimension.end.x} y2={dimension.end.y} /><circle cx={dimension.start.x} cy={dimension.start.y} r={2.5 / camera.zoom} /><circle cx={dimension.end.x} cy={dimension.end.y} r={2.5 / camera.zoom} /><text x={(dimension.start.x + dimension.end.x) / 2} y={(dimension.start.y + dimension.end.y) / 2 - 8 / camera.zoom} fontSize={12 / camera.zoom}>{dimension.labelOverride ?? formatLength(distance(dimension.start, dimension.end), document.settings.displayUnit)}</text></g>)}
+            {!useCanvasViewport && document.items.filter((item) => item.layerId === layer.id).map((item) => { const dragging = drag?.ids.includes(item.id); return <g key={item.id} transform={`translate(${item.transform.x + (dragging ? dragDelta.x : 0)} ${item.transform.y + (dragging ? dragDelta.y : 0)}) rotate(${item.transform.rotation * 180 / Math.PI})`} className={`plan-item ${selectedIds.includes(item.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(item.id, event)}><FurnitureSymbol item={item} /></g>; })}
+            {useCanvasViewport && document.items.filter((item) => item.layerId === layer.id).map((item) => { const dragging = drag?.ids.includes(item.id); const cx = item.transform.x + (dragging ? dragDelta.x : 0); const cy = item.transform.y + (dragging ? dragDelta.y : 0); return <rect key={item.id} className="entity-hit" x={cx - item.width / 2} y={cy - item.depth / 2} width={item.width} height={item.depth} transform={`rotate(${item.transform.rotation * 180 / Math.PI} ${cx} ${cy})`} onPointerDown={(event) => entityPointerDown(item.id, event)} />; })}
+            {!useCanvasViewport && document.labels.filter((label) => label.layerId === layer.id).map((label) => { const dragging = drag?.ids.includes(label.id); return <text key={label.id} className={`plan-label ${selectedIds.includes(label.id) ? 'is-selected' : ''}`} x={label.position.x + (dragging ? dragDelta.x : 0)} y={label.position.y + (dragging ? dragDelta.y : 0)} fontSize={label.fontSize} transform={`rotate(${label.rotation * 180 / Math.PI} ${label.position.x} ${label.position.y})`} onPointerDown={(event) => entityPointerDown(label.id, event)}>{label.text}</text>; })}
+            {useCanvasViewport && document.labels.filter((label) => label.layerId === layer.id).map((label) => { const dragging = drag?.ids.includes(label.id); const x = label.position.x + (dragging ? dragDelta.x : 0); const y = label.position.y + (dragging ? dragDelta.y : 0); return <rect key={label.id} className="entity-hit" x={x - 0.5} y={y - label.fontSize} width={1} height={label.fontSize * 1.2} onPointerDown={(event) => entityPointerDown(label.id, event)} />; })}
+            {!useCanvasViewport && document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => <g key={dimension.id} className={`dimension ${selectedIds.includes(dimension.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(dimension.id, event)}><line x1={dimension.start.x} y1={dimension.start.y} x2={dimension.end.x} y2={dimension.end.y} /><circle cx={dimension.start.x} cy={dimension.start.y} r={2.5 / camera.zoom} /><circle cx={dimension.end.x} cy={dimension.end.y} r={2.5 / camera.zoom} /><text x={(dimension.start.x + dimension.end.x) / 2} y={(dimension.start.y + dimension.end.y) / 2 - 8 / camera.zoom} fontSize={12 / camera.zoom}>{dimension.labelOverride ?? formatLength(distance(dimension.start, dimension.end), document.settings.displayUnit)}</text></g>)}
+            {useCanvasViewport && document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => { const minX = Math.min(dimension.start.x, dimension.end.x); const minY = Math.min(dimension.start.y, dimension.end.y); const w = Math.abs(dimension.end.x - dimension.start.x); const h = Math.abs(dimension.end.y - dimension.start.y); return <rect key={dimension.id} className="entity-hit" x={minX - 0.2} y={minY - 0.2} width={Math.max(0.4, w)} height={Math.max(0.4, h)} onPointerDown={(event) => entityPointerDown(dimension.id, event)} />; })}
           </g>)}
-          {tool === 'item' && furnitureChoice && placementPoint && <g transform={`translate(${placementPoint.x} ${placementPoint.y})`} className="placement-preview" pointerEvents="none"><FurnitureSymbol item={furnitureChoice} preview /></g>}
-          {rectangleRoomPreview && <g className="rectangle-room-preview" pointerEvents="none" aria-hidden="true">
+          {!useCanvasViewport && tool === 'item' && furnitureChoice && placementPoint && <g transform={`translate(${placementPoint.x} ${placementPoint.y})`} className="placement-preview" pointerEvents="none"><FurnitureSymbol item={furnitureChoice} preview /></g>}
+          {!useCanvasViewport && rectangleRoomPreview && <g className="rectangle-room-preview" pointerEvents="none" aria-hidden="true">
             {rectangleRoomPreview.corners.map((corner, index) => { const next = rectangleRoomPreview.corners[(index + 1) % rectangleRoomPreview.corners.length]; return <line key={index} x1={corner.x} y1={corner.y} x2={next.x} y2={next.y} />; })}
             <text x={(rectangleRoomPreview.corners[0].x + rectangleRoomPreview.corners[1].x) / 2} y={rectangleRoomPreview.corners[0].y - 10 / camera.zoom} fontSize={12 / camera.zoom}>Width {formatLength(rectangleRoomPreview.width, document.settings.displayUnit)}</text>
             <text className="rectangle-room-preview__height" x={rectangleRoomPreview.corners[1].x + 10 / camera.zoom} y={(rectangleRoomPreview.corners[1].y + rectangleRoomPreview.corners[2].y) / 2} fontSize={12 / camera.zoom}>Height {formatLength(rectangleRoomPreview.height, document.settings.displayUnit)}</text>
             <text x={(rectangleRoomPreview.corners[0].x + rectangleRoomPreview.corners[2].x) / 2} y={(rectangleRoomPreview.corners[0].y + rectangleRoomPreview.corners[2].y) / 2} fontSize={12 / camera.zoom}>Area {formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · preview</text>
           </g>}
-          {draft && (() => { const endpoint = tool === 'wall' && wallResolution ? wallResolution.point : draft.current; return <g className="draft-line"><line x1={draft.start.x} y1={draft.start.y} x2={endpoint.x} y2={endpoint.y} /><circle cx={endpoint.x} cy={endpoint.y} r={5 / camera.zoom} /><text x={(draft.start.x + endpoint.x) / 2} y={(draft.start.y + endpoint.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(draft.start, endpoint), document.settings.displayUnit)}</text></g>; })()}
-          {measure && <g className="measure-line"><line x1={measure.start.x} y1={measure.start.y} x2={measure.current.x} y2={measure.current.y} /><text x={(measure.start.x + measure.current.x) / 2} y={(measure.start.y + measure.current.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(measure.start, measure.current), document.settings.displayUnit)}</text></g>}
+          {!useCanvasViewport && draft && (() => { const endpoint = tool === 'wall' && wallResolution ? wallResolution.point : draft.current; return <g className="draft-line"><line x1={draft.start.x} y1={draft.start.y} x2={endpoint.x} y2={endpoint.y} /><circle cx={endpoint.x} cy={endpoint.y} r={5 / camera.zoom} /><text x={(draft.start.x + endpoint.x) / 2} y={(draft.start.y + endpoint.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(draft.start, endpoint), document.settings.displayUnit)}</text></g>; })()}
+          {!useCanvasViewport && measure && <g className="measure-line"><line x1={measure.start.x} y1={measure.start.y} x2={measure.current.x} y2={measure.current.y} /><text x={(measure.start.x + measure.current.x) / 2} y={(measure.start.y + measure.current.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(measure.start, measure.current), document.settings.displayUnit)}</text></g>}
           {calibrationPoints.length > 0 && <g className="calibration-line"><circle cx={calibrationPoints[0].x} cy={calibrationPoints[0].y} r={6 / camera.zoom} />{calibrationPoints[1] && <><line x1={calibrationPoints[0].x} y1={calibrationPoints[0].y} x2={calibrationPoints[1].x} y2={calibrationPoints[1].y} /><circle cx={calibrationPoints[1].x} cy={calibrationPoints[1].y} r={6 / camera.zoom} /></>}</g>}
         </g>
       </svg>

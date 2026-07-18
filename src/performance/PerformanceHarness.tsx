@@ -5,7 +5,7 @@ import { indexProjectDocument } from '../domain/documentIndexes';
 import { migrateProjectDocument } from '../domain/migrations';
 import { assertProjectCollectionLimits, type ProjectDocument } from '../domain/model';
 import { boundsForDocument } from '../editor2d/documentBounds';
-import { PlanEditor } from '../editor2d/PlanEditor';
+import { PlanEditor, setCanvasViewportThresholdOverride } from '../editor2d/PlanEditor';
 import { wallPlanSegments } from '../editor2d/wallGeometry';
 import { generatePlanSvg, rasterizePlanSvg } from '../exports/planExport';
 import { deriveClosedRooms } from '../geometry/rooms';
@@ -245,6 +245,11 @@ function nextFrame(): Promise<void> {
 async function mountEditor(host: HTMLDivElement, fixture: PerformanceFixtureName, document: ProjectDocument): Promise<ActiveMount> {
   useWorkspaceStore.getState().reset();
   useWorkspaceStore.getState().setActiveLayer(document.layers[0].id);
+  // The P0.2 baseline records SVG-renderer characteristics (element counts, `.entity-hit`
+  // queries, `.measure-line` overlays). Force the SVG path for every fixture so the canvas
+  // viewport threshold (P0.5) does not change what is being measured. The canvas path is
+  // exercised by the interactive editor, not by this benchmark.
+  setCanvasViewportThresholdOverride(Number.POSITIVE_INFINITY);
   const databaseName = `floor-plannito-p0-2-render-${fixture}`;
   await deleteDatabase(databaseName);
   const container = globalThis.document.createElement('div');

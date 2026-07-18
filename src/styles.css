@@ -165,7 +165,8 @@ kbd { border: 1px solid #cbc7bc; border-bottom-width: 2px; border-radius: 3px; p
 .tool-rail button span { font: 500 20px Georgia, serif; line-height: 1; }
 .tool-rail button small { font-size: 8px; letter-spacing: .2px; }
 .plan-stage { position: relative; min-width: 0; overflow: hidden; background: #f3f2ed; }
-.plan-svg { display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; user-select: none; }
+.plan-canvas { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.plan-svg { position: relative; z-index: 1; display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; user-select: none; }
 .plan-svg.is-panning { cursor: grabbing; }
 .view-actions { position: absolute; z-index: 4; top: 12px; left: 12px; display: flex; overflow: hidden; border: 1px solid #cbc8bf; border-radius: 5px; background: rgb(255 253 248 / 94%); box-shadow: 0 4px 16px rgb(42 47 43 / 10%); }
 .view-actions button { min-width: 36px; height: 34px; padding: 0 9px; border: 0; border-right: 1px solid #dedbd2; background: transparent; color: var(--green-dark); font-size: 11px; font-weight: 700; cursor: pointer; }
