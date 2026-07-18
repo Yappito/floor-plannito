@@ -66,5 +66,9 @@ describe('rectangle room geometry', () => {
       { x: 0, y: 0 },
       { x: MAX_RECTANGLE_ROOM_SIDE_METRES + 1, y: 1 },
     )).toThrow('may not exceed 1,000,000 m');
+    expect(deriveRectangleRoom(
+      { x: 0, y: 0 },
+      { x: MAX_RECTANGLE_ROOM_SIDE_METRES + Number.EPSILON * MAX_RECTANGLE_ROOM_SIDE_METRES, y: 1 },
+    ).width).toBeGreaterThan(MAX_RECTANGLE_ROOM_SIDE_METRES);
   });
 });

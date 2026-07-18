@@ -172,6 +172,13 @@ kbd { border: 1px solid #cbc7bc; border-bottom-width: 2px; border-radius: 3px; p
 .view-actions button:last-child { border-right: 0; }
 .view-actions button:hover:not(:disabled) { background: #edf2eb; }
 .view-actions button:disabled { opacity: .35; }
+.drawing-input { position: absolute; z-index: 5; top: 58px; left: 12px; width: min(330px, calc(100% - 24px)); display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: center; gap: 5px 9px; padding: 10px 11px; border: 1px solid #bdb8ad; border-radius: 4px; background: rgb(255 253 248 / 97%); box-shadow: 0 8px 25px rgb(42 47 43 / 14%); }
+.drawing-input label { color: var(--green-dark); font-size: 11px; font-weight: 800; }
+.drawing-input input { min-width: 0; width: 100%; padding: 6px 7px; border: 1px solid #aaa59a; border-radius: 3px; background: #fff; }
+.drawing-input input[aria-invalid="true"] { border-color: #a74431; background: #fff7f4; }
+.drawing-input > span { grid-column: 1 / -1; color: var(--muted); font-size: 9px; line-height: 1.35; }
+.drawing-input > [role="alert"] { color: #8d3526; font-weight: 700; }
+.drawing-input #drawing-input-status { color: #3c5c4e; }
 .editor-status { position: absolute; z-index: 4; left: 12px; right: 12px; bottom: 10px; display: flex; justify-content: space-between; pointer-events: none; color: #58665f; font-size: 10px; }
 .editor-status span { padding: 5px 8px; border: 1px solid #d6d4cc; border-radius: 3px; background: rgb(255 253 248 / 92%); }
 .wall-line { stroke: #314a40; stroke-linecap: square; }

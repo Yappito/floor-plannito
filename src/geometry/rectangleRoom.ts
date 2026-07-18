@@ -11,6 +11,7 @@ export interface RectangleRoomGeometry {
 }
 
 const MINIMUM_COMPARISON_TOLERANCE = MIN_RECTANGLE_ROOM_SIDE_METRES * 1e-9;
+const MAXIMUM_COMPARISON_TOLERANCE = MAX_RECTANGLE_ROOM_SIDE_METRES * 1e-12;
 
 export function deriveRectangleRoom(first: Vec2, opposite: Vec2): RectangleRoomGeometry {
   if (![first.x, first.y, opposite.x, opposite.y].every(Number.isFinite)) {
@@ -30,7 +31,7 @@ export function deriveRectangleRoom(first: Vec2, opposite: Vec2): RectangleRoomG
   if (width <= 0 || height <= 0 || width + MINIMUM_COMPARISON_TOLERANCE < MIN_RECTANGLE_ROOM_SIDE_METRES || height + MINIMUM_COMPARISON_TOLERANCE < MIN_RECTANGLE_ROOM_SIDE_METRES) {
     throw new RangeError(`Rectangle room must be at least ${MIN_RECTANGLE_ROOM_SIDE_METRES} m wide and ${MIN_RECTANGLE_ROOM_SIDE_METRES} m high.`);
   }
-  if (width > MAX_RECTANGLE_ROOM_SIDE_METRES || height > MAX_RECTANGLE_ROOM_SIDE_METRES) {
+  if (width - MAXIMUM_COMPARISON_TOLERANCE > MAX_RECTANGLE_ROOM_SIDE_METRES || height - MAXIMUM_COMPARISON_TOLERANCE > MAX_RECTANGLE_ROOM_SIDE_METRES) {
     throw new RangeError(`Rectangle room sides may not exceed ${MAX_RECTANGLE_ROOM_SIDE_METRES.toLocaleString('en-US')} m.`);
   }
 

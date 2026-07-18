@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type WheelEvent } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand';
 import { createId } from '../domain/defaults';
@@ -8,7 +8,7 @@ import { furnitureName } from '../domain/furniture';
 import { indexProjectDocument } from '../domain/documentIndexes';
 import type { CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Vertex, Wall } from '../domain/model';
 import { doorPlanGeometry } from '../geometry/doors';
-import { deriveRectangleRoom } from '../geometry/rectangleRoom';
+import { deriveRectangleRoom, MAX_RECTANGLE_ROOM_SIDE_METRES } from '../geometry/rectangleRoom';
 import { formatArea, formatLength, parseLength } from '../geometry/units';
 import { closestPointOnSegment, distance, normalize, type Vec2 } from '../geometry/vector';
 import { planToSource } from '../geometry/transforms';
@@ -24,12 +24,22 @@ import { pointAtWallOffset, wallPlanSegments } from './wallGeometry';
 import { FurnitureDialog } from './FurnitureDialog';
 import { FurnitureSymbol } from './FurnitureSymbol';
 import { boundsForDocument } from './documentBounds';
+import {
+  MAX_DRAWING_INPUT_LENGTH,
+  MAX_TYPED_WALL_LENGTH_METRES,
+  MIN_TYPED_DRAWING_LENGTH_METRES,
+  drawingLengthTolerance,
+  parseDrawingLength,
+  resolveDrawingEndpoint,
+  toggleDrawingAngleLock,
+  type DrawingEndpointResolution,
+} from './drawingInput';
 import { CommandButton, useCommand, useCommandRegistrations } from '../commands/CommandProvider';
 import type { CommandId } from '../commands/definitions';
 
 type Tool = ReturnType<typeof useWorkspaceStore.getState>['tool'];
-type DraftLine = { start: Vec2; startVertexId?: string; current: Vec2; snap: SnapResult };
-type RectangleRoomDraft = { first: Vec2; opposite: Vec2; pointerId: number; layerId: string; snapKind: SnapResult['kind'] };
+type DraftLine = { start: Vec2; startVertexId?: string; current: Vec2; snap: SnapResult; layerId?: string };
+type RectangleRoomDraft = { first: Vec2; pointerId: number; layerId: string; snap: SnapResult };
 type DragState = { start: Vec2; current: Vec2; ids: string[] };
 type FurnitureChoice = Pick<PlanItem, 'category' | 'catalogItemId' | 'customItemId' | 'width' | 'depth' | 'height'>;
 
@@ -45,10 +55,22 @@ const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
   { tool: 'measure', icon: '⌁', commandId: 'tool.measure' },
 ];
 const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'dimension', 'label', 'calibrate']);
+const MAX_TYPED_RECTANGLE_DIAGONAL_METRES = Math.SQRT2 * MAX_RECTANGLE_ROOM_SIDE_METRES;
 
 function RailCommandButton({ commandId, icon, active, dataTour }: { commandId: CommandId; icon: string; active?: boolean; dataTour?: string }) {
   const command = useCommand(commandId);
   return <CommandButton commandId={commandId} data-tour={dataTour} className={active ? 'is-active' : ''} aria-pressed={active}><span aria-hidden="true">{icon}</span><small>{command.definition.label}</small></CommandButton>;
+}
+
+function formatAngle(angle: number): string {
+  const degrees = ((angle * 180 / Math.PI) % 360 + 360) % 360;
+  return `${Number(degrees.toFixed(1))}°`;
+}
+
+function orthogonalSnap(anchor: Vec2, candidate: SnapResult, constrained: boolean): SnapResult {
+  if (!constrained) return candidate;
+  const point = constrainOrthogonal(anchor, candidate.point);
+  return point.x === candidate.point.x && point.y === candidate.point.y ? candidate : { point, kind: 'orthogonal' };
 }
 
 function useAssetUrls(db: FloorPlanDatabase, document: ProjectDocument): { urls: Map<string, string>; error: string | null } {
@@ -130,10 +152,14 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
   const setTool = useWorkspaceStore((state) => state.setTool);
   const setActiveLayer = useWorkspaceStore((state) => state.setActiveLayer);
   const svgRef = useRef<SVGSVGElement>(null);
+  const drawingInputRef = useRef<HTMLInputElement>(null);
   const [camera, setCamera] = useState<ViewportCamera>({ x: 400, y: 280, zoom: 50 });
   const [viewport, setViewport] = useState({ width: 800, height: 600 });
   const [draft, setDraft] = useState<DraftLine | null>(null);
   const [rectangleRoomDraft, setRectangleRoomDraft] = useState<RectangleRoomDraft | null>(null);
+  const [drawingText, setDrawingText] = useState<string | null>(null);
+  const [lockedAngle, setLockedAngle] = useState<number | null>(null);
+  const [drawingGestureError, setDrawingGestureError] = useState<string | null>(null);
   const [measure, setMeasure] = useState<DraftLine | null>(null);
   const [measureFixed, setMeasureFixed] = useState(false);
   const [drag, setDrag] = useState<DragState | null>(null);
@@ -156,11 +182,22 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     const svg = svgRef.current;
     if (svg?.hasPointerCapture(pointerId)) svg.releasePointerCapture(pointerId);
   }, []);
+  const resetDrawingInput = useCallback(() => {
+    setDrawingText(null);
+    setLockedAngle(null);
+    setDrawingGestureError(null);
+  }, []);
   const clearRectangleRoomDraft = useCallback(() => {
     setRectangleRoomDraft((current) => {
       if (current) releaseRectangleRoomPointer(current.pointerId);
       return null;
     });
+  }, [releaseRectangleRoomPointer]);
+  const rectangleRoomDraftRef = useRef(rectangleRoomDraft);
+  useEffect(() => { rectangleRoomDraftRef.current = rectangleRoomDraft; }, [rectangleRoomDraft]);
+  useEffect(() => () => {
+    const current = rectangleRoomDraftRef.current;
+    if (current) releaseRectangleRoomPointer(current.pointerId);
   }, [releaseRectangleRoomPointer]);
 
   useEffect(() => {
@@ -169,11 +206,23 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
 
   useEffect(() => {
     clearRectangleRoomDraft();
-  }, [activeLayerId, clearRectangleRoomDraft]);
+    setDraft(null);
+    resetDrawingInput();
+  }, [activeLayerId, clearRectangleRoomDraft, resetDrawingInput]);
+
+  const previousTool = useRef(tool);
+  useEffect(() => {
+    if (previousTool.current === tool) return;
+    previousTool.current = tool;
+    clearRectangleRoomDraft();
+    setDraft(null);
+    resetDrawingInput();
+  }, [clearRectangleRoomDraft, resetDrawingInput, tool]);
 
   useEffect(() => {
-    if (tool !== 'rectangle-room') clearRectangleRoomDraft();
-  }, [clearRectangleRoomDraft, tool]);
+    if (drawingText === null || !((tool === 'wall' && draft) || (tool === 'rectangle-room' && rectangleRoomDraft))) return;
+    drawingInputRef.current?.focus();
+  }, [draft, drawingText, rectangleRoomDraft, tool]);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -202,11 +251,25 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     snapVertices: document.settings.snap.enabled && document.settings.snap.vertices,
     snapWalls: document.settings.snap.enabled && document.settings.snap.walls,
   }), [activeVertices, camera.zoom, document.settings, wallSnapEntries]);
-  const rectangleRoomPreview = useMemo(() => {
-    if (!rectangleRoomDraft) return null;
-    try { return deriveRectangleRoom(rectangleRoomDraft.first, rectangleRoomDraft.opposite); }
-    catch { return null; }
-  }, [rectangleRoomDraft]);
+  const drawingMaxMetres = tool === 'rectangle-room' ? MAX_TYPED_RECTANGLE_DIAGONAL_METRES : MAX_TYPED_WALL_LENGTH_METRES;
+  const drawingLengthStatus = useMemo(
+    () => parseDrawingLength(drawingText ?? '', document.settings.displayUnit, drawingMaxMetres),
+    [document.settings.displayUnit, drawingMaxMetres, drawingText],
+  );
+  const wallResolution = useMemo(() => draft
+    ? resolveDrawingEndpoint(draft.start, draft.snap, drawingLengthStatus, lockedAngle, MAX_TYPED_WALL_LENGTH_METRES)
+    : null, [draft, drawingLengthStatus, lockedAngle]);
+  const rectangleRoomResolution = useMemo(() => rectangleRoomDraft
+    ? resolveDrawingEndpoint(rectangleRoomDraft.first, rectangleRoomDraft.snap, drawingLengthStatus, lockedAngle, MAX_TYPED_RECTANGLE_DIAGONAL_METRES)
+    : null, [drawingLengthStatus, lockedAngle, rectangleRoomDraft]);
+  const rectangleRoomPreviewState = useMemo(() => {
+    if (!rectangleRoomDraft || !rectangleRoomResolution || rectangleRoomResolution.error) return { geometry: null, error: null };
+    try { return { geometry: deriveRectangleRoom(rectangleRoomDraft.first, rectangleRoomResolution.point), error: null }; }
+    catch (error) { return { geometry: null, error: error instanceof Error ? error.message : 'Rectangle room dimensions are invalid.' }; }
+  }, [rectangleRoomDraft, rectangleRoomResolution]);
+  const rectangleRoomPreview = rectangleRoomPreviewState.geometry;
+  const drawingResolution = tool === 'rectangle-room' ? rectangleRoomResolution : tool === 'wall' ? wallResolution : null;
+  const drawingInputError = drawingText !== null ? drawingResolution?.error ?? rectangleRoomPreviewState.error ?? (drawingLengthStatus.status === 'invalid' ? drawingLengthStatus.message : drawingGestureError) : null;
 
   const reportError = (error: unknown) => setMessage(error instanceof Error ? error.message : 'The edit could not be completed.');
   const reportLockedLayer = () => setMessage('Unlock the layer before editing its entities.');
@@ -216,21 +279,57 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     return false;
   };
 
-  const commitWall = (line: DraftLine, endSnap: SnapResult) => {
-    if (activeLayer.locked) { reportLockedLayer(); return; }
-    if (distance(line.start, endSnap.point) < 0.01) return;
+  const commitWall = (line: DraftLine, endSnap: SnapResult): boolean => {
+    const workspace = useWorkspaceStore.getState();
+    const layerId = line.layerId ?? activeLayerId;
+    if (workspace.tool !== 'wall' || workspace.activeLayerId !== layerId) {
+      setDraft(null);
+      resetDrawingInput();
+      setMessage('Wall drawing was canceled because the active layer or tool changed.');
+      return false;
+    }
+    const layer = store.getState().document.layers.find((entry) => entry.id === layerId);
+    if (!layer || layer.locked) { reportLockedLayer(); return false; }
+    if (distance(line.start, endSnap.point) + drawingLengthTolerance(MIN_TYPED_DRAWING_LENGTH_METRES) < MIN_TYPED_DRAWING_LENGTH_METRES) return false;
     const state = store.getState();
     const startExisting = line.startVertexId ? indexes.verticesById.get(line.startVertexId) : undefined;
     const endExisting = endSnap.targetId ? indexes.verticesById.get(endSnap.targetId) : undefined;
-    const start: Vertex = startExisting ?? { id: createId(), layerId: activeLayerId, ...line.start };
-    const end: Vertex = endExisting ?? { id: createId(), layerId: activeLayerId, ...endSnap.point };
-    const wall: Wall = { id: createId(), layerId: activeLayerId, startVertexId: start.id, endVertexId: end.id, thickness: 0.2, height: document.layers.find((layer) => layer.id === activeLayerId)?.height ?? 2.7 };
+    const start: Vertex = startExisting ?? { id: createId(), layerId, ...line.start };
+    const end: Vertex = endExisting ?? { id: createId(), layerId, ...endSnap.point };
+    const wall: Wall = { id: createId(), layerId, startVertexId: start.id, endVertexId: end.id, thickness: 0.2, height: layer.height };
     try {
       state.addWall(wall, [startExisting ? null : start, endExisting ? null : end].filter((vertex): vertex is Vertex => vertex !== null));
       select([wall.id]);
       setMessage(`Wall added · ${formatLength(distance(start, end), document.settings.displayUnit)}`);
-      setDraft({ start: endSnap.point, startVertexId: end.id, current: endSnap.point, snap: endSnap });
-    } catch (error) { reportError(error); }
+      setDraft({ start: endSnap.point, startVertexId: end.id, current: endSnap.point, snap: endSnap, layerId });
+      resetDrawingInput();
+      return true;
+    } catch (error) { reportError(error); return false; }
+  };
+
+  const commitRectangleRoom = (roomDraft: RectangleRoomDraft, resolution: DrawingEndpointResolution): boolean => {
+    const workspace = useWorkspaceStore.getState();
+    if (workspace.tool !== 'rectangle-room' || workspace.activeLayerId !== roomDraft.layerId) {
+      clearRectangleRoomDraft();
+      resetDrawingInput();
+      return false;
+    }
+    try { deriveRectangleRoom(roomDraft.first, resolution.point); }
+    catch (error) {
+      releaseRectangleRoomPointer(roomDraft.pointerId);
+      const errorMessage = error instanceof Error ? error.message : 'Rectangle room dimensions are invalid.';
+      setDrawingGestureError(errorMessage);
+      setMessage(errorMessage);
+      return false;
+    }
+    clearRectangleRoomDraft();
+    resetDrawingInput();
+    try {
+      const wallIds = store.getState().addRectangleRoom(roomDraft.layerId, roomDraft.first, resolution.point);
+      select(wallIds);
+      setMessage('Rectangle room walls added. Drag again to add another rectangle room.');
+      return true;
+    } catch (error) { reportError(error); return false; }
   };
 
   const placeOpening = (wall: Wall, point: Vec2, kind: Opening['kind']) => {
@@ -387,6 +486,44 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     } catch (error) { reportError(error); }
   }, [select, selectedIds, store]);
 
+  const toggleDrawingAngle = useCallback(() => {
+    const anchor = tool === 'wall' ? draft?.start : tool === 'rectangle-room' ? rectangleRoomDraft?.first : null;
+    const point = tool === 'wall' ? wallResolution?.point : tool === 'rectangle-room' ? rectangleRoomResolution?.point : null;
+    if (!anchor || !point) return false;
+    const result = toggleDrawingAngleLock(anchor, point, lockedAngle);
+    if (result.error) {
+      setDrawingGestureError(result.error);
+      setMessage(result.error);
+      return true;
+    }
+    setDrawingGestureError(null);
+    setLockedAngle(result.lockedAngle);
+    setMessage(result.lockedAngle === null ? 'Angle lock released.' : `Angle locked at ${formatAngle(result.lockedAngle)}.`);
+    return true;
+  }, [draft, lockedAngle, rectangleRoomDraft, rectangleRoomResolution, tool, wallResolution]);
+
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const ownsDraft = (tool === 'wall' && draft !== null) || (tool === 'rectangle-room' && rectangleRoomDraft !== null);
+      if (!ownsDraft || event.target === drawingInputRef.current) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.matches('input, textarea, select, button, a[href], [contenteditable="true"]') || target?.closest('[role="dialog"], [role="menu"], .guided-tour') || globalThis.document.querySelector('[role="dialog"], [role="menu"], .guided-tour')) return;
+      const unmodified = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+      if (event.key === 'Tab' && unmodified) {
+        event.preventDefault();
+        if (!event.repeat) toggleDrawingAngle();
+        return;
+      }
+      if (drawingText === null && unmodified && /^\d$/.test(event.key)) {
+        event.preventDefault();
+        if (!event.repeat) setDrawingText(event.key);
+      }
+    };
+    window.addEventListener('keydown', keydown, true);
+    return () => window.removeEventListener('keydown', keydown, true);
+  }, [draft, drawingText, rectangleRoomDraft, toggleDrawingAngle, tool]);
+
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -422,14 +559,22 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     if (tool === 'item') setPlacementPoint(result.point);
     if (tool === 'rectangle-room') {
       if (rectangleRoomDraft) return;
-      setRectangleRoomDraft({ first: result.point, opposite: result.point, pointerId: event.pointerId, layerId: activeLayerId, snapKind: result.kind });
+      resetDrawingInput();
+      setRectangleRoomDraft({ first: result.point, pointerId: event.pointerId, layerId: activeLayerId, snap: result });
       event.currentTarget.setPointerCapture(event.pointerId);
       return;
     }
-    const constrained = event.shiftKey && draft ? { ...result, point: constrainOrthogonal(draft.start, result.point), kind: 'orthogonal' as const } : result;
+    const constrained = draft ? orthogonalSnap(draft.start, result, event.shiftKey) : result;
     if (tool === 'wall') {
-      if (!draft) setDraft({ start: constrained.point, startVertexId: constrained.kind === 'vertex' ? constrained.targetId : undefined, current: constrained.point, snap: constrained });
-      else commitWall(draft, constrained);
+      if (!draft) {
+        resetDrawingInput();
+        setDraft({ start: constrained.point, startVertexId: constrained.kind === 'vertex' ? constrained.targetId : undefined, current: constrained.point, snap: constrained, layerId: activeLayerId });
+      } else {
+        setDraft({ ...draft, current: constrained.point, snap: constrained });
+        const resolution = resolveDrawingEndpoint(draft.start, constrained, drawingLengthStatus, lockedAngle, MAX_TYPED_WALL_LENGTH_METRES);
+        if (resolution.error) { setMessage(resolution.error); return; }
+        commitWall(draft, resolution.snap);
+      }
       return;
     }
     if (tool === 'calibrate') {
@@ -450,10 +595,15 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     const result = snapped(point);
     if (rectangleRoomDraft) {
       if (event.pointerId !== rectangleRoomDraft.pointerId) return;
-      setRectangleRoomDraft({ ...rectangleRoomDraft, opposite: result.point, snapKind: result.kind });
+      setDrawingGestureError(null);
+      setRectangleRoomDraft({ ...rectangleRoomDraft, snap: result });
       return;
     }
-    if (draft) setDraft({ ...draft, current: event.shiftKey ? constrainOrthogonal(draft.start, result.point) : result.point, snap: result });
+    if (draft) {
+      const constrained = orthogonalSnap(draft.start, result, event.shiftKey);
+      if (tool === 'wall') setDrawingGestureError(null);
+      setDraft({ ...draft, current: constrained.point, snap: constrained });
+    }
     if (measure && !measureFixed) setMeasure({ ...measure, current: result.point });
   };
 
@@ -463,18 +613,19 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
       const workspace = useWorkspaceStore.getState();
       if (workspace.tool !== 'rectangle-room' || workspace.activeLayerId !== rectangleRoomDraft.layerId) {
         clearRectangleRoomDraft();
+        resetDrawingInput();
         return;
       }
       const finalSnap = snapped(worldPoint(event.clientX, event.clientY));
-      const opposite = finalSnap.point;
-      const first = rectangleRoomDraft.first;
-      const layerId = rectangleRoomDraft.layerId;
-      clearRectangleRoomDraft();
-      try {
-        const wallIds = store.getState().addRectangleRoom(layerId, first, opposite);
-        select(wallIds);
-        setMessage('Rectangle room walls added. Drag again to add another rectangle room.');
-      } catch (error) { reportError(error); }
+      const finalDraft = { ...rectangleRoomDraft, snap: finalSnap };
+      const resolution = resolveDrawingEndpoint(finalDraft.first, finalSnap, drawingLengthStatus, lockedAngle, MAX_TYPED_RECTANGLE_DIAGONAL_METRES);
+      if (resolution.error) {
+        setRectangleRoomDraft(finalDraft);
+        releaseRectangleRoomPointer(finalDraft.pointerId);
+        setMessage(resolution.error);
+        return;
+      }
+      commitRectangleRoom(finalDraft, resolution);
       return;
     }
     setPan(null);
@@ -485,10 +636,12 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     if (rectangleRoomDraft) {
       if (event.pointerId !== rectangleRoomDraft.pointerId) return;
       clearRectangleRoomDraft();
+      resetDrawingInput();
       return;
     }
     setPan(null);
     setDrag(null);
+    resetDrawingInput();
   };
 
   const onWheel = (event: WheelEvent<SVGSVGElement>) => {
@@ -532,8 +685,64 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
 
   const selectionDisabledReason = selectedIds.length === 0 ? 'Select an entity first.' : !areEntitiesEditable(document, selectedIds) ? 'Unlock every selected entity layer before editing the selection.' : null;
   const lockedLayerReason = activeLayer.locked ? 'Unlock the active layer before using this command.' : null;
+  const cancelDrawing = () => {
+    clearRectangleRoomDraft();
+    setDraft(null);
+    resetDrawingInput();
+    setMeasure(null);
+    setMeasureFixed(false);
+    setCalibrationPoints([]);
+    select([]);
+    setTool('select');
+  };
+  const acceptDrawingInput = (): boolean => {
+    if (drawingText === null) return false;
+    if (drawingLengthStatus.status === 'empty') {
+      const error = 'Enter a length before accepting numeric drawing input.';
+      setDrawingGestureError(error);
+      setMessage(error);
+      return true;
+    }
+    if (drawingLengthStatus.status === 'invalid') { setMessage(drawingLengthStatus.message); return true; }
+    if (tool === 'wall' && draft && wallResolution) {
+      if (wallResolution.error) { setMessage(wallResolution.error); return true; }
+      commitWall(draft, wallResolution.snap);
+      return true;
+    }
+    if (tool === 'rectangle-room' && rectangleRoomDraft && rectangleRoomResolution) {
+      if (rectangleRoomResolution.error) { setMessage(rectangleRoomResolution.error); return true; }
+      commitRectangleRoom(rectangleRoomDraft, rectangleRoomResolution);
+      return true;
+    }
+    return false;
+  };
+  const finishDrawing = () => {
+    if (acceptDrawingInput()) return;
+    if (tool === 'wall') {
+      setDraft(null);
+      resetDrawingInput();
+      setTool('select');
+    }
+  };
+  const drawingInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      finishDrawing();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelDrawing();
+    } else if (event.key === 'Tab' && !event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleDrawingAngle();
+    }
+  };
   const activateTool = (nextTool: Tool) => {
     clearRectangleRoomDraft();
+    resetDrawingInput();
     setTool(nextTool);
     if (nextTool === 'item') setFurnitureOpen(true);
     setDraft(null); setMeasure(null); setMeasureFixed(false); setCalibrationPoints([]); setPlacementPoint(null);
@@ -551,8 +760,8 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     ['selection.nudgeLarge.right', { handler: () => nudgeSelection({ x: .1, y: 0 }), disabledReason: selectionDisabledReason }],
     ['selection.nudgeLarge.up', { handler: () => nudgeSelection({ x: 0, y: -.1 }), disabledReason: selectionDisabledReason }],
     ['selection.nudgeLarge.down', { handler: () => nudgeSelection({ x: 0, y: .1 }), disabledReason: selectionDisabledReason }],
-    ['drawing.cancel', { handler: () => { clearRectangleRoomDraft(); setDraft(null); setMeasure(null); setMeasureFixed(false); setCalibrationPoints([]); select([]); setTool('select'); } }],
-    ['drawing.finish', { handler: () => { setDraft(null); setTool('select'); }, disabledReason: tool === 'wall' ? null : 'The wall tool is not active.' }],
+    ['drawing.cancel', { handler: cancelDrawing }],
+    ['drawing.finish', { handler: finishDrawing, disabledReason: tool === 'wall' || (tool === 'rectangle-room' && rectangleRoomDraft !== null && drawingText !== null) ? null : 'There is no wall run or numeric drawing input to finish.' }],
     ...TOOL_BUTTONS.map((entry) => [entry.commandId, { handler: () => activateTool(entry.tool), active: tool === entry.tool, disabledReason: activeLayer.locked && LAYER_EDITING_TOOLS.has(entry.tool) ? lockedLayerReason : null }] as const),
     ['project.importReference', { handler: () => setImportOpen(true), disabledReason: lockedLayerReason }],
     ['background.calibrate', { handler: () => { setTool('calibrate'); setCalibrationPoints([]); setMessage('Calibration: click two known points on the image.'); }, disabledReason: !selectedBackground ? 'Select a reference background first.' : !selectedEditable ? 'Unlock the selected background layer before calibrating.' : null }],
@@ -578,7 +787,24 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
         <CommandButton commandId="view.zoomOut">−</CommandButton>
         <CommandButton commandId="project.save" />
       </div>
-      <svg ref={svgRef} className={`plan-svg ${pan || spaceDown ? 'is-panning' : ''}`} viewBox={viewBox.join(' ')} preserveAspectRatio="none" aria-label="2D floor plan editor" role="application" onPointerDown={svgPointerDown} onPointerMove={svgPointerMove} onPointerUp={svgPointerUp} onPointerCancel={svgPointerCancel} onWheel={onWheel} onDoubleClick={() => { if (tool === 'wall') { setDraft(null); setTool('select'); } }}>
+      {drawingText !== null && drawingResolution && <div className="drawing-input" data-tool={tool}>
+        <label htmlFor="drawing-length-input">{tool === 'rectangle-room' ? 'Rectangle diagonal' : 'Wall length'}</label>
+        <input
+          ref={drawingInputRef}
+          id="drawing-length-input"
+          value={drawingText}
+          maxLength={MAX_DRAWING_INPUT_LENGTH}
+          inputMode="decimal"
+          aria-invalid={drawingInputError ? 'true' : undefined}
+          aria-describedby={`drawing-input-help drawing-input-status${drawingInputError ? ' drawing-input-error' : ''}`}
+          onChange={(event) => { setDrawingGestureError(null); setDrawingText(event.target.value); }}
+          onKeyDown={drawingInputKeyDown}
+        />
+        <span id="drawing-input-help">Bare values use {document.settings.displayUnit === 'metric' ? 'metres' : 'feet'}; unit notation overrides this. Enter accepts, Tab locks the bearing, Escape cancels.</span>
+        {drawingInputError && <span id="drawing-input-error" role="alert">{drawingInputError}</span>}
+        <span id="drawing-input-status" aria-live="polite">{drawingLengthStatus.status === 'valid' ? `Parsed length ${formatLength(drawingLengthStatus.metres, document.settings.displayUnit)}.` : drawingLengthStatus.status === 'empty' ? 'Enter a positive length.' : 'Length is invalid.'} {lockedAngle === null ? 'Angle unlocked.' : `Angle locked at ${formatAngle(lockedAngle)}.`}</span>
+      </div>}
+      <svg ref={svgRef} className={`plan-svg ${pan || spaceDown ? 'is-panning' : ''}`} viewBox={viewBox.join(' ')} preserveAspectRatio="none" aria-label="2D floor plan editor" role="application" onPointerDown={svgPointerDown} onPointerMove={svgPointerMove} onPointerUp={svgPointerUp} onPointerCancel={svgPointerCancel} onWheel={onWheel} onDoubleClick={() => { if (tool === 'wall') { setDraft(null); resetDrawingInput(); setTool('select'); } }}>
         <defs>
           <pattern id="minorGrid" width={gridMinor} height={gridMinor} patternUnits="userSpaceOnUse"><path d={`M ${gridMinor} 0 L 0 0 0 ${gridMinor}`} fill="none" stroke="#d9d8d2" strokeWidth={0.5 / camera.zoom} /></pattern>
           <pattern id="majorGrid" width={document.settings.grid.spacing} height={document.settings.grid.spacing} patternUnits="userSpaceOnUse"><rect width={document.settings.grid.spacing} height={document.settings.grid.spacing} fill="url(#minorGrid)" /><path d={`M ${document.settings.grid.spacing} 0 L 0 0 0 ${document.settings.grid.spacing}`} fill="none" stroke="#c3c5bd" strokeWidth={0.8 / camera.zoom} /></pattern>
@@ -611,12 +837,12 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
             <text className="rectangle-room-preview__height" x={rectangleRoomPreview.corners[1].x + 10 / camera.zoom} y={(rectangleRoomPreview.corners[1].y + rectangleRoomPreview.corners[2].y) / 2} fontSize={12 / camera.zoom}>Height {formatLength(rectangleRoomPreview.height, document.settings.displayUnit)}</text>
             <text x={(rectangleRoomPreview.corners[0].x + rectangleRoomPreview.corners[2].x) / 2} y={(rectangleRoomPreview.corners[0].y + rectangleRoomPreview.corners[2].y) / 2} fontSize={12 / camera.zoom}>Area {formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · preview</text>
           </g>}
-          {draft && <g className="draft-line"><line x1={draft.start.x} y1={draft.start.y} x2={draft.current.x} y2={draft.current.y} /><circle cx={draft.current.x} cy={draft.current.y} r={5 / camera.zoom} /><text x={(draft.start.x + draft.current.x) / 2} y={(draft.start.y + draft.current.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(draft.start, draft.current), document.settings.displayUnit)}</text></g>}
+          {draft && (() => { const endpoint = tool === 'wall' && wallResolution ? wallResolution.point : draft.current; return <g className="draft-line"><line x1={draft.start.x} y1={draft.start.y} x2={endpoint.x} y2={endpoint.y} /><circle cx={endpoint.x} cy={endpoint.y} r={5 / camera.zoom} /><text x={(draft.start.x + endpoint.x) / 2} y={(draft.start.y + endpoint.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(draft.start, endpoint), document.settings.displayUnit)}</text></g>; })()}
           {measure && <g className="measure-line"><line x1={measure.start.x} y1={measure.start.y} x2={measure.current.x} y2={measure.current.y} /><text x={(measure.start.x + measure.current.x) / 2} y={(measure.start.y + measure.current.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(measure.start, measure.current), document.settings.displayUnit)}</text></g>}
           {calibrationPoints.length > 0 && <g className="calibration-line"><circle cx={calibrationPoints[0].x} cy={calibrationPoints[0].y} r={6 / camera.zoom} />{calibrationPoints[1] && <><line x1={calibrationPoints[0].x} y1={calibrationPoints[0].y} x2={calibrationPoints[1].x} y2={calibrationPoints[1].y} /><circle cx={calibrationPoints[1].x} cy={calibrationPoints[1].y} r={6 / camera.zoom} /></>}</g>}
         </g>
       </svg>
-      <div className="editor-status" role="status"><span>{assets.error ?? (rectangleRoomPreview ? `Rectangle room preview · Width ${formatLength(rectangleRoomPreview.width, document.settings.displayUnit)} · Height ${formatLength(rectangleRoomPreview.height, document.settings.displayUnit)} · Centerline area ${formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · Preview only; no room entity is persisted.` : message)}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${rectangleRoomDraft?.snapKind && rectangleRoomDraft.snapKind !== 'none' ? ` · ${rectangleRoomDraft.snapKind}` : draft?.snap.kind && draft.snap.kind !== 'none' ? ` · ${draft.snap.kind}` : ''}` : 'Snap off'}</span></div>
+      <div className="editor-status" role="status"><span>{assets.error ?? drawingResolution?.error ?? rectangleRoomPreviewState.error ?? drawingGestureError ?? (rectangleRoomPreview ? `Rectangle room preview · Diagonal ${formatLength(rectangleRoomResolution?.actualLength ?? 0, document.settings.displayUnit)} · Width ${formatLength(rectangleRoomPreview.width, document.settings.displayUnit)} · Height ${formatLength(rectangleRoomPreview.height, document.settings.displayUnit)} · Centerline area ${formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · Preview only; no room entity is persisted.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'wall' && wallResolution ? `Wall preview · Length ${formatLength(wallResolution.actualLength, document.settings.displayUnit)}.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : message)}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${rectangleRoomResolution?.snap.kind && rectangleRoomResolution.snap.kind !== 'none' ? ` · ${rectangleRoomResolution.snap.kind}` : tool === 'wall' && wallResolution?.snap.kind && wallResolution.snap.kind !== 'none' ? ` · ${wallResolution.snap.kind}` : draft?.snap.kind && draft.snap.kind !== 'none' ? ` · ${draft.snap.kind}` : ''}` : 'Snap off'}</span></div>
     </section>
     <aside className="inspector" data-tour="editor-inspector" aria-label="Layers and properties">
        <section><div className="panel-heading"><div><span className="eyebrow">Structure</span><h2>Layers</h2></div><CommandButton commandId="layer.add" className="top-action" /></div>

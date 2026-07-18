@@ -242,3 +242,77 @@ test('rectangle room is discoverable and commits one measured four-wall edit', a
   expect(externalRequests).toEqual([]);
   expect(cspViolations).toEqual([]);
 });
+
+test('typed wall length and rectangle diagonal share exact drawing input and angle lock', async ({ context, page }) => {
+  const externalRequests = await rejectExternalRequests(context);
+  const cspViolations = await trackCspViolations(page);
+  await page.goto('/');
+  await completeOnboarding(page);
+  await completeTour(page, 'Project library tour');
+  await page.getByRole('button', { name: 'New project' }).click();
+  await completeTour(page, 'Editor tour');
+
+  const tools = page.getByRole('navigation', { name: 'Drawing tools' });
+  const editor = page.getByRole('application', { name: '2D floor plan editor' });
+  const bounds = await editor.boundingBox();
+  expect(bounds).not.toBeNull();
+  const anchor = { x: bounds!.x + 260, y: bounds!.y + 210 };
+
+  await tools.getByRole('button', { name: 'Wall' }).click();
+  await page.mouse.click(anchor.x, anchor.y);
+  await page.mouse.move(anchor.x + 150, anchor.y + 100);
+  await page.keyboard.type('2');
+  const wallLength = page.getByRole('textbox', { name: 'Wall length' });
+  await expect(wallLength).toBeVisible();
+  await expect(wallLength).toBeFocused();
+  await wallLength.fill('2.5 m');
+  await expect(page.locator('#drawing-input-status')).toContainText('Parsed length 2.5 m');
+  await wallLength.press('Tab');
+  await expect(wallLength).toBeFocused();
+  await expect(page.locator('#drawing-input-status')).toContainText('Angle locked at');
+  await page.mouse.move(anchor.x + 220, anchor.y);
+  await wallLength.press('Enter');
+  await expect(page.getByRole('button', { name: 'Wall 1' })).toBeVisible();
+  await expect(wallLength).not.toBeVisible();
+
+  await page.keyboard.type('1');
+  const invalidLength = page.getByRole('textbox', { name: 'Wall length' });
+  await invalidLength.fill('1e3');
+  await expect(invalidLength).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByRole('alert')).toContainText('supported length');
+  await invalidLength.press('Enter');
+  await expect(page.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(1);
+  await invalidLength.press('Escape');
+  await expect(tools.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Redo' }).click();
+  await expect(page.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(1);
+
+  await tools.getByRole('button', { name: 'Rectangle room' }).click();
+  const rectangleAnchor = { x: anchor.x + 40, y: anchor.y + 40 };
+  await page.mouse.move(rectangleAnchor.x, rectangleAnchor.y);
+  await page.mouse.down();
+  await page.mouse.move(rectangleAnchor.x + 150, rectangleAnchor.y + 200, { steps: 3 });
+  await page.keyboard.type('5');
+  const rectangleDiagonal = page.getByRole('textbox', { name: 'Rectangle diagonal' });
+  await expect(rectangleDiagonal).toBeVisible();
+  await expect(rectangleDiagonal).toBeFocused();
+  await expect(page.locator('#drawing-input-status')).toContainText('Parsed length 5 m');
+  await rectangleDiagonal.press('Tab');
+  await expect(rectangleDiagonal).toBeFocused();
+  await expect(page.locator('#drawing-input-status')).toContainText('Angle locked at 53.1°');
+  await page.mouse.move(rectangleAnchor.x + 250, rectangleAnchor.y + 20, { steps: 3 });
+  await expect(page.getByRole('status').filter({ hasText: 'Rectangle room preview' })).toContainText('Diagonal 5 m · Width 3 m · Height 4 m');
+  await rectangleDiagonal.press('Enter');
+  await page.mouse.up();
+  await expect(page.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(5);
+  await expect(tools.getByRole('button', { name: 'Rectangle room' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Redo' }).click();
+  await expect(page.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(5);
+
+  expect(externalRequests).toEqual([]);
+  expect(cspViolations).toEqual([]);
+});

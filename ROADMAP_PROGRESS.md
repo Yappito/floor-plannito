@@ -2,7 +2,7 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-18
-next_package: "Wave 1 (P0.2 → P0.6 → P0.7 → P0.9), resume at P0.9 / implement shared typed length and angle-lock drawing input"
+next_package: "Wave 2 (P0.3 → P0.4 → P0.5), resume at P0.3 / specify and implement maintained spatial indexing plus a bounded geometry-worker protocol"
 ---
 
 # Floor Plannito roadmap progress
@@ -69,8 +69,8 @@ Rules:
 
 | Wave | Packages (execution order) | Theme | Status |
 | --- | --- | --- | --- |
-| **W1** | P0.2 → P0.6 → P0.7 → P0.9 | Performance evidence + command registry + first drawing commands | **current** — P0.2/P0.6/P0.7 done; resume at P0.9 |
-| **W2** | P0.3 → P0.4 → P0.5 | Spatial index, worker geometry, face extraction, threshold viewport | pending |
+| **W1** | P0.2 → P0.6 → P0.7 → P0.9 | Performance evidence + command registry + first drawing commands | **complete** — all four packages done |
+| **W2** | P0.3 → P0.4 → P0.5 | Spatial index, worker geometry, face extraction, threshold viewport | **current** — resume at P0.3 |
 | **W3** | P0.8 → P0.10 → P1.3 → P1.4 | Wall verbs, undo hardening, snapping v2, multi-select + measure v2 | pending |
 | **W4** | P1.1 → P1.2 → P1.6 → P1.10 | Rooms first-class, curved walls, opening subtypes, calculators | pending |
 | **W5** | P1.5 → P1.7 → P1.8 → P1.9 | Catalog expansion, 3D upgrades, exports (vector PDF), library management | pending |
@@ -107,8 +107,9 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 - **P0.2 is done.** Deterministic small, large, and raw pro fixtures plus a production-mode Chromium harness now record parse/validation, IndexedDB load/save, SVG viewport render, DOM hit-testing, pointer snapping, geometry, SVG/PNG export, and staged JS-heap/DOM evidence. The historical baseline is `performance/baselines/P0.2-ff17d0b.json`; ordinary reruns write only ignored current-run evidence.
 - **P0.6 is done.** A typed central command catalog now powers context-aware menus, buttons, a searchable keyboard-accessible palette, and a bounded profile-local shortcut editor. Stable IDs, an exhaustive default map, exact platform-primary `Mod` handling, reserved-key checks, named conflicts, local persistence, and modal/editable-field dispatch rules are covered by focused and Chromium tests.
 - **P0.7 is done.** The visible unbound Rectangle room command uses existing positional snapping for two diagonal corners, previews four axis-aligned wall centerlines with width/height/area, and commits four fresh cyclic vertices/walls as one validated `Add rectangle room` history step. Escape, pointer cancellation, layer/tool changes, locks, entity limits, and numeric bounds create no partial history.
+- **P0.9 is done.** Wall and Rectangle room now share bounded transient numeric drawing input with displayed-unit parsing, exact length resolution, visible validation, live preview, Tab bearing lock, Enter acceptance, and Escape cancellation. Rectangle values are corner-to-corner diagonals; commits remain axis-aligned and pass through the existing layer, validation, capacity, named-history, and undo/redo boundaries. Relative-coordinate and polar grammar remains deferred to P2.2.
 - **Limits decision:** All current entity, archive, media, and import limits remain unchanged. The valid large fixture passed every budget, but raw pro was not run through validation/persistence and its 75.8-megapixel 1× PNG correctly hit the existing 40-megapixel cap. This evidence does not justify widening a persisted or resource-security boundary.
-- **Blockers:** None for P0.9. P0.3 is ready, but remains scheduled for W2 after W1 completes. P0.5 remains blocked on P0.3.
+- **Blockers:** None for P0.3. P0.4 and P0.5 remain blocked on P0.3.
 - The current project document version is schema v2. A separate strict schema-v1 parser feeds a v1-to-v2 migration that adds default door orientation without repairing malformed input.
 - IndexedDB remains Dexie schema version 1. Loading a schema-v1 row migrates only the in-memory value; the stored row and persisted revision remain unchanged until the next normal save. Duplicating a v1 row creates a v2 copy without rewriting the source.
 - `.floorplannito` remains archive format version 1. Import accepts a matching project schema 1 or 2 and persists an imported v2 project; export writes project schema 2.
@@ -117,11 +118,11 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W1** (P0.2 → P0.6 → P0.7 → P0.9). P0.1, P0.2, P0.6, and P0.7 are complete. Then:
+Current wave: **W2** (P0.3 → P0.4 → P0.5). P0.1, P0.2, P0.6, P0.7, and P0.9 are complete. Then:
 
-1. Start **P0.9** by defining a shared transient numeric-drawing state machine for typed length, angle locking, preview, commit, and cancel on top of the stable command layer.
-2. Parse displayed metric/imperial units with existing bounded unit helpers. Integrate the shared input with wall and rectangle-room drawing without bypassing snapping, store validation, or named history commands.
-3. After P0.9 passes every package gate and is committed, mark W1 complete and advance the exact resume point to W2/P0.3.
+1. Start **P0.3** by comparing bundled spatial-index candidates and worker boundaries against the committed P0.2 small/large/raw-pro corpus and historical baseline.
+2. Specify maintained index invalidation plus bounded worker request/response messages, cancellation, stale-result handling, failure fallback, and deterministic result-parity tests before replacing pointer-event O(n) paths.
+3. Rerun the ordinary P0.2 performance harness without overwriting its historical artifact, then proceed to P0.4 only after P0.3 has dated verification/review evidence and its own package commit.
 
 ## Work packages
 
@@ -139,7 +140,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P0.6** | **done** | P0.1 closure recommended | Central command registry powering menus, palette, discoverability, conflict-checked editable shortcuts, and a complete default shortcut map. | Complete; preserve stable IDs and bounded profile-local shortcut serialization for later commands. |
 | **P0.7** | **done** | P0.6 | Rectangle-room command creates four joined walls as one validated, undoable action with snapping and a measured preview. | Complete; retain the self-contained fresh-corner topology until P0.8 introduces explicit join/merge verbs. |
 | **P0.8** | **blocked** | P0.3, P0.4, P0.6 | Undoable split, merge, whole-wall drag, connected-vertex drag, and T/X-join-aware topology edits preserve openings and valid faces. | Build topology invariants and verb-by-verb fixtures after index, faces, and commands stabilize. |
-| **P0.9** | **ready** | P0.6 | Shared numeric drawing input supports typed length and angle locking, unit parsing, preview, cancel, and command integration. | After P0.7, define the shared state machine and unit/error behavior on the stable command layer. |
+| **P0.9** | **done** | P0.6 | Shared numeric drawing input supports typed length and angle locking, unit parsing, preview, cancel, and command integration. | Complete; preserve the bounded scalar grammar and transient command integration until P2.2 deliberately adds relative/polar forms. |
 | **P0.10** | **blocked** | P0.6, P0.7, P0.8, P0.9 | Harden patch integrity for all new command-producing packages and expose bounded, named undo/redo history without breaking autosave/conflict semantics. | Audit command boundaries after P0.6–P0.9 land; add cross-entity undo/redo and history-panel tests. |
 
 ### P1 — complete standard mode
@@ -247,6 +248,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **D-006 Performance evidence does not relax safety bounds by proxy** | 2026-07-18 | Keep deterministic generated small/large/raw-pro fixtures and versioned Chromium evidence. Timing budgets are comparative rather than normal-CI assertions. Entity evidence may inform P0.3/P0.5 thresholds, but cannot relax archive/media/import security bounds; any persisted-limit change requires a validated candidate rerun. P0.2 leaves all limits unchanged. |
 | **D-007 Command IDs and shortcuts are profile-local contracts** | 2026-07-18 | Stable namespaced command IDs describe invocations, not persisted document history names. The exhaustive default map and bounded version-1 overrides live only in the existing local-profile settings row; project schema, archive format, and Dexie schema stay unchanged. `Mod` means the platform primary modifier, conflicts are global and exact, and target-specific row/form actions remain direct. |
 | **D-008 Rectangle rooms use bounded self-contained centerline topology** | 2026-07-18 | `tool.rectangle-room` is visible but unbound by default. It snaps the two diagonal positions but creates four fresh cyclic corner IDs so the current degree-two room derivation remains deterministic; topology joins/merges remain P0.8. Each side is 0.01–1,000,000 m, preview area is explicitly wall-centerline area, and one `Add rectangle room` command owns all eight entities and history patches. |
+| **D-009 Numeric drawing input is transient scalar constraint state** | 2026-07-18 | Wall and Rectangle room share one bounded, non-persisted length parser/resolver layered above existing snaps and document commands. Bare values use the displayed project unit, explicit metric/imperial notation overrides it, and Rectangle room interprets the value as the diagonal while retaining the current axis-aligned aspect/bearing. Tab is a fixed non-assignable bearing-lock gesture; Enter accepts and Escape cancels. Inputs are limited to 64 characters and 0.01–1,000,000 m for walls or the formatter-safe rectangle diagonal, with finite/representability and rectangle-side checks. Relative `@x,y` and polar `distance<angle` grammar remains P2.2. |
 
 ## Verification log
 
@@ -298,6 +300,12 @@ The first four rows are implementation-subagent reports, not independently captu
 | 2026-07-18 | P0.7 ordinary performance regression and historical baseline guard | **Pass** | `npm run test:perf` built 173 modules and passed 1/1. The historical P0.2 baseline SHA-256 remained `09b9f24da2d8bbe2985d86e1d0c5a2f834f1d7003ff63a84f4474d6dab5e7d6c`. |
 | 2026-07-18 | `git diff --check` for P0.7 | **Pass** | No whitespace errors. |
 | 2026-07-18 | P0.7 full-diff review and bounded-safety audit | **Pass after repairs** | Review identified coordinate-scaled minimum bypass, derived/formatter overflow, malformed snap status, and a layer-switch release race. Fixed finite and 0.01–1,000,000 m bounds, safe formatter intermediates, captured layer/snap state, synchronous tool/layer release checks, and adversarial regressions. Final review reported no findings; security audit confirmed atomic bounds, lock/history integrity, local-only operation, and unchanged schema/dependency/import surfaces. |
+| 2026-07-18 | P0.9 focused numeric-drawing regression set | **Pass** | 6/6 files and 86/86 tests passed, covering displayed-unit parsing, unsupported grammar, input/range limits, exact endpoint resolution in every direction, snap identity, angle locking, representability, rectangle diagonal bounds, wall/rectangle editor commits, invalid-input correction, pointer release, one-step history, and related geometry/store/command regressions. |
+| 2026-07-18 | `npm run verify` for P0.9 | **Pass** | Typecheck and lint passed; 28/28 unit-test files and 235/235 tests passed; production build passed with 171 modules transformed. Vite emitted only its existing non-blocking chunk-size warning. |
+| 2026-07-18 | `npm run test:e2e` for P0.9 | **Pass** | Playwright Chromium passed 5/5 tests, including exact typed wall/rectangle drawing, visible validation, Tab bearing lock, undo/redo, no duplicate pointer-up commit, and the existing external-request/CSP assertions. |
+| 2026-07-18 | P0.9 ordinary performance regression and historical baseline guard | **Pass** | `npm run test:perf` built 174 modules and passed 1/1. The historical P0.2 baseline SHA-256 remained `09b9f24da2d8bbe2985d86e1d0c5a2f834f1d7003ff63a84f4474d6dab5e7d6c`. |
+| 2026-07-18 | `git diff --check` for P0.9 | **Pass** | No whitespace errors after the final boundary repairs. |
+| 2026-07-18 | P0.9 full-diff review and bounded-input security audit | **Pass after repairs** | Review found two floating-point boundary mismatches at the minimum wall length and maximum square-room diagonal; shared representability and rectangle-side comparison tolerances plus regressions resolved both, and final re-review reported no findings. Security audit found no trust-boundary, history-integrity, focus-interception, local-only, CSP, schema, dependency, or import-limit regression. |
 
 ## Resume notes
 

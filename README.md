@@ -28,10 +28,14 @@ Download a `.floorplannito` backup after important changes and store it somewher
 ## Quick start
 
 1. Open the application and optionally enter a local display name and preferred units.
-2. Create a project. Choose **Wall** (or press `W`) and click endpoints; double-click or press `Enter` to finish a wall run. For an axis-aligned room, choose **Rectangle room** and drag between diagonal corners; its snapped width, height, and wall-centerline area are shown while dragging, then four joined walls are added together.
+2. Create a project. Choose **Wall** (or press `W`) and click an anchor, then click endpoints; double-click or press `Enter` with no numeric input to finish a wall run. For an axis-aligned room, choose **Rectangle room** and drag from an anchor to its opposite diagonal corner; its snapped width, height, and wall-centerline area are shown while dragging, then four joined walls are added together.
 3. Add openings by choosing **Door** or **Window** and clicking an existing wall. Add furniture from the catalog and click the plan to place it.
 4. To trace a reference, choose **Import**, select a supported image or PDF, select the resulting background, and choose **Calibrate scale**. Click two points with a known separation and enter that distance. Measurements are provisional until calibration.
 5. Use **3D** for the read-only preview. Use **Export** for an editable project backup, SVG, or PNG.
+
+Wall and Rectangle room support anchor-first numeric drawing. After placing the first wall point or pressing down at the first rectangle corner, type any unmodified digit to open the length field. A bare value uses the project's displayed unit; explicit notation overrides it. Examples include `2.5`, `250 cm`, `5' 6 1/2"`, and `6 ft 3 in`. For Wall, the value is the segment length. For Rectangle room, it is the **diagonal length between dragged corners**, not width or height; the axis-aligned room keeps the width, height, aspect, and quadrant implied by the current diagonal bearing.
+
+Press `Tab` during either anchored draft to lock or unlock its current bearing; moving the pointer then changes distance without changing that bearing. `Tab` keeps focus in the visible length field, while `Shift` + `Tab` remains normal focus navigation. Press `Enter` with a valid value to commit exactly that segment or rectangle, or press `Escape` to cancel the drawing and return to Select. Relative-coordinate and polar forms such as `@x,y` and `distance<angle` are intentionally not accepted; that grammar belongs to a later P2 workflow.
 
 Use the visible **Commands** menu on either the project library or workspace to discover actions available in the current context. `Ctrl`/`Cmd` + `K` opens the searchable command palette. **Shortcuts** opens the profile-local shortcut editor; it lists every command, supports up to two exact chords per command, reports named conflicts and reserved browser chords, and saves only explicit differences from the defaults below. In stored shortcut data, `Mod` is canonical: it uses `Cmd`/`⌘` on Apple platforms and `Ctrl` elsewhere; textual `Ctrl` and `Meta` aliases normalize to that platform-aware `Mod` representation.
 
@@ -54,7 +58,7 @@ Complete bound default shortcut map:
 
 The following commands are deliberately unbound by default and remain available through registered buttons, the Commands menu, palette, and shortcut editor: shortcut settings; new/open/export project; library/editor tours; back to projects; 2D/3D view; Rectangle room, Door, Window, Furniture, Dimension, Label, and Measure tools; import plan; calibrate scale; fit/zoom; layer add/rename/delete; and all 3D level, cutaway, wall, and camera actions. `tool.rectangle-room` intentionally has no default shortcut, but the shortcut editor can bind it. Card-specific, per-layer-row, property, and form actions remain direct target actions rather than no-argument palette commands.
 
-Fixed gestures are discoverable in the shortcut editor but are not editable one-shot commands: hold `Space` while dragging to pan; hold `Shift` while drawing to constrain a wall or while clicking entities to extend the selection.
+Fixed gestures are discoverable in the shortcut editor but are not editable one-shot commands: hold `Space` while dragging to pan; hold `Shift` while drawing to constrain a wall or while clicking entities to extend the selection; type a length after anchoring a wall or rectangle room; and press `Tab` during that draft to toggle its bearing lock.
 
 ## Formats and limits
 
@@ -76,7 +80,7 @@ Project archives are limited to 250 MiB, 128 MiB total stored content, 252 entri
 
 Project documents are limited to 25,000 entities in total. Per-collection limits are 100 layers, 8,000 vertices, 5,000 walls, 5,000 openings, 3,000 furniture items, 1,000 custom furniture definitions, 2,000 labels, 2,000 dimensions, 250 backgrounds, and 250 assets. Collection lengths and the aggregate count are checked before element schema parsing.
 
-Geometry is stored internally in metres; metric and imperial settings control parsing and display. Imported backgrounds start at a provisional scale and need two-point calibration for meaningful measurements.
+Geometry is stored internally in metres; metric and imperial settings control parsing and display. Drawing lengths accept plain decimals or the metric/imperial notation shown above, but not scientific notation, comma-separated numbers, relative coordinates, or polar expressions. Imported backgrounds start at a provisional scale and need two-point calibration for meaningful measurements.
 
 ### Current simplifications
 

@@ -22,6 +22,8 @@ describe('command definitions', () => {
     expect(COMMANDS.every((command) => Array.isArray(command.defaultShortcuts))).toBe(true);
     expect(TARGET_SPECIFIC_ACTIONS_ARE_DIRECT).toBe(true);
     expect(FIXED_GESTURES.map((gesture) => gesture.gesture)).toContain('Space + drag');
+    expect(FIXED_GESTURES.map((gesture) => gesture.gesture)).toEqual(expect.arrayContaining(['Type a length', 'Tab']));
+    expect(COMMANDS.find((command) => command.id === 'drawing.finish')?.description).toContain('numeric drawing input');
   });
 
   it('preserves the complete established default map without conflicts', () => {

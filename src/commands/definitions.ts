@@ -40,7 +40,7 @@ export const COMMANDS = [
   command({ id: 'selection.nudgeLarge.up', label: 'Nudge up (large)', description: 'Move the selection up by 0.1 metres.', keywords: ['move', 'large'], category: 'Edit', context: 'editor2d', visibility: { palette: true, menu: false }, repeat: 'allow', defaultShortcuts: ['Shift+ArrowUp'] }),
   command({ id: 'selection.nudgeLarge.down', label: 'Nudge down (large)', description: 'Move the selection down by 0.1 metres.', keywords: ['move', 'large'], category: 'Edit', context: 'editor2d', visibility: { palette: true, menu: false }, repeat: 'allow', defaultShortcuts: ['Shift+ArrowDown'] }),
   command({ id: 'drawing.cancel', label: 'Cancel drawing', description: 'Cancel the current drawing operation and return to Select.', keywords: ['escape', 'reset', 'stop'], category: 'Drawing', context: 'editor2d', visibility: { palette: true, menu: true }, repeat: 'disallow', defaultShortcuts: ['Escape'] }),
-  command({ id: 'drawing.finish', label: 'Finish drawing', description: 'Finish the current wall run and return to Select.', keywords: ['enter', 'complete', 'wall'], category: 'Drawing', context: 'editor2d', visibility: { palette: true, menu: true }, repeat: 'disallow', defaultShortcuts: ['Enter'] }),
+  command({ id: 'drawing.finish', label: 'Finish drawing', description: 'Accept active numeric drawing input, or finish the current wall run and return to Select.', keywords: ['enter', 'complete', 'wall', 'length'], category: 'Drawing', context: 'editor2d', visibility: { palette: true, menu: true }, repeat: 'disallow', defaultShortcuts: ['Enter'] }),
   command({ id: 'tool.select', label: 'Select', description: 'Select and move plan entities.', keywords: ['pointer', 'cursor'], category: 'Drawing', context: 'editor2d', visibility: { palette: true, menu: true }, repeat: 'disallow', defaultShortcuts: ['V'] }),
   command({ id: 'tool.wall', label: 'Wall', description: 'Draw connected straight walls.', keywords: ['line', 'room'], category: 'Drawing', context: 'editor2d', visibility: { palette: true, menu: true }, repeat: 'disallow', defaultShortcuts: ['W'] }),
   command({ id: 'tool.rectangle-room', label: 'Rectangle room', description: 'Drag two diagonal corners to add four measured walls.', keywords: ['room', 'rectangle', 'four walls'], category: 'Drawing', context: 'editor2d', visibility: { palette: true, menu: true }, repeat: 'disallow', defaultShortcuts: [] }),
@@ -72,6 +72,8 @@ export const COMMAND_BY_ID = new Map<CommandId, typeof COMMANDS[number]>(COMMAND
 export const FIXED_GESTURES = [
   { gesture: 'Space + drag', label: 'Pan the 2D plan', description: 'Hold Space and drag the canvas. This fixed gesture is not an editable one-shot command.' },
   { gesture: 'Shift', label: 'Constrain or extend', description: 'Hold Shift while drawing to constrain walls, or while clicking entities to extend the selection.' },
+  { gesture: 'Type a length', label: 'Set drawing length', description: 'After anchoring a wall or rectangle room, type a digit to enter an exact wall length or rectangle diagonal.' },
+  { gesture: 'Tab', label: 'Lock drawing angle', description: 'During an anchored wall or rectangle room draft, press Tab to toggle the current bearing lock. Shift+Tab remains focus navigation.' },
 ] as const;
 
 // Commands requiring a particular project card, layer row, property value, or
