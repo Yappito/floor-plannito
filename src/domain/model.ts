@@ -19,6 +19,7 @@ export const PROJECT_COLLECTION_LIMITS = {
   dimensions: 2_000,
   backgrounds: 250,
   assets: 250,
+  rooms: 200,
 } as const;
 
 export const displayUnitSchema = z.enum(['metric', 'imperial']);
@@ -79,7 +80,17 @@ const windowOpeningSchema = z.object({
 
 const openingSchema = z.discriminatedUnion('kind', [doorOpeningSchema, windowOpeningSchema]);
 
-function createProjectDocumentSchema<Version extends 1 | 2, OpeningSchema extends z.ZodType<z.infer<typeof projectOpeningV1Schema>>>(
+const roomSchema = z.object({
+  id,
+  layerId: id,
+  name: z.string().trim().min(1).max(80),
+  fill: z.string().regex(/^#[0-9a-f]{6}$/i).nullable(),
+  materialTag: z.string().max(80).nullable(),
+  wallIds: z.array(z.string()).max(200),
+  labelPosition: point.nullable(),
+}).strict();
+
+function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema extends z.ZodType<z.infer<typeof projectOpeningV1Schema>>>(
   schemaVersion: Version,
   projectOpeningSchema: OpeningSchema,
 ) {
@@ -189,11 +200,12 @@ function createProjectDocumentSchema<Version extends 1 | 2, OpeningSchema extend
         }),
     ).max(PROJECT_COLLECTION_LIMITS.backgrounds),
     assets: z.array(assetMetadataSchema).max(PROJECT_COLLECTION_LIMITS.assets),
+    rooms: z.array(roomSchema).max(PROJECT_COLLECTION_LIMITS.rooms).default([]),
   })
   .strict()
   .superRefine((document, context) => {
     const totalEntities = document.layers.length + document.vertices.length + document.walls.length + document.openings.length + document.items.length
-      + document.customFurnitureDefinitions.length + document.labels.length + document.dimensions.length + document.backgrounds.length + document.assets.length;
+      + document.customFurnitureDefinitions.length + document.labels.length + document.dimensions.length + document.backgrounds.length + document.assets.length + document.rooms.length;
     if (totalEntities > MAX_PROJECT_ENTITIES) {
       context.addIssue({ code: 'custom', message: `Project exceeds the ${MAX_PROJECT_ENTITIES.toLocaleString('en-US')} total entity limit` });
       return;
@@ -208,6 +220,7 @@ function createProjectDocumentSchema<Version extends 1 | 2, OpeningSchema extend
       ['label', document.labels],
       ['dimension', document.dimensions],
       ['background', document.backgrounds],
+      ['room', document.rooms],
       ['asset', document.assets],
     ] as const;
 
@@ -227,7 +240,7 @@ function createProjectDocumentSchema<Version extends 1 | 2, OpeningSchema extend
     const walls = new Map(document.walls.map((wall) => [wall.id, wall]));
     const assets = new Set(document.assets.map((asset) => asset.id));
     const customFurnitureDefinitions = new Set(document.customFurnitureDefinitions.map((definition) => definition.id));
-    const layerEntries = [document.vertices, document.walls, document.openings, document.items, document.labels, document.dimensions, document.backgrounds];
+    const layerEntries = [document.vertices, document.walls, document.openings, document.items, document.labels, document.dimensions, document.backgrounds, document.rooms];
 
     for (const entries of layerEntries) {
       for (const entry of entries) {
@@ -312,6 +325,7 @@ export type PlanItem = ProjectDocument['items'][number];
 export type FurnitureCategory = PlanItem['category'];
 export type CustomFurnitureDefinition = ProjectDocument['customFurnitureDefinitions'][number];
 export type Label = ProjectDocument['labels'][number];
+export type Room = ProjectDocument['rooms'][number];
 export type Dimension = ProjectDocument['dimensions'][number];
 export type Background = ProjectDocument['backgrounds'][number];
 export type AssetMetadata = ProjectDocument['assets'][number];
@@ -319,9 +333,15 @@ export type AssetMetadata = ProjectDocument['assets'][number];
 export function assertProjectCollectionLimits(input: unknown): void {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Project document collections are invalid.');
   const candidate = input as Record<string, unknown>;
+  // Collections added in schema v3 may be absent in v1/v2 documents before migration.
+  const v3Collections = new Set(['rooms']);
   let totalEntities = 0;
   for (const [name, limit] of Object.entries(PROJECT_COLLECTION_LIMITS)) {
     const collection = candidate[name];
+    if (collection === undefined) {
+      if (v3Collections.has(name)) continue; // Absent in older schema versions before migration
+      throw new Error('Project document collections are invalid.');
+    }
     if (!Array.isArray(collection)) throw new Error('Project document collections are invalid.');
     if (collection.length > limit) throw new Error(`Project collection exceeds the ${limit.toLocaleString('en-US')} ${name} limit.`);
     totalEntities += collection.length;

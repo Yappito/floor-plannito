@@ -9,6 +9,7 @@ import { indexProjectDocument } from '../domain/documentIndexes';
 import type { CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Vertex, Wall } from '../domain/model';
 import { doorPlanGeometry } from '../geometry/doors';
 import { deriveRectangleRoom, MAX_RECTANGLE_ROOM_SIDE_METRES } from '../geometry/rectangleRoom';
+import { roomCentroid } from '../domain/rooms';
 import { buildSpatialIndex } from '../geometry/spatialIndex';
 import { formatArea, formatLength, parseLength } from '../geometry/units';
 import { closestPointOnSegment, distance, normalize, type Vec2 } from '../geometry/vector';
@@ -170,7 +171,8 @@ function useAssetUrls(db: FloorPlanDatabase, document: ProjectDocument): { urls:
   return { urls, error };
 }
 
-function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | null {
+function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | null {
+  if (document.rooms.some((entry) => entry.id === id)) return 'room';
   if (document.walls.some((entry) => entry.id === id)) return 'wall';
   if (document.openings.some((entry) => entry.id === id)) return 'opening';
   if (document.items.some((entry) => entry.id === id)) return 'item';
@@ -250,6 +252,51 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
   const assets = useAssetUrls(db, document);
   const urls = assets.urls;
   const indexes = useMemo(() => indexProjectDocument(document), [document]);
+
+  // Compute room geometry (points, area, perimeter) from persisted room wallIds.
+  const roomGeometries = useMemo(() => {
+    const map = new Map<string, { points: Vec2[]; area: number; perimeter: number }>();
+    for (const room of document.rooms) {
+      const wallEntities = room.wallIds
+        .map((wid) => document.walls.find((w) => w.id === wid))
+        .filter((w): w is Wall => w !== undefined);
+      if (wallEntities.length < 3) continue;
+      const pts: Vec2[] = [];
+      const vmap = new Map(document.vertices.map((v) => [v.id, v]));
+      for (const wall of wallEntities) {
+        const start = vmap.get(wall.startVertexId);
+        if (!start) { pts.length = 0; break; }
+        pts.push({ x: start.x, y: start.y });
+      }
+      if (pts.length < 3) continue;
+      let area = 0;
+      for (let i = 0; i < pts.length; i += 1) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        area += a.x * b.y - b.x * a.y;
+      }
+      area = Math.abs(area) / 2;
+      let perimeter = 0;
+      for (let i = 0; i < pts.length; i += 1) {
+        perimeter += Math.hypot(pts[(i + 1) % pts.length].x - pts[i].x, pts[(i + 1) % pts.length].y - pts[i].y);
+      }
+      map.set(room.id, { points: pts, area, perimeter });
+    }
+    return map;
+  }, [document]);
+
+  const activeRooms = useMemo(
+    () => document.rooms.filter((r) => r.layerId === activeLayerId),
+    [document.rooms, activeLayerId],
+  );
+  const totalArea = useMemo(
+    () => document.rooms.reduce((sum, r) => sum + (roomGeometries.get(r.id)?.area ?? 0), 0),
+    [document.rooms, roomGeometries],
+  );
+  const totalPerimeter = useMemo(
+    () => document.rooms.reduce((sum, r) => sum + (roomGeometries.get(r.id)?.perimeter ?? 0), 0),
+    [document.rooms, roomGeometries],
+  );
   const releaseRectangleRoomPointer = useCallback((pointerId: number) => {
     const svg = svgRef.current;
     if (svg?.hasPointerCapture(pointerId)) svg.releasePointerCapture(pointerId);
@@ -1122,6 +1169,12 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
               const url = urls.get(background.assetId); const selectedBackgroundNow = selectedIds.includes(background.id); const dragging = drag?.ids.includes(background.id);
               return url && <image key={background.id} href={url} width={background.pixelWidth} height={background.pixelHeight} opacity={background.opacity} className={selectedBackgroundNow ? 'is-selected' : ''} transform={`translate(${background.transform.x + (dragging ? dragDelta.x : 0)} ${background.transform.y + (dragging ? dragDelta.y : 0)}) rotate(${background.transform.rotation * 180 / Math.PI}) scale(${background.metresPerPixel * background.transform.scaleX} ${background.metresPerPixel * background.transform.scaleY})`} onPointerDown={(event) => entityPointerDown(background.id, event)} />;
             })}
+            {!useCanvasViewport && document.rooms.filter((room) => room.layerId === layer.id).map((room) => {
+              const geometry = roomGeometries.get(room.id);
+              if (!geometry) return null;
+              const fillColor = room.fill ?? 'rgba(80, 112, 100, 0.06)';
+              return <polygon key={room.id} className={`room-fill ${selectedIds.includes(room.id) ? 'is-selected' : ''}`} points={geometry.points.map((p) => `${p.x},${p.y}`).join(' ')} fill={fillColor} stroke={selectedIds.includes(room.id) ? '#c15e3e' : 'none'} strokeWidth={selectedIds.includes(room.id) ? 2 / camera.zoom : 0} onPointerDown={(event) => entityPointerDown(room.id, event)} />;
+            })}
             {document.walls.filter((wall) => wall.layerId === layer.id).map((wall) => {
               const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId); if (!start || !end) return null;
               const openings = indexes.openingsByWallId.get(wall.id) ?? []; const isSelected = selectedIds.includes(wall.id);
@@ -1137,6 +1190,19 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
             {useCanvasViewport && document.items.filter((item) => item.layerId === layer.id).map((item) => { const dragging = drag?.ids.includes(item.id); const cx = item.transform.x + (dragging ? dragDelta.x : 0); const cy = item.transform.y + (dragging ? dragDelta.y : 0); return <rect key={item.id} className="entity-hit" x={cx - item.width / 2} y={cy - item.depth / 2} width={item.width} height={item.depth} transform={`rotate(${item.transform.rotation * 180 / Math.PI} ${cx} ${cy})`} onPointerDown={(event) => entityPointerDown(item.id, event)} />; })}
             {!useCanvasViewport && document.labels.filter((label) => label.layerId === layer.id).map((label) => { const dragging = drag?.ids.includes(label.id); return <text key={label.id} className={`plan-label ${selectedIds.includes(label.id) ? 'is-selected' : ''}`} x={label.position.x + (dragging ? dragDelta.x : 0)} y={label.position.y + (dragging ? dragDelta.y : 0)} fontSize={label.fontSize} transform={`rotate(${label.rotation * 180 / Math.PI} ${label.position.x} ${label.position.y})`} onPointerDown={(event) => entityPointerDown(label.id, event)}>{label.text}</text>; })}
             {useCanvasViewport && document.labels.filter((label) => label.layerId === layer.id).map((label) => { const dragging = drag?.ids.includes(label.id); const x = label.position.x + (dragging ? dragDelta.x : 0); const y = label.position.y + (dragging ? dragDelta.y : 0); return <rect key={label.id} className="entity-hit" x={x - 0.5} y={y - label.fontSize} width={1} height={label.fontSize * 1.2} onPointerDown={(event) => entityPointerDown(label.id, event)} />; })}
+            {!useCanvasViewport && document.rooms.filter((room) => room.layerId === layer.id).map((room) => {
+              const geometry = roomGeometries.get(room.id);
+              if (!geometry) return null;
+              const labelPos = room.labelPosition ?? roomCentroid(geometry.points);
+              const selectedId = selectedIds.includes(room.id);
+              return <text key={`room-label-${room.id}`} className={`room-label ${selectedId ? 'is-selected' : ''}`} x={labelPos.x} y={labelPos.y} fontSize={16 / camera.zoom} textAnchor="middle" dominantBaseline="middle" onPointerDown={(event) => entityPointerDown(room.id, event)}>{room.name} — {formatArea(geometry.area, document.settings.displayUnit)}</text>;
+            })}
+            {useCanvasViewport && document.rooms.filter((room) => room.layerId === layer.id).map((room) => {
+              const geometry = roomGeometries.get(room.id);
+              if (!geometry) return null;
+              const labelPos = room.labelPosition ?? roomCentroid(geometry.points);
+              return <rect key={room.id} className="entity-hit" x={labelPos.x - 2} y={labelPos.y - 0.5} width={4} height={1} onPointerDown={(event) => entityPointerDown(room.id, event)} />;
+            })}
             {!useCanvasViewport && document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => <g key={dimension.id} className={`dimension ${selectedIds.includes(dimension.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(dimension.id, event)}><line x1={dimension.start.x} y1={dimension.start.y} x2={dimension.end.x} y2={dimension.end.y} /><circle cx={dimension.start.x} cy={dimension.start.y} r={2.5 / camera.zoom} /><circle cx={dimension.end.x} cy={dimension.end.y} r={2.5 / camera.zoom} /><text x={(dimension.start.x + dimension.end.x) / 2} y={(dimension.start.y + dimension.end.y) / 2 - 8 / camera.zoom} fontSize={12 / camera.zoom}>{dimension.labelOverride ?? formatLength(distance(dimension.start, dimension.end), document.settings.displayUnit)}</text></g>)}
             {useCanvasViewport && document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => { const minX = Math.min(dimension.start.x, dimension.end.x); const minY = Math.min(dimension.start.y, dimension.end.y); const w = Math.abs(dimension.end.x - dimension.start.x); const h = Math.abs(dimension.end.y - dimension.start.y); return <rect key={dimension.id} className="entity-hit" x={minX - 0.2} y={minY - 0.2} width={Math.max(0.4, w)} height={Math.max(0.4, h)} onPointerDown={(event) => entityPointerDown(dimension.id, event)} />; })}
           </g>)}
@@ -1163,7 +1229,18 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
          <div className="layer-controls"><CommandButton commandId="layer.rename" /><CommandButton commandId="layer.delete" className="danger-link" /><PropertyField label="Elevation" value={activeLayer.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) { try { store.getState().updateLayer(activeLayer.id, { elevation: value }); } catch (error) { reportError(error); } } }} /><PropertyField label="Height" value={activeLayer.height} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0) { try { store.getState().updateLayer(activeLayer.id, { height: value }); } catch (error) { reportError(error); } } }} /></div>
        </section>
         <section className="settings-section"><span className="eyebrow">Project</span><h2>Settings</h2><label className="property-field"><span>Units</span><select value={document.settings.displayUnit} onChange={(event) => store.getState().updateSettings({ displayUnit: event.target.value as ProjectDocument['settings']['displayUnit'] })}><option value="metric">Metric</option><option value="imperial">Imperial</option></select></label><label className="check-row"><input type="checkbox" checked={document.settings.grid.enabled} onChange={(event) => store.getState().updateSettings({ grid: { enabled: event.target.checked } })} /> Show grid</label><PropertyField label="Grid spacing" value={document.settings.grid.spacing} suffix="m" onCommit={(value) => { if (value > 0) store.getState().updateSettings({ grid: { spacing: value } }); }} /><label className="check-row"><input type="checkbox" checked={document.settings.snap.enabled} onChange={(event) => store.getState().updateSettings({ snap: { enabled: event.target.checked } })} /> Enable snapping</label></section>
-      <section className="history-section"><span className="eyebrow">Undo history</span><h2>History</h2><div className="history-list">{[...undoStack].reverse().map((item, index) => <button key={undoStack.length - 1 - index} className="history-item" onClick={() => { const count = undoStack.length - (undoStack.length - 1 - index); for (let i = 0; i < count; i++) store.getState().undo(); }}><small>#{undoStack.length - index}</small><span>{item.name}</span></button>)}</div><div className="history-controls"><CommandButton commandId="edit.undo" /><CommandButton commandId="edit.redo" /></div></section>
+       <section className="history-section"><span className="eyebrow">Undo history</span><h2>History</h2><div className="history-list">{[...undoStack].reverse().map((item, index) => <button key={undoStack.length - 1 - index} className="history-item" onClick={() => { const count = undoStack.length - (undoStack.length - 1 - index); for (let i = 0; i < count; i++) store.getState().undo(); }}><small>#{undoStack.length - index}</small><span>{item.name}</span></button>)}</div><div className="history-controls"><CommandButton commandId="edit.undo" /><CommandButton commandId="edit.redo" /></div></section>
+      {document.rooms.length > 0 && <section className="rooms-section"><span className="eyebrow">Areas</span><h2>Rooms</h2><div className="rooms-list">{activeRooms.map((room) => {
+        const geo = roomGeometries.get(room.id);
+        return <div key={room.id} className={`inspector-room ${selectedIds.includes(room.id) ? 'is-selected' : ''}`} onClick={() => select([room.id])}>
+          <strong>{room.name}</strong>
+          <small>{geo ? `${formatArea(geo.area, document.settings.displayUnit)} · ${formatLength(geo.perimeter, document.settings.displayUnit)}` : 'No geometry'}</small>
+          <div className="room-controls">
+            <label>Fill <input type="color" value={room.fill ?? '#506e64'} disabled={!isEntityEditable(document, room.id)} onChange={(event) => { try { store.getState().execute('Update room fill', (draft) => { const r = draft.rooms.find((entry) => entry.id === room.id); if (r) r.fill = event.target.value; }); } catch (error) { reportError(error); } }} /></label>
+            <label>Name <input defaultValue={room.name} maxLength={80} disabled={!isEntityEditable(document, room.id)} onBlur={(event) => { if (event.target.value.trim()) { try { store.getState().execute('Update room name', (draft) => { const r = draft.rooms.find((entry) => entry.id === room.id); if (r) r.name = event.target.value.trim(); }); } catch (error) { reportError(error); } } }} /></label>
+          </div>
+        </div>;
+      })}</div><div className="room-summary"><strong>Total</strong><small>{formatArea(totalArea, document.settings.displayUnit)} · {formatLength(totalPerimeter, document.settings.displayUnit)}</small></div></section>}
       <section className="properties-section"><span className="eyebrow">Selection</span><h2>Properties</h2>
         {!selected && selectedIds.length === 0 && <p className="panel-empty">Select an entity in the plan or from the accessible list below.</p>}
         {selectedIds.length > 1 && <p>{selectedIds.length} entities selected</p>}
@@ -1176,6 +1253,7 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
         {selected && <CommandButton commandId="selection.delete" className="danger-button" />}
       </section>
       <section className="entity-section"><span className="eyebrow">Accessible selection</span><h2>Entities</h2><div className="entity-list">{([
+        ...activeRooms.map((entry) => ({ id: entry.id, label: entry.name })),
         ...activeWalls.map((entry, index) => ({ id: entry.id, label: `Wall ${index + 1}` })),
         ...document.openings.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `${entry.kind === 'door' ? 'Door' : 'Window'} ${index + 1}` })),
         ...document.items.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `${entry.category} ${index + 1}` })),

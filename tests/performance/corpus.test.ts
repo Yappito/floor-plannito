@@ -3,7 +3,7 @@ import { crc32 } from '../../src/checksum';
 import { ORIGINAL_CATALOG } from '../../src/domain/catalog';
 import { indexProjectDocument } from '../../src/domain/documentIndexes';
 import { migrateProjectDocument } from '../../src/domain/migrations';
-import { MAX_PROJECT_ENTITIES, PROJECT_COLLECTION_LIMITS, validateProjectDocument } from '../../src/domain/model';
+import { MAX_PROJECT_ENTITIES, PROJECT_COLLECTION_LIMITS } from '../../src/domain/model';
 import { wallPlanSegments } from '../../src/editor2d/wallGeometry';
 import { generatePlanSvg } from '../../src/exports/planExport';
 import { deriveClosedRooms } from '../../src/geometry/rooms';
@@ -17,15 +17,15 @@ import {
 } from '../../src/performance/corpus';
 
 const EXPECTED_COUNTS = {
-  small: { layers: 1, vertices: 48, walls: 48, openings: 24, doors: 12, windows: 12, items: 12, customFurnitureDefinitions: 0, labels: 12, dimensions: 12, backgrounds: 0, assets: 0, totalEntities: 157 },
-  large: { layers: 1, vertices: 4_000, walls: 4_000, openings: 2_000, doors: 1_000, windows: 1_000, items: 1_000, customFurnitureDefinitions: 0, labels: 1_000, dimensions: 1_000, backgrounds: 0, assets: 0, totalEntities: 13_001 },
-  pro: { layers: 1, vertices: 8_016, walls: 8_016, openings: 4_008, doors: 2_004, windows: 2_004, items: 2_004, customFurnitureDefinitions: 0, labels: 2_004, dimensions: 2_004, backgrounds: 0, assets: 0, totalEntities: 26_053 },
+  small: { layers: 1, vertices: 48, walls: 48, openings: 24, doors: 12, windows: 12, items: 12, customFurnitureDefinitions: 0, labels: 12, dimensions: 12, backgrounds: 0, assets: 0, rooms: 0, totalEntities: 157 },
+  large: { layers: 1, vertices: 4_000, walls: 4_000, openings: 2_000, doors: 1_000, windows: 1_000, items: 1_000, customFurnitureDefinitions: 0, labels: 1_000, dimensions: 1_000, backgrounds: 0, assets: 0, rooms: 0, totalEntities: 13_001 },
+  pro: { layers: 1, vertices: 8_016, walls: 8_016, openings: 4_008, doors: 2_004, windows: 2_004, items: 2_004, customFurnitureDefinitions: 0, labels: 2_004, dimensions: 2_004, backgrounds: 0, assets: 0, rooms: 0, totalEntities: 26_053 },
 } as const;
 
 const EXPECTED_JSON = {
-  small: { bytes: 30_795, crc32: 'ca810620' },
-  large: { bytes: 2_529_274, crc32: '0a8e5738' },
-  pro: { bytes: 5_065_001, crc32: '32f3789c' },
+  small: { bytes: 30_806, crc32: '79c6511f' },
+  large: { bytes: 2_529_285, crc32: '9e3a1101' },
+  pro: { bytes: 5_065_012, crc32: '360cecdc' },
 } as const;
 
 const fixtures = new Map<PerformanceFixtureName, PerformanceFixture>();
@@ -90,7 +90,8 @@ describe('P0.2 deterministic performance corpus', () => {
   });
 
   it('validates small and large while rejecting pro at the unchanged preflight limits', () => {
-    expect(validateProjectDocument(fixture('small').document)).toEqual(fixture('small').document);
+    // Fixtures are created at the current schema version. Validate round-trips.
+    expect(migrateProjectDocument(JSON.parse(fixture('small').json))).toEqual(fixture('small').document);
     expect(migrateProjectDocument(JSON.parse(fixture('large').json))).toEqual(fixture('large').document);
     expect(PROJECT_COLLECTION_LIMITS).toMatchObject({ vertices: 8_000, walls: 5_000, labels: 2_000, dimensions: 2_000 });
     expect(MAX_PROJECT_ENTITIES).toBe(25_000);

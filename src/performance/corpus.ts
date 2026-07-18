@@ -30,6 +30,7 @@ export interface PerformanceCorpusCounts {
   dimensions: number;
   backgrounds: number;
   assets: number;
+  rooms: number;
   totalEntities: number;
 }
 
@@ -79,11 +80,12 @@ function countsFor(document: ProjectDocument): PerformanceCorpusCounts {
     dimensions: document.dimensions.length,
     backgrounds: document.backgrounds.length,
     assets: document.assets.length,
+    rooms: document.rooms.length,
   };
   return {
     ...counts,
     totalEntities: counts.layers + counts.vertices + counts.walls + counts.openings + counts.items
-      + counts.customFurnitureDefinitions + counts.labels + counts.dimensions + counts.backgrounds + counts.assets,
+      + counts.customFurnitureDefinitions + counts.labels + counts.dimensions + counts.backgrounds + counts.assets + counts.rooms,
   };
 }
 
@@ -117,6 +119,7 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     dimensions: [],
     backgrounds: [],
     assets: [],
+    rooms: [],
   };
   const doorOrientations = [
     { hingeSide: 'start' as const, swingSide: 'positive' as const },

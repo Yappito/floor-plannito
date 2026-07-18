@@ -14,6 +14,7 @@ import type {
 import { MAX_PROJECT_ENTITIES, PROJECT_COLLECTION_LIMITS, validateProjectDocument } from '../domain/model';
 import { assertLockedLayerEntitiesUnchanged } from '../domain/entityEditability';
 import { createId } from '../domain/defaults';
+import { reconcileRooms } from '../domain/rooms';
 import { deriveRectangleRoom } from '../geometry/rectangleRoom';
 import type { Vec2 } from '../geometry/vector';
 import type { TopologyMutations } from '../editor2d/topologyEditing';
@@ -77,6 +78,7 @@ export interface DocumentState {
   updateLayer: (id: string, changes: Partial<Omit<Layer, 'id'>>) => void;
   deleteLayer: (id: string) => void;
   updateSettings: (changes: SettingsChanges) => void;
+  reconcileRooms: () => void;
 }
 
 const MAX_HISTORY = 100;
@@ -196,6 +198,7 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
     addWall: (wall, vertices = []) => get().execute('Add wall', (draft) => {
       draft.vertices.push(...vertices);
       draft.walls.push(wall);
+      draft.rooms = reconcileRooms(draft.rooms, draft);
     }),
     addRectangleRoom: (layerId, first, opposite) => {
       const current = get();
@@ -217,6 +220,7 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       current.execute('Add rectangle room', (draft) => {
         draft.vertices.push(...vertices);
         draft.walls.push(...walls);
+        draft.rooms = reconcileRooms(draft.rooms, draft);
       });
       return wallIds;
     },
@@ -225,7 +229,10 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       const layer = current.document.layers.find((entry) => entry.id === current.document.walls.find((w) => w.id === wallId)?.layerId);
       if (layer?.locked) throw new Error('Unlock the layer before editing its entities.');
       const mutations = splitWallComputation(current.document, wallId, point);
-      current.execute('Split wall', (draft) => { applyTopologyMutations(draft, mutations); });
+      current.execute('Split wall', (draft) => {
+        applyTopologyMutations(draft, mutations);
+        draft.rooms = reconcileRooms(draft.rooms, draft);
+      });
     },
     mergeWalls: (wallId1, wallId2) => {
       const current = get();
@@ -236,7 +243,10 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       const layer2 = current.document.layers.find((entry) => entry.id === wall2.layerId);
       if (layer1?.locked || layer2?.locked) throw new Error('Unlock the layer before editing its entities.');
       const mutations = mergeWallsComputation(current.document, wallId1, wallId2);
-      current.execute('Merge walls', (draft) => { applyTopologyMutations(draft, mutations); });
+      current.execute('Merge walls', (draft) => {
+        applyTopologyMutations(draft, mutations);
+        draft.rooms = reconcileRooms(draft.rooms, draft);
+      });
     },
     moveWholeWall: (wallId, delta) => {
       const current = get();
@@ -267,6 +277,7 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       draft.walls = draft.walls.filter((entry) => entry.id !== id);
       draft.openings = draft.openings.filter((opening) => opening.wallId !== id);
       removeOrphanVertices(draft, [wall.startVertexId, wall.endVertexId]);
+      draft.rooms = reconcileRooms(draft.rooms, draft);
     }),
     addOpening: (opening) => get().execute('Add opening', (draft) => { draft.openings.push(opening); }),
     updateOpening: (id, changes) => get().execute('Update opening', (draft) => {
@@ -337,6 +348,9 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       if (changes.displayUnit !== undefined) draft.settings.displayUnit = changes.displayUnit;
       if (changes.grid) Object.assign(draft.settings.grid, changes.grid);
       if (changes.snap) Object.assign(draft.settings.snap, changes.snap);
+    }),
+    reconcileRooms: () => get().execute('Reconcile rooms', (draft) => {
+      draft.rooms = reconcileRooms(draft.rooms, draft);
     }),
     });
   });

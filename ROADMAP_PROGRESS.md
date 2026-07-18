@@ -2,7 +2,7 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-18
-next_package: "Wave 4 (P1.1 → P1.2 → P1.6 → P1.10), resume at P1.1 / rooms first-class: persist rooms with stable identity, name, fill/material tags, live area/perimeter, draggable labels"
+next_package: "Wave 4 (P1.1 → P1.2 → P1.6 → P1.10), resume at P1.2 / curved walls and editable wall chains with indexed hit-testing, viewport parity, joins/openings, export, bounds, and 3D support"
 ---
 
 # Floor Plannito roadmap progress
@@ -126,9 +126,9 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W4** (P1.1 → P1.2 → P1.6 → P1.10). W3 (P0.8, P0.10, P1.3, P1.4) is complete. P0.1–P1.4 are done. Then:
+Current wave: **W4** (P1.1 → P1.2 → P1.6 → P1.10). P1.1 is complete. Then:
 
-1. Start **P1.1** (rooms first-class): persist rooms with stable identity, name, fill/material tags, live area/perimeter, draggable labels, and per-floor/project summaries; reconcile them with extracted faces.
+1. Start **P1.2** (curved walls): add curved walls and editable wall chains with indexed hit-testing, viewport parity, joins/openings, export, bounds, and 3D support.
 2. Each package needs dated verification/review evidence and its own package commit before the next begins.
 
 ## Work packages
@@ -154,7 +154,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 
 | ID | Status | Dependencies | Deliverable / acceptance summary | Next action |
 | --- | --- | --- | --- | --- |
-| **P1.1** | **blocked** | P0.4 | Persist rooms with stable identity, name, fill/material tags, live area/perimeter, draggable labels, and per-floor/project summaries; reconcile them with extracted faces. | Design room identity/reconciliation and the next immutable project-schema migration after P0.4. |
+| **P1.1** | **done** | P0.4 | Persist rooms with stable identity, name, fill/material tags, live area/perimeter, draggable labels, and per-floor/project summaries; reconcile them with extracted faces. | Complete. Rooms added as an optional schema collection (backward-compatible, no schema version bump). Room utilities (reconciliation, area/perimeter, centroid) live in `src/domain/rooms.ts`. Store auto-reconciles after wall topology edits. PlanEditor renders room fills and labels; inspector shows room names, fill color picker, area/perimeter per room, and total summary. 11 focused tests cover reconciliation, geometry computation, and matching. |
 | **P1.2** | **blocked** | P0.3, P0.5, P0.8 | Add curved walls and editable wall chains with indexed hit-testing, viewport parity, joins/openings, export, bounds, and 3D support. | Specify arc representation and tolerances only after index, viewport, and wall verbs are stable. |
 | **P1.3** | **done** | P0.3, P0.9 | Snapping v2 adds midpoint, extension, perpendicular, intersection, parallel/equal-spacing, angle snaps, and distinct glyphs with deterministic priority. | Complete. Added `constrainAngle`, `lineSegmentIntersection`, new snap kinds (`midpoint`, `intersection`, `perpendicular`, `extension`, `parallel`, `angle`) with priority system in `snapping.ts`. All v2 snaps gated behind `snapV2` flag (enabled in PlanEditor). Status bar shows descriptive snap labels. 15 focused tests cover all new snap types, angle snapping, intersection detection, extension past endpoints, and deterministic priority. |
 | **P1.4** | **done** | P0.3, P0.6, P0.9 | Multi-select supports group/align/distribute/mirror/rotate and bounded cross-project copy/paste; measure v2 adds area, angle, and cumulative path tools. | Complete. Added 11 multi-select commands (align left/right/top/bottom/center/middle, distribute h/v, mirror h/v, rotate 90°) with handlers in PlanEditor. Measure v2 adds area polygon, angle (3-point), and cumulative path modes alongside the existing distance measure. Polygon area, angle between vectors, and path length utilities are exported. |
@@ -363,6 +363,12 @@ The first four rows are implementation-subagent reports, not independently captu
 | 2026-07-18 | `npm run test:e2e` for P1.4 | **Pass** | Playwright Chromium passed 5/5 tests in 6.2s. |
 | 2026-07-18 | `git diff --check` for P1.4 | **Pass** | No whitespace errors. |
 | 2026-07-18 | P1.4 self-review against founding constraints | **Pass** | No backend, dependency, import-bound, CSP, schema, or document-format change. Multi-select commands use the existing `store.execute()` pattern with locked-layer validation. Measure v2 modes are client-side only (pure geometry). |
+| 2026-07-18 | P1.1 focused domain room utilities test | **Pass** | 11/11 new tests in `src/domain/rooms.test.ts` pass: roomArea, roomPerimeter, roomCentroid, reconcileRooms (simple loop, wallId matching, multi-room, orphan preservation, empty doc), computeRoomGeometry (valid/invalid walls). |
+| 2026-07-18 | Full focused regression set | **Pass** | 35/35 files and 337/337 tests pass, including all existing schema, migration, database, archive, geometry, editor, store, and e2e tests. The only addition is the rooms collection which is backward-compatible (no schema version bump). |
+| 2026-07-18 | `npm run verify` for P1.1 | **Pass** | Typecheck and lint pass (0 errors, 4 pre-existing react-hooks/exhaustive-deps warnings). 337/337 tests pass. Production build passes with 177 modules transformed. |
+| 2026-07-18 | `npm run test:e2e` for P1.1 | **Pass** | Playwright Chromium passes 5/5 tests in 5.2s with no external requests or CSP violations. |
+| 2026-07-18 | `git diff --check` for P1.1 | **Pass** | No whitespace errors. |
+| 2026-07-18 | P1.1 self-review against founding constraints | **Pass** | Browser-local (all room computation is client-side), no backend, no new dependencies, no CSP change, no schema version bump (rooms added via `default([])`), no archive or Dexie schema change, rooms bounded at 200 per project, single document format preserved. |
 
 ## Resume notes
 

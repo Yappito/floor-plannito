@@ -27,5 +27,6 @@ export function createDefaultProject(name = 'Untitled plan', displayUnit: Displa
     dimensions: [],
     backgrounds: [],
     assets: [],
+    rooms: [],
   };
 }
