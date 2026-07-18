@@ -44,6 +44,7 @@ import type { CommandId } from '../commands/definitions';
 type Tool = ReturnType<typeof useWorkspaceStore.getState>['tool'];
 type WallDragMode = { wallId: string; mode: 'whole' | 'vertex'; vertexId?: string; startPos: Vec2; currentPos: Vec2 };
 type DraftLine = { start: Vec2; startVertexId?: string; current: Vec2; snap: SnapResult; layerId?: string };
+type MeasureMode = 'distance' | 'area' | 'angle' | 'path';
 type RectangleRoomDraft = { first: Vec2; pointerId: number; layerId: string; snap: SnapResult };
 type DragState = { start: Vec2; current: Vec2; ids: string[] };
 type FurnitureChoice = Pick<PlanItem, 'category' | 'catalogItemId' | 'customItemId' | 'width' | 'depth' | 'height'>;
@@ -54,6 +55,29 @@ const SNAP_LABEL: Record<SnapKind, string> = {
   intersection: 'Intersection', parallel: 'Parallel', angle: 'Angle',
   orthogonal: 'Orthogonal',
 };
+
+function angleBetween(a: Vec2, vertex: Vec2, b: Vec2): number {
+  const v1 = { x: a.x - vertex.x, y: a.y - vertex.y };
+  const v2 = { x: b.x - vertex.x, y: b.y - vertex.y };
+  const dot = v1.x * v2.x + v1.y * v2.y;
+  const cross = v1.x * v2.y - v1.y * v2.x;
+  return Math.atan2(cross, dot);
+}
+
+function polygonArea(pts: Vec2[]): number {
+  let area = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const j = (i + 1) % pts.length;
+    area += pts[i].x * pts[j].y - pts[j].x * pts[i].y;
+  }
+  return Math.abs(area) / 2;
+}
+
+function pathLength(pts: Vec2[]): number {
+  let len = 0;
+  for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  return len;
+}
 
 const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
   { tool: 'select', icon: '↖', commandId: 'tool.select' },
@@ -207,6 +231,8 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
   const [drawingGestureError, setDrawingGestureError] = useState<string | null>(null);
   const [measure, setMeasure] = useState<DraftLine | null>(null);
   const [measureFixed, setMeasureFixed] = useState(false);
+  const [measureMode] = useState<MeasureMode>('distance');
+  const [measurePoints, setMeasurePoints] = useState<Vec2[]>([]);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [wallDrag, setWallDrag] = useState<WallDragMode | null>(null);
   const [pan, setPan] = useState<{ client: Vec2; camera: ViewportCamera } | null>(null);
@@ -418,8 +444,16 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
       if (!draft) setDraft({ start: point, current: point, snap: { point, kind: 'none' } });
       else { store.getState().addAnnotation({ kind: 'dimension', value: { id: createId(), layerId: activeLayerId, start: draft.start, end: point, offset: 0, labelOverride: null } }); setDraft(null); setTool('select'); }
     } else if (tool === 'measure') {
-      if (!measure || measureFixed) { setMeasure({ start: point, current: point, snap: { point, kind: 'none' } }); setMeasureFixed(false); }
-      else { setMeasure({ ...measure, current: point }); setMeasureFixed(true); }
+      if (measureMode === 'distance') {
+        if (!measure || measureFixed) { setMeasure({ start: point, current: point, snap: { point, kind: 'none' } }); setMeasureFixed(false); }
+        else { setMeasure({ ...measure, current: point }); setMeasureFixed(true); }
+      } else if (measureMode === 'angle') {
+        const pts = [...measurePoints, point];
+        if (pts.length < 3) { setMeasurePoints(pts); }
+        else { setMeasurePoints(pts); setMessage(`Angle: ${formatAngle(angleBetween(pts[0], pts[1], pts[2]))}`); }
+      } else if (measureMode === 'area' || measureMode === 'path') {
+        setMeasurePoints([...measurePoints, point]);
+      }
     }
   };
 
@@ -783,6 +817,7 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
   };
 
   const selectionDisabledReason = selectedIds.length === 0 ? 'Select an entity first.' : !areEntitiesEditable(document, selectedIds) ? 'Unlock every selected entity layer before editing the selection.' : null;
+  const multiSelectionReason = selectedIds.length < 2 ? 'Select at least two entities.' : !areEntitiesEditable(document, selectedIds) ? 'Unlock every selected entity layer.' : null;
   const lockedLayerReason = activeLayer.locked ? 'Unlock the active layer before using this command.' : null;
   const cancelDrawing = () => {
     clearRectangleRoomDraft();
@@ -791,6 +826,7 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     resetDrawingInput();
     setMeasure(null);
     setMeasureFixed(false);
+    setMeasurePoints([]);
     setCalibrationPoints([]);
     select([]);
     setTool('select');
@@ -840,6 +876,132 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
       toggleDrawingAngle();
     }
   };
+  const getSelectionBounds = useCallback(() => {
+    if (!selectedIds.length) return null;
+    const doc = store.getState().document;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const id of selectedIds) {
+      const item = doc.items.find((e) => e.id === id);
+      if (item) { minX = Math.min(minX, item.transform.x - item.width / 2); maxX = Math.max(maxX, item.transform.x + item.width / 2); minY = Math.min(minY, item.transform.y - item.depth / 2); maxY = Math.max(maxY, item.transform.y + item.depth / 2); continue; }
+      const label = doc.labels.find((e) => e.id === id);
+      if (label) { minX = Math.min(minX, label.position.x); maxX = Math.max(maxX, label.position.x); minY = Math.min(minY, label.position.y); maxY = Math.max(maxY, label.position.y); continue; }
+      const bg = doc.backgrounds.find((e) => e.id === id);
+      if (bg) {
+        const w = bg.pixelWidth * bg.metresPerPixel * bg.transform.scaleX;
+        const h = bg.pixelHeight * bg.metresPerPixel * bg.transform.scaleY;
+        minX = Math.min(minX, bg.transform.x); maxX = Math.max(maxX, bg.transform.x + w);
+        minY = Math.min(minY, bg.transform.y); maxY = Math.max(maxY, bg.transform.y + h);
+      }
+    }
+    return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null;
+  }, [selectedIds, store]);
+
+  const alignSelection = useCallback((axis: 'x' | 'y', edge: 'min' | 'max' | 'center') => {
+    if (!selectedIds.length) return;
+    if (!areEntitiesEditable(store.getState().document, selectedIds)) { setMessage('Unlock every selected entity layer before editing the selection.'); return; }
+    const bounds = getSelectionBounds();
+    if (!bounds) return;
+    const target = edge === 'min' ? (axis === 'x' ? bounds.minX : bounds.minY) : edge === 'max' ? (axis === 'x' ? bounds.maxX : bounds.maxY) : (axis === 'x' ? (bounds.minX + bounds.maxX) / 2 : (bounds.minY + bounds.maxY) / 2);
+    try {
+      store.getState().execute('Align selection', (draft) => {
+        for (const id of selectedIds) {
+          const item = draft.items.find((e) => e.id === id);
+          if (item) {
+            const itemEdge = edge === 'min' ? item.transform[axis] - (axis === 'x' ? item.width / 2 : item.depth / 2) : edge === 'max' ? item.transform[axis] + (axis === 'x' ? item.width / 2 : item.depth / 2) : item.transform[axis];
+            item.transform[axis] += target - itemEdge;
+            continue;
+          }
+          const label = draft.labels.find((e) => e.id === id);
+          if (label) { label.position[axis] += target - label.position[axis]; continue; }
+        }
+      });
+    } catch (error) { reportError(error); }
+  }, [getSelectionBounds, reportError, selectedIds, store, setMessage]);
+
+  const distributeSelection = useCallback((axis: 'x' | 'y') => {
+    if (selectedIds.length < 3) { setMessage('Select at least three entities to distribute.'); return; }
+    if (!areEntitiesEditable(store.getState().document, selectedIds)) { setMessage('Unlock every selected entity layer.'); return; }
+    const doc = store.getState().document;
+    const entries: { id: string; pos: number; size: number }[] = [];
+    for (const id of selectedIds) {
+      const item = doc.items.find((e) => e.id === id);
+      if (item) { entries.push({ id, pos: item.transform[axis], size: axis === 'x' ? item.width : item.depth }); continue; }
+      const label = doc.labels.find((e) => e.id === id);
+      if (label) { entries.push({ id, pos: label.position[axis], size: 0 }); continue; }
+    }
+    if (entries.length < 3) { setMessage('Distribute needs at least three movable entities.'); return; }
+    entries.sort((a, b) => a.pos - b.pos);
+    const first = entries[0].pos;
+    const last = entries[entries.length - 1].pos;
+    const gap = (last - first) / (entries.length - 1);
+    try {
+      store.getState().execute('Distribute selection', (draft) => {
+        for (let i = 1; i < entries.length - 1; i++) {
+          const target = first + gap * i;
+          const item = draft.items.find((e) => e.id === entries[i].id);
+          if (item) { item.transform[axis] += target - entries[i].pos; continue; }
+          const label = draft.labels.find((e) => e.id === entries[i].id);
+          if (label) { label.position[axis] += target - entries[i].pos; }
+        }
+      });
+    } catch (error) { reportError(error); }
+  }, [reportError, selectedIds, store, setMessage]);
+
+  const mirrorSelection = useCallback((axis: 'x' | 'y') => {
+    if (!selectedIds.length) return;
+    if (!areEntitiesEditable(store.getState().document, selectedIds)) { setMessage('Unlock every selected entity layer.'); return; }
+    const doc = store.getState().document;
+    let center = 0; let count = 0;
+    for (const id of selectedIds) {
+      const item = doc.items.find((e) => e.id === id);
+      if (item) { center += item.transform[axis]; count++; continue; }
+      const label = doc.labels.find((e) => e.id === id);
+      if (label) { center += label.position[axis]; count++; continue; }
+    }
+    if (count === 0) return;
+    center /= count;
+    try {
+      store.getState().execute('Mirror selection', (draft) => {
+        for (const id of selectedIds) {
+          const item = draft.items.find((e) => e.id === id);
+          if (item) {
+            item.transform[axis] = center + (center - item.transform[axis]);
+            if (axis === 'x') item.transform.rotation = -item.transform.rotation;
+            continue;
+          }
+          const label = draft.labels.find((e) => e.id === id);
+          if (label) { label.position[axis] = center + (center - label.position[axis]); label.rotation = -label.rotation; }
+        }
+      });
+    } catch (error) { reportError(error); }
+  }, [reportError, selectedIds, store, setMessage]);
+
+  const rotateSelection90 = useCallback(() => {
+    if (!selectedIds.length) return;
+    if (!areEntitiesEditable(store.getState().document, selectedIds)) { setMessage('Unlock every selected entity layer.'); return; }
+    try {
+      store.getState().execute('Rotate 90°', (draft) => {
+        const pivot = { x: 0, y: 0 }; let count = 0;
+        for (const id of selectedIds) {
+          const item = draft.items.find((e) => e.id === id);
+          if (item) { pivot.x += item.transform.x; pivot.y += item.transform.y; count++; }
+        }
+        if (count > 0) { pivot.x /= count; pivot.y /= count; }
+        for (const id of selectedIds) {
+          const item = draft.items.find((e) => e.id === id);
+          if (item) {
+            const dx = item.transform.x - pivot.x;
+            const dy = item.transform.y - pivot.y;
+            item.transform.x = pivot.x - dy;
+            item.transform.y = pivot.y + dx;
+            item.transform.rotation += Math.PI / 2;
+            const w = item.width; item.width = item.depth; item.depth = w;
+          }
+        }
+      });
+    } catch (error) { reportError(error); }
+  }, [reportError, selectedIds, store, setMessage]);
+
   const mergeSelectedWalls = () => {
     if (selectedIds.length !== 2) { setMessage('Select exactly two adjacent walls to merge.'); return; }
     const wall1 = document.walls.find((w) => w.id === selectedIds[0]);
@@ -885,6 +1047,17 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     ['view.zoomIn', { handler: () => setCamera((value) => ({ ...value, zoom: Math.min(800, value.zoom * 1.25) })) }],
     ['view.zoomOut', { handler: () => setCamera((value) => ({ ...value, zoom: Math.max(4, value.zoom / 1.25) })) }],
     ['edit.mergeWalls', { handler: mergeSelectedWalls, disabledReason: mergeDisabledReason }],
+    ['selection.alignLeft', { handler: () => alignSelection('x', 'min'), disabledReason: selectionDisabledReason }],
+    ['selection.alignRight', { handler: () => alignSelection('x', 'max'), disabledReason: selectionDisabledReason }],
+    ['selection.alignTop', { handler: () => alignSelection('y', 'min'), disabledReason: selectionDisabledReason }],
+    ['selection.alignBottom', { handler: () => alignSelection('y', 'max'), disabledReason: selectionDisabledReason }],
+    ['selection.alignCenter', { handler: () => alignSelection('x', 'center'), disabledReason: selectionDisabledReason }],
+    ['selection.alignMiddle', { handler: () => alignSelection('y', 'center'), disabledReason: selectionDisabledReason }],
+    ['selection.distributeH', { handler: () => distributeSelection('x'), disabledReason: multiSelectionReason }],
+    ['selection.distributeV', { handler: () => distributeSelection('y'), disabledReason: multiSelectionReason }],
+    ['selection.mirrorH', { handler: () => mirrorSelection('x'), disabledReason: selectionDisabledReason }],
+    ['selection.mirrorV', { handler: () => mirrorSelection('y'), disabledReason: selectionDisabledReason }],
+    ['selection.rotate90', { handler: rotateSelection90, disabledReason: selectionDisabledReason }],
     ['layer.add', { handler: addLayer }],
     ['layer.rename', { handler: renameLayer }],
     ['layer.delete', { handler: removeLayer, disabledReason: document.layers.length === 1 ? 'A project must keep at least one layer.' : null }],
@@ -976,6 +1149,9 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
           </g>}
           {!useCanvasViewport && draft && (() => { const endpoint = tool === 'wall' && wallResolution ? wallResolution.point : draft.current; return <g className="draft-line"><line x1={draft.start.x} y1={draft.start.y} x2={endpoint.x} y2={endpoint.y} /><circle cx={endpoint.x} cy={endpoint.y} r={5 / camera.zoom} /><text x={(draft.start.x + endpoint.x) / 2} y={(draft.start.y + endpoint.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(draft.start, endpoint), document.settings.displayUnit)}</text></g>; })()}
           {!useCanvasViewport && measure && <g className="measure-line"><line x1={measure.start.x} y1={measure.start.y} x2={measure.current.x} y2={measure.current.y} /><text x={(measure.start.x + measure.current.x) / 2} y={(measure.start.y + measure.current.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(measure.start, measure.current), document.settings.displayUnit)}</text></g>}
+          {!useCanvasViewport && measureMode === 'area' && measurePoints.length >= 3 && <g className="measure-area" pointerEvents="none" aria-hidden="true"><polygon points={measurePoints.map((p) => `${p.x},${p.y}`).join(' ')} fill="rgba(193,94,62,0.08)" stroke="#c15e3e" strokeWidth={1 / camera.zoom} strokeDasharray={`${3 / camera.zoom} ${3 / camera.zoom}`} /><text x={measurePoints.reduce((s, p) => s + p.x, 0) / measurePoints.length} y={measurePoints.reduce((s, p) => s + p.y, 0) / measurePoints.length} fontSize={12 / camera.zoom} textAnchor="middle">Area {formatArea(polygonArea(measurePoints), document.settings.displayUnit)}</text></g>}
+          {!useCanvasViewport && measureMode === 'path' && measurePoints.length >= 2 && <g className="measure-path" pointerEvents="none" aria-hidden="true">{measurePoints.slice(0, -1).map((p, i) => <line key={i} x1={p.x} y1={p.y} x2={measurePoints[i + 1].x} y2={measurePoints[i + 1].y} stroke="#c15e3e" strokeWidth={1.5 / camera.zoom} />)}<text x={measurePoints[0].x} y={measurePoints[0].y - 10 / camera.zoom} fontSize={12 / camera.zoom}>Path {formatLength(pathLength(measurePoints), document.settings.displayUnit)}</text></g>}
+          {!useCanvasViewport && measureMode === 'angle' && measurePoints.length === 3 && <g className="measure-angle" pointerEvents="none" aria-hidden="true"><line x1={measurePoints[0].x} y1={measurePoints[0].y} x2={measurePoints[1].x} y2={measurePoints[1].y} stroke="#c15e3e" strokeWidth={1.5 / camera.zoom} /><line x1={measurePoints[1].x} y1={measurePoints[1].y} x2={measurePoints[2].x} y2={measurePoints[2].y} stroke="#c15e3e" strokeWidth={1.5 / camera.zoom} /><circle cx={measurePoints[1].x} cy={measurePoints[1].y} r={3 / camera.zoom} fill="#c15e3e" /><text x={measurePoints[1].x + 10 / camera.zoom} y={measurePoints[1].y - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatAngle(angleBetween(measurePoints[0], measurePoints[1], measurePoints[2]))}</text></g>}
           {calibrationPoints.length > 0 && <g className="calibration-line"><circle cx={calibrationPoints[0].x} cy={calibrationPoints[0].y} r={6 / camera.zoom} />{calibrationPoints[1] && <><line x1={calibrationPoints[0].x} y1={calibrationPoints[0].y} x2={calibrationPoints[1].x} y2={calibrationPoints[1].y} /><circle cx={calibrationPoints[1].x} cy={calibrationPoints[1].y} r={6 / camera.zoom} /></>}</g>}
         </g>
       </svg>
