@@ -1,4 +1,5 @@
 import type { ProjectDocument } from '../domain/model';
+import { extractRooms } from './faceExtraction';
 import type { Vec2 } from './vector';
 
 export interface DerivedRoom {
@@ -7,52 +8,15 @@ export interface DerivedRoom {
   points: Vec2[];
 }
 
+/**
+ * Derive the closed rooms on a layer. Delegates to deterministic planar face
+ * extraction (`extractRooms`) which supports shared, branched, intersecting,
+ * and nested wall networks via a DCEL subdivision. Simple isolated closed
+ * loops continue to produce exactly one room each, preserving parity with the
+ * earlier degree-two walk for the P0.2 corpus and existing callers.
+ */
 export function deriveClosedRooms(document: Pick<ProjectDocument, 'vertices' | 'walls'>, layerId: string): DerivedRoom[] {
-  const vertices = new Map(document.vertices.filter((vertex) => vertex.layerId === layerId).map((vertex) => [vertex.id, vertex]));
-  const walls = document.walls.filter((wall) => wall.layerId === layerId && vertices.has(wall.startVertexId) && vertices.has(wall.endVertexId));
-  const adjacency = new Map<string, { vertexId: string; wallId: string }[]>();
-  for (const wall of walls) {
-    adjacency.set(wall.startVertexId, [...(adjacency.get(wall.startVertexId) ?? []), { vertexId: wall.endVertexId, wallId: wall.id }]);
-    adjacency.set(wall.endVertexId, [...(adjacency.get(wall.endVertexId) ?? []), { vertexId: wall.startVertexId, wallId: wall.id }]);
-  }
-
-  const rooms: DerivedRoom[] = [];
-  const visited = new Set<string>();
-  for (const wall of walls) {
-    if (visited.has(wall.id)) continue;
-    const componentWalls: string[] = [];
-    const componentVertices = new Set<string>();
-    const pending = [wall.startVertexId];
-    while (pending.length) {
-      const vertexId = pending.pop()!;
-      if (componentVertices.has(vertexId)) continue;
-      componentVertices.add(vertexId);
-      for (const edge of adjacency.get(vertexId) ?? []) {
-        componentWalls.push(edge.wallId);
-        pending.push(edge.vertexId);
-      }
-    }
-    const uniqueWalls = [...new Set(componentWalls)];
-    uniqueWalls.forEach((id) => visited.add(id));
-    if (componentVertices.size < 3 || uniqueWalls.length !== componentVertices.size || [...componentVertices].some((id) => adjacency.get(id)?.length !== 2)) continue;
-
-    const firstVertex = wall.startVertexId;
-    const points: Vec2[] = [];
-    const wallIds: string[] = [];
-    let current = firstVertex;
-    let previousWall: string | null = null;
-    do {
-      const vertex = vertices.get(current)!;
-      points.push({ x: vertex.x, y: vertex.y });
-      const next = adjacency.get(current)!.find((edge) => edge.wallId !== previousWall);
-      if (!next) break;
-      wallIds.push(next.wallId);
-      previousWall = next.wallId;
-      current = next.vertexId;
-    } while (current !== firstVertex && wallIds.length <= uniqueWalls.length);
-    if (current === firstVertex && wallIds.length === uniqueWalls.length && Math.abs(polygonArea(points)) > 1e-8) rooms.push({ layerId, wallIds, points });
-  }
-  return rooms;
+  return extractRooms(document, layerId);
 }
 
 export function pointInPolygon(point: Vec2, polygon: readonly Vec2[]): boolean {
@@ -63,13 +27,6 @@ export function pointInPolygon(point: Vec2, polygon: readonly Vec2[]): boolean {
     if ((a.y > point.y) !== (b.y > point.y) && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
   }
   return inside;
-}
-
-function polygonArea(points: readonly Vec2[]): number {
-  return points.reduce((area, point, index) => {
-    const next = points[(index + 1) % points.length];
-    return area + point.x * next.y - next.x * point.y;
-  }, 0) / 2;
 }
 
 function segmentIntersectionParameter(from: Vec2, to: Vec2, a: Vec2, b: Vec2): number | null {
