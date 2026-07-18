@@ -11,8 +11,11 @@ import type {
   Vertex,
   Wall,
 } from '../domain/model';
-import { validateProjectDocument } from '../domain/model';
+import { MAX_PROJECT_ENTITIES, PROJECT_COLLECTION_LIMITS, validateProjectDocument } from '../domain/model';
 import { assertLockedLayerEntitiesUnchanged } from '../domain/entityEditability';
+import { createId } from '../domain/defaults';
+import { deriveRectangleRoom } from '../geometry/rectangleRoom';
+import type { Vec2 } from '../geometry/vector';
 
 enablePatches();
 
@@ -49,6 +52,7 @@ export interface DocumentState {
   markSaved: (persistedRevision: number) => void;
   markSaveError: (error: unknown, conflict?: boolean) => void;
   addWall: (wall: Wall, vertices?: Vertex[]) => void;
+  addRectangleRoom: (layerId: string, first: Vec2, opposite: Vec2) => [string, string, string, string];
   updateWall: (id: string, changes: Partial<Omit<Wall, 'id'>>) => void;
   deleteWall: (id: string) => void;
   addOpening: (opening: Opening) => void;
@@ -79,6 +83,19 @@ function removeOrphanVertices(document: Draft<ProjectDocument>, candidates: read
   const used = new Set(document.walls.flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
   const candidateSet = new Set(candidates);
   document.vertices = document.vertices.filter((vertex) => !candidateSet.has(vertex.id) || used.has(vertex.id));
+}
+
+function assertRectangleRoomCapacity(document: ProjectDocument): void {
+  if (document.vertices.length + 4 > PROJECT_COLLECTION_LIMITS.vertices) {
+    throw new Error(`Project collection exceeds the ${PROJECT_COLLECTION_LIMITS.vertices.toLocaleString('en-US')} vertices limit.`);
+  }
+  if (document.walls.length + 4 > PROJECT_COLLECTION_LIMITS.walls) {
+    throw new Error(`Project collection exceeds the ${PROJECT_COLLECTION_LIMITS.walls.toLocaleString('en-US')} walls limit.`);
+  }
+  const totalEntities = Object.keys(PROJECT_COLLECTION_LIMITS).reduce((total, key) => total + document[key as keyof typeof PROJECT_COLLECTION_LIMITS].length, 0);
+  if (totalEntities + 8 > MAX_PROJECT_ENTITIES) {
+    throw new Error(`Project exceeds the ${MAX_PROJECT_ENTITIES.toLocaleString('en-US')} total entity limit.`);
+  }
 }
 
 export function createDocumentStore(document: ProjectDocument, persistedRevision = 0): StoreApi<DocumentState> {
@@ -140,6 +157,29 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       draft.vertices.push(...vertices);
       draft.walls.push(wall);
     }),
+    addRectangleRoom: (layerId, first, opposite) => {
+      const current = get();
+      const layer = current.document.layers.find((entry) => entry.id === layerId);
+      if (!layer) throw new Error(`Layer not found: ${layerId}`);
+      if (layer.locked) throw new Error('Unlock the layer before editing its entities.');
+      const geometry = deriveRectangleRoom(first, opposite);
+      assertRectangleRoomCapacity(current.document);
+      const vertices = geometry.corners.map((corner) => ({ id: createId(), layerId, ...corner })) as [Vertex, Vertex, Vertex, Vertex];
+      const wallIds: [string, string, string, string] = [createId(), createId(), createId(), createId()];
+      const walls = wallIds.map((id, index): Wall => ({
+        id,
+        layerId,
+        startVertexId: vertices[index].id,
+        endVertexId: vertices[(index + 1) % vertices.length].id,
+        thickness: 0.2,
+        height: layer.height,
+      }));
+      current.execute('Add rectangle room', (draft) => {
+        draft.vertices.push(...vertices);
+        draft.walls.push(...walls);
+      });
+      return wallIds;
+    },
     updateWall: (id, changes) => get().execute('Update wall', (draft) => {
       const wall = draft.walls.find((entry) => entry.id === id);
       if (!wall) throw new Error(`Wall not found: ${id}`);

@@ -8,7 +8,8 @@ import { furnitureName } from '../domain/furniture';
 import { indexProjectDocument } from '../domain/documentIndexes';
 import type { CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Vertex, Wall } from '../domain/model';
 import { doorPlanGeometry } from '../geometry/doors';
-import { formatLength, parseLength } from '../geometry/units';
+import { deriveRectangleRoom } from '../geometry/rectangleRoom';
+import { formatArea, formatLength, parseLength } from '../geometry/units';
 import { closestPointOnSegment, distance, normalize, type Vec2 } from '../geometry/vector';
 import { planToSource } from '../geometry/transforms';
 import { validateOpeningIntervals } from '../geometry/walls';
@@ -28,12 +29,14 @@ import type { CommandId } from '../commands/definitions';
 
 type Tool = ReturnType<typeof useWorkspaceStore.getState>['tool'];
 type DraftLine = { start: Vec2; startVertexId?: string; current: Vec2; snap: SnapResult };
+type RectangleRoomDraft = { first: Vec2; opposite: Vec2; pointerId: number; layerId: string; snapKind: SnapResult['kind'] };
 type DragState = { start: Vec2; current: Vec2; ids: string[] };
 type FurnitureChoice = Pick<PlanItem, 'category' | 'catalogItemId' | 'customItemId' | 'width' | 'depth' | 'height'>;
 
 const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
   { tool: 'select', icon: '↖', commandId: 'tool.select' },
   { tool: 'wall', icon: '╱', commandId: 'tool.wall' },
+  { tool: 'rectangle-room', icon: '▭', commandId: 'tool.rectangle-room' },
   { tool: 'door', icon: '◔', commandId: 'tool.door' },
   { tool: 'window', icon: '═', commandId: 'tool.window' },
   { tool: 'item', icon: '▣', commandId: 'tool.furniture' },
@@ -41,7 +44,7 @@ const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
   { tool: 'label', icon: 'T', commandId: 'tool.label' },
   { tool: 'measure', icon: '⌁', commandId: 'tool.measure' },
 ];
-const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'door', 'window', 'item', 'dimension', 'label', 'calibrate']);
+const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'dimension', 'label', 'calibrate']);
 
 function RailCommandButton({ commandId, icon, active, dataTour }: { commandId: CommandId; icon: string; active?: boolean; dataTour?: string }) {
   const command = useCommand(commandId);
@@ -130,6 +133,7 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
   const [camera, setCamera] = useState<ViewportCamera>({ x: 400, y: 280, zoom: 50 });
   const [viewport, setViewport] = useState({ width: 800, height: 600 });
   const [draft, setDraft] = useState<DraftLine | null>(null);
+  const [rectangleRoomDraft, setRectangleRoomDraft] = useState<RectangleRoomDraft | null>(null);
   const [measure, setMeasure] = useState<DraftLine | null>(null);
   const [measureFixed, setMeasureFixed] = useState(false);
   const [drag, setDrag] = useState<DragState | null>(null);
@@ -148,10 +152,28 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
   const assets = useAssetUrls(db, document);
   const urls = assets.urls;
   const indexes = useMemo(() => indexProjectDocument(document), [document]);
+  const releaseRectangleRoomPointer = useCallback((pointerId: number) => {
+    const svg = svgRef.current;
+    if (svg?.hasPointerCapture(pointerId)) svg.releasePointerCapture(pointerId);
+  }, []);
+  const clearRectangleRoomDraft = useCallback(() => {
+    setRectangleRoomDraft((current) => {
+      if (current) releaseRectangleRoomPointer(current.pointerId);
+      return null;
+    });
+  }, [releaseRectangleRoomPointer]);
 
   useEffect(() => {
     if (!useWorkspaceStore.getState().activeLayerId || !document.layers.some((layer) => layer.id === useWorkspaceStore.getState().activeLayerId)) setActiveLayer(document.layers[0].id);
   }, [document.layers, setActiveLayer]);
+
+  useEffect(() => {
+    clearRectangleRoomDraft();
+  }, [activeLayerId, clearRectangleRoomDraft]);
+
+  useEffect(() => {
+    if (tool !== 'rectangle-room') clearRectangleRoomDraft();
+  }, [clearRectangleRoomDraft, tool]);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -180,6 +202,11 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     snapVertices: document.settings.snap.enabled && document.settings.snap.vertices,
     snapWalls: document.settings.snap.enabled && document.settings.snap.walls,
   }), [activeVertices, camera.zoom, document.settings, wallSnapEntries]);
+  const rectangleRoomPreview = useMemo(() => {
+    if (!rectangleRoomDraft) return null;
+    try { return deriveRectangleRoom(rectangleRoomDraft.first, rectangleRoomDraft.opposite); }
+    catch { return null; }
+  }, [rectangleRoomDraft]);
 
   const reportError = (error: unknown) => setMessage(error instanceof Error ? error.message : 'The edit could not be completed.');
   const reportLockedLayer = () => setMessage('Unlock the layer before editing its entities.');
@@ -385,6 +412,7 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
   };
 
   const svgPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (rectangleRoomDraft && event.pointerId !== rectangleRoomDraft.pointerId) return;
     const point = worldPoint(event.clientX, event.clientY);
     if (event.button === 1 || spaceDown) { event.preventDefault(); setPan({ client: { x: event.clientX, y: event.clientY }, camera }); event.currentTarget.setPointerCapture(event.pointerId); return; }
     if (event.button !== 0) return;
@@ -392,6 +420,12 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     if (tool !== 'measure' && activeLayer.locked) { reportLockedLayer(); return; }
     const result = snapped(point);
     if (tool === 'item') setPlacementPoint(result.point);
+    if (tool === 'rectangle-room') {
+      if (rectangleRoomDraft) return;
+      setRectangleRoomDraft({ first: result.point, opposite: result.point, pointerId: event.pointerId, layerId: activeLayerId, snapKind: result.kind });
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
     const constrained = event.shiftKey && draft ? { ...result, point: constrainOrthogonal(draft.start, result.point), kind: 'orthogonal' as const } : result;
     if (tool === 'wall') {
       if (!draft) setDraft({ start: constrained.point, startVertexId: constrained.kind === 'vertex' ? constrained.targetId : undefined, current: constrained.point, snap: constrained });
@@ -414,8 +448,47 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     const point = worldPoint(event.clientX, event.clientY);
     if (drag) { setDrag({ ...drag, current: point }); return; }
     const result = snapped(point);
+    if (rectangleRoomDraft) {
+      if (event.pointerId !== rectangleRoomDraft.pointerId) return;
+      setRectangleRoomDraft({ ...rectangleRoomDraft, opposite: result.point, snapKind: result.kind });
+      return;
+    }
     if (draft) setDraft({ ...draft, current: event.shiftKey ? constrainOrthogonal(draft.start, result.point) : result.point, snap: result });
     if (measure && !measureFixed) setMeasure({ ...measure, current: result.point });
+  };
+
+  const svgPointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (rectangleRoomDraft) {
+      if (event.pointerId !== rectangleRoomDraft.pointerId) return;
+      const workspace = useWorkspaceStore.getState();
+      if (workspace.tool !== 'rectangle-room' || workspace.activeLayerId !== rectangleRoomDraft.layerId) {
+        clearRectangleRoomDraft();
+        return;
+      }
+      const finalSnap = snapped(worldPoint(event.clientX, event.clientY));
+      const opposite = finalSnap.point;
+      const first = rectangleRoomDraft.first;
+      const layerId = rectangleRoomDraft.layerId;
+      clearRectangleRoomDraft();
+      try {
+        const wallIds = store.getState().addRectangleRoom(layerId, first, opposite);
+        select(wallIds);
+        setMessage('Rectangle room walls added. Drag again to add another rectangle room.');
+      } catch (error) { reportError(error); }
+      return;
+    }
+    setPan(null);
+    finishDrag();
+  };
+
+  const svgPointerCancel = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (rectangleRoomDraft) {
+      if (event.pointerId !== rectangleRoomDraft.pointerId) return;
+      clearRectangleRoomDraft();
+      return;
+    }
+    setPan(null);
+    setDrag(null);
   };
 
   const onWheel = (event: WheelEvent<SVGSVGElement>) => {
@@ -460,9 +533,10 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
   const selectionDisabledReason = selectedIds.length === 0 ? 'Select an entity first.' : !areEntitiesEditable(document, selectedIds) ? 'Unlock every selected entity layer before editing the selection.' : null;
   const lockedLayerReason = activeLayer.locked ? 'Unlock the active layer before using this command.' : null;
   const activateTool = (nextTool: Tool) => {
+    clearRectangleRoomDraft();
     setTool(nextTool);
     if (nextTool === 'item') setFurnitureOpen(true);
-    setDraft(null); setMeasure(null); setMeasureFixed(false);
+    setDraft(null); setMeasure(null); setMeasureFixed(false); setCalibrationPoints([]); setPlacementPoint(null);
   };
   useCommandRegistrations([
     ['edit.undo', { handler: () => store.getState().undo(), disabledReason: undoCount ? null : 'There is nothing to undo.' }],
@@ -477,7 +551,7 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     ['selection.nudgeLarge.right', { handler: () => nudgeSelection({ x: .1, y: 0 }), disabledReason: selectionDisabledReason }],
     ['selection.nudgeLarge.up', { handler: () => nudgeSelection({ x: 0, y: -.1 }), disabledReason: selectionDisabledReason }],
     ['selection.nudgeLarge.down', { handler: () => nudgeSelection({ x: 0, y: .1 }), disabledReason: selectionDisabledReason }],
-    ['drawing.cancel', { handler: () => { setDraft(null); setMeasure(null); setMeasureFixed(false); setCalibrationPoints([]); select([]); setTool('select'); } }],
+    ['drawing.cancel', { handler: () => { clearRectangleRoomDraft(); setDraft(null); setMeasure(null); setMeasureFixed(false); setCalibrationPoints([]); select([]); setTool('select'); } }],
     ['drawing.finish', { handler: () => { setDraft(null); setTool('select'); }, disabledReason: tool === 'wall' ? null : 'The wall tool is not active.' }],
     ...TOOL_BUTTONS.map((entry) => [entry.commandId, { handler: () => activateTool(entry.tool), active: tool === entry.tool, disabledReason: activeLayer.locked && LAYER_EDITING_TOOLS.has(entry.tool) ? lockedLayerReason : null }] as const),
     ['project.importReference', { handler: () => setImportOpen(true), disabledReason: lockedLayerReason }],
@@ -504,7 +578,7 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
         <CommandButton commandId="view.zoomOut">−</CommandButton>
         <CommandButton commandId="project.save" />
       </div>
-      <svg ref={svgRef} className={`plan-svg ${pan || spaceDown ? 'is-panning' : ''}`} viewBox={viewBox.join(' ')} preserveAspectRatio="none" aria-label="2D floor plan editor" role="application" onPointerDown={svgPointerDown} onPointerMove={svgPointerMove} onPointerUp={() => { setPan(null); finishDrag(); }} onPointerCancel={() => { setPan(null); setDrag(null); }} onWheel={onWheel} onDoubleClick={() => { if (tool === 'wall') { setDraft(null); setTool('select'); } }}>
+      <svg ref={svgRef} className={`plan-svg ${pan || spaceDown ? 'is-panning' : ''}`} viewBox={viewBox.join(' ')} preserveAspectRatio="none" aria-label="2D floor plan editor" role="application" onPointerDown={svgPointerDown} onPointerMove={svgPointerMove} onPointerUp={svgPointerUp} onPointerCancel={svgPointerCancel} onWheel={onWheel} onDoubleClick={() => { if (tool === 'wall') { setDraft(null); setTool('select'); } }}>
         <defs>
           <pattern id="minorGrid" width={gridMinor} height={gridMinor} patternUnits="userSpaceOnUse"><path d={`M ${gridMinor} 0 L 0 0 0 ${gridMinor}`} fill="none" stroke="#d9d8d2" strokeWidth={0.5 / camera.zoom} /></pattern>
           <pattern id="majorGrid" width={document.settings.grid.spacing} height={document.settings.grid.spacing} patternUnits="userSpaceOnUse"><rect width={document.settings.grid.spacing} height={document.settings.grid.spacing} fill="url(#minorGrid)" /><path d={`M ${document.settings.grid.spacing} 0 L 0 0 0 ${document.settings.grid.spacing}`} fill="none" stroke="#c3c5bd" strokeWidth={0.8 / camera.zoom} /></pattern>
@@ -531,12 +605,18 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
             {document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => <g key={dimension.id} className={`dimension ${selectedIds.includes(dimension.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(dimension.id, event)}><line x1={dimension.start.x} y1={dimension.start.y} x2={dimension.end.x} y2={dimension.end.y} /><circle cx={dimension.start.x} cy={dimension.start.y} r={2.5 / camera.zoom} /><circle cx={dimension.end.x} cy={dimension.end.y} r={2.5 / camera.zoom} /><text x={(dimension.start.x + dimension.end.x) / 2} y={(dimension.start.y + dimension.end.y) / 2 - 8 / camera.zoom} fontSize={12 / camera.zoom}>{dimension.labelOverride ?? formatLength(distance(dimension.start, dimension.end), document.settings.displayUnit)}</text></g>)}
           </g>)}
           {tool === 'item' && furnitureChoice && placementPoint && <g transform={`translate(${placementPoint.x} ${placementPoint.y})`} className="placement-preview" pointerEvents="none"><FurnitureSymbol item={furnitureChoice} preview /></g>}
+          {rectangleRoomPreview && <g className="rectangle-room-preview" pointerEvents="none" aria-hidden="true">
+            {rectangleRoomPreview.corners.map((corner, index) => { const next = rectangleRoomPreview.corners[(index + 1) % rectangleRoomPreview.corners.length]; return <line key={index} x1={corner.x} y1={corner.y} x2={next.x} y2={next.y} />; })}
+            <text x={(rectangleRoomPreview.corners[0].x + rectangleRoomPreview.corners[1].x) / 2} y={rectangleRoomPreview.corners[0].y - 10 / camera.zoom} fontSize={12 / camera.zoom}>Width {formatLength(rectangleRoomPreview.width, document.settings.displayUnit)}</text>
+            <text className="rectangle-room-preview__height" x={rectangleRoomPreview.corners[1].x + 10 / camera.zoom} y={(rectangleRoomPreview.corners[1].y + rectangleRoomPreview.corners[2].y) / 2} fontSize={12 / camera.zoom}>Height {formatLength(rectangleRoomPreview.height, document.settings.displayUnit)}</text>
+            <text x={(rectangleRoomPreview.corners[0].x + rectangleRoomPreview.corners[2].x) / 2} y={(rectangleRoomPreview.corners[0].y + rectangleRoomPreview.corners[2].y) / 2} fontSize={12 / camera.zoom}>Area {formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · preview</text>
+          </g>}
           {draft && <g className="draft-line"><line x1={draft.start.x} y1={draft.start.y} x2={draft.current.x} y2={draft.current.y} /><circle cx={draft.current.x} cy={draft.current.y} r={5 / camera.zoom} /><text x={(draft.start.x + draft.current.x) / 2} y={(draft.start.y + draft.current.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(draft.start, draft.current), document.settings.displayUnit)}</text></g>}
           {measure && <g className="measure-line"><line x1={measure.start.x} y1={measure.start.y} x2={measure.current.x} y2={measure.current.y} /><text x={(measure.start.x + measure.current.x) / 2} y={(measure.start.y + measure.current.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(measure.start, measure.current), document.settings.displayUnit)}</text></g>}
           {calibrationPoints.length > 0 && <g className="calibration-line"><circle cx={calibrationPoints[0].x} cy={calibrationPoints[0].y} r={6 / camera.zoom} />{calibrationPoints[1] && <><line x1={calibrationPoints[0].x} y1={calibrationPoints[0].y} x2={calibrationPoints[1].x} y2={calibrationPoints[1].y} /><circle cx={calibrationPoints[1].x} cy={calibrationPoints[1].y} r={6 / camera.zoom} /></>}</g>}
         </g>
       </svg>
-      <div className="editor-status" role="status"><span>{assets.error ?? message}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${draft?.snap.kind !== 'none' ? ` · ${draft?.snap.kind}` : ''}` : 'Snap off'}</span></div>
+      <div className="editor-status" role="status"><span>{assets.error ?? (rectangleRoomPreview ? `Rectangle room preview · Width ${formatLength(rectangleRoomPreview.width, document.settings.displayUnit)} · Height ${formatLength(rectangleRoomPreview.height, document.settings.displayUnit)} · Centerline area ${formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · Preview only; no room entity is persisted.` : message)}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${rectangleRoomDraft?.snapKind && rectangleRoomDraft.snapKind !== 'none' ? ` · ${rectangleRoomDraft.snapKind}` : draft?.snap.kind && draft.snap.kind !== 'none' ? ` · ${draft.snap.kind}` : ''}` : 'Snap off'}</span></div>
     </section>
     <aside className="inspector" data-tour="editor-inspector" aria-label="Layers and properties">
        <section><div className="panel-heading"><div><span className="eyebrow">Structure</span><h2>Layers</h2></div><CommandButton commandId="layer.add" className="top-action" /></div>

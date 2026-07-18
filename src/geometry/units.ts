@@ -48,6 +48,7 @@ export function formatLength(metres: number, unit: DisplayUnit, precision = 2): 
 
   const sign = metres < 0 ? '−' : '';
   let totalSixteenths = Math.round((Math.abs(metres) / METRES_PER_INCH) * 16);
+  if (!Number.isSafeInteger(totalSixteenths)) throw new RangeError('Converted length exceeds the supported display precision');
   const feet = Math.floor(totalSixteenths / (12 * 16));
   totalSixteenths -= feet * 12 * 16;
   const inches = Math.floor(totalSixteenths / 16);
@@ -55,4 +56,12 @@ export function formatLength(metres: number, unit: DisplayUnit, precision = 2): 
   const divisor = numerator === 0 ? 1 : gcd(numerator, 16);
   const fraction = numerator === 0 ? '' : ` ${numerator / divisor}/${16 / divisor}`;
   return `${sign}${feet}' ${inches}${fraction}"`;
+}
+
+export function formatArea(squareMetres: number, unit: DisplayUnit, precision = 2): string {
+  if (!Number.isFinite(squareMetres)) throw new RangeError('Area must be finite');
+  const value = unit === 'metric' ? squareMetres : squareMetres / (METRES_PER_FOOT * METRES_PER_FOOT);
+  if (!Number.isFinite(value)) throw new RangeError('Converted area must be finite');
+  const suffix = unit === 'metric' ? 'm²' : 'sq ft';
+  return `${value.toFixed(precision).replace(/\.?0+$/, '')} ${suffix}`;
 }

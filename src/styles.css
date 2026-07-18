@@ -193,9 +193,10 @@ kbd { border: 1px solid #cbc7bc; border-bottom-width: 2px; border-radius: 3px; p
 .dimension line, .dimension circle { fill: #fffdf8; stroke: #46715e; stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .dimension text { fill: #345245; text-anchor: middle; paint-order: stroke; stroke: #f3f2ed; stroke-width: 3px; vector-effect: non-scaling-stroke; }
 .dimension.is-selected line { stroke: #bc573b; }
-.draft-line line, .measure-line line, .calibration-line line { fill: none; stroke: #c05d3e; stroke-width: 2px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+.draft-line line, .measure-line line, .calibration-line line, .rectangle-room-preview line { fill: none; stroke: #c05d3e; stroke-width: 2px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 .draft-line circle, .calibration-line circle { fill: #fff; stroke: #c05d3e; stroke-width: 2px; vector-effect: non-scaling-stroke; }
-.draft-line text, .measure-line text { fill: #8e3f2a; text-anchor: middle; paint-order: stroke; stroke: #fff; stroke-width: 3px; vector-effect: non-scaling-stroke; }
+.draft-line text, .measure-line text, .rectangle-room-preview text { fill: #8e3f2a; text-anchor: middle; paint-order: stroke; stroke: #fff; stroke-width: 3px; vector-effect: non-scaling-stroke; }
+.rectangle-room-preview text.rectangle-room-preview__height { text-anchor: start; }
 .measure-line line { stroke: #36725a; }
 .measure-line text { fill: #285b48; }
 image.is-selected { filter: drop-shadow(0 0 4px #b95f43); }

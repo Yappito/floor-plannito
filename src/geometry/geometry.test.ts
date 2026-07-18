@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createId } from '../domain/defaults';
 import type { Background, Opening, Vertex, Wall } from '../domain/model';
 import { calibrationScale, planToSource, sourceToPlan } from './transforms';
-import { formatLength, parseLength } from './units';
+import { formatArea, formatLength, parseLength } from './units';
 import { add, closestPointOnSegment, distance, dot, normalize, perpendicular } from './vector';
 import { deriveWallSolidBlocks, planToWallLocal, validateOpeningIntervals, wallFrame, wallLocalToPlan } from './walls';
 
@@ -76,5 +76,9 @@ describe('units', () => {
   it('formats metric and imperial values', () => {
     expect(formatLength(2.5, 'metric')).toBe('2.5 m');
     expect(formatLength(1.6891, 'imperial')).toBe('5\' 6 1/2"');
+    expect(() => formatLength(1e306, 'imperial')).toThrow('supported display precision');
+    expect(formatArea(12.5, 'metric')).toBe('12.5 m²');
+    expect(formatArea(0.9290304, 'imperial')).toBe('10 sq ft');
+    expect(() => formatArea(Number.MAX_VALUE, 'imperial')).toThrow('Converted area must be finite');
   });
 });

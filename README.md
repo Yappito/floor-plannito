@@ -28,7 +28,7 @@ Download a `.floorplannito` backup after important changes and store it somewher
 ## Quick start
 
 1. Open the application and optionally enter a local display name and preferred units.
-2. Create a project. Choose **Wall** (or press `W`) and click endpoints; double-click or press `Enter` to finish a wall run.
+2. Create a project. Choose **Wall** (or press `W`) and click endpoints; double-click or press `Enter` to finish a wall run. For an axis-aligned room, choose **Rectangle room** and drag between diagonal corners; its snapped width, height, and wall-centerline area are shown while dragging, then four joined walls are added together.
 3. Add openings by choosing **Door** or **Window** and clicking an existing wall. Add furniture from the catalog and click the plan to place it.
 4. To trace a reference, choose **Import**, select a supported image or PDF, select the resulting background, and choose **Calibrate scale**. Click two points with a known separation and enter that distance. Measurements are provisional until calibration.
 5. Use **3D** for the read-only preview. Use **Export** for an editable project backup, SVG, or PNG.
@@ -52,7 +52,7 @@ Complete bound default shortcut map:
 | `Escape` | Cancel drawing and return to Select |
 | `Enter` | Finish drawing a wall run |
 
-The following commands are deliberately unbound by default and remain available through registered buttons, the Commands menu, palette, and shortcut editor: shortcut settings; new/open/export project; library/editor tours; back to projects; 2D/3D view; Door, Window, Furniture, Dimension, Label, and Measure tools; import plan; calibrate scale; fit/zoom; layer add/rename/delete; and all 3D level, cutaway, wall, and camera actions. `tool.rectangle-room` is reserved as the stable future rectangle-room command ID and is not currently visible or bound. Card-specific, per-layer-row, property, and form actions remain direct target actions rather than no-argument palette commands.
+The following commands are deliberately unbound by default and remain available through registered buttons, the Commands menu, palette, and shortcut editor: shortcut settings; new/open/export project; library/editor tours; back to projects; 2D/3D view; Rectangle room, Door, Window, Furniture, Dimension, Label, and Measure tools; import plan; calibrate scale; fit/zoom; layer add/rename/delete; and all 3D level, cutaway, wall, and camera actions. `tool.rectangle-room` intentionally has no default shortcut, but the shortcut editor can bind it. Card-specific, per-layer-row, property, and form actions remain direct target actions rather than no-argument palette commands.
 
 Fixed gestures are discoverable in the shortcut editor but are not editable one-shot commands: hold `Space` while dragging to pan; hold `Shift` while drawing to constrain a wall or while clicking entities to extend the selection.
 

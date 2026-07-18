@@ -171,3 +171,74 @@ test('command palette and editable shortcuts stay discoverable and local', async
   expect(externalRequests).toEqual([]);
   expect(cspViolations).toEqual([]);
 });
+
+test('rectangle room is discoverable and commits one measured four-wall edit', async ({ context, page }) => {
+  const externalRequests = await rejectExternalRequests(context);
+  const cspViolations = await trackCspViolations(page);
+  await page.goto('/');
+  await completeOnboarding(page);
+  await completeTour(page, 'Project library tour');
+  await page.getByRole('button', { name: 'New project' }).click();
+  await completeTour(page, 'Editor tour');
+
+  const tools = page.getByRole('navigation', { name: 'Drawing tools' });
+  const wallTool = tools.getByRole('button', { name: 'Wall' });
+  const rectangleRoomTool = tools.getByRole('button', { name: 'Rectangle room' });
+  await expect(wallTool).toBeVisible();
+  await expect(rectangleRoomTool).toBeVisible();
+  const toolLabels = await tools.getByRole('button').allTextContents();
+  expect(toolLabels.findIndex((label) => label.includes('Rectangle room'))).toBe(toolLabels.findIndex((label) => label.endsWith('Wall')) + 1);
+
+  await page.getByRole('button', { name: 'Commands' }).click();
+  await expect(page.getByRole('menu').getByRole('menuitem', { name: /Rectangle room/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Lock Ground floor' }).click();
+  await expect(rectangleRoomTool).toBeDisabled();
+  await page.getByRole('button', { name: 'Unlock Ground floor' }).click();
+  await expect(rectangleRoomTool).toBeEnabled();
+
+  const primary = await primaryModifier(page);
+  await page.keyboard.press(`${primary}+K`);
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await palette.getByRole('combobox', { name: 'Search commands' }).fill('tool.rectangle-room');
+  await palette.getByRole('option', { name: /Rectangle room/ }).click();
+  await expect(rectangleRoomTool).toHaveAttribute('aria-pressed', 'true');
+
+  const editor = page.getByRole('application', { name: '2D floor plan editor' });
+  const bounds = await editor.boundingBox();
+  expect(bounds).not.toBeNull();
+  const first = { x: bounds!.x + 300, y: bounds!.y + 220 };
+  const opposite = { x: first.x + 200, y: first.y + 150 };
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  await page.mouse.move(opposite.x, opposite.y, { steps: 4 });
+  await expect(editor.locator('.rectangle-room-preview line')).toHaveCount(4);
+  const previewStatus = page.getByRole('status').filter({ hasText: 'Rectangle room preview' });
+  await expect(previewStatus).toContainText('Width');
+  await expect(previewStatus).toContainText('Height');
+  await expect(previewStatus).toContainText('Centerline area');
+  await expect(previewStatus).toContainText('m²');
+  await expect(previewStatus).toContainText('Preview only; no room entity is persisted');
+
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(tools.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(0);
+
+  await rectangleRoomTool.click();
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  await page.mouse.move(opposite.x, opposite.y, { steps: 4 });
+  await page.mouse.up();
+  for (let index = 1; index <= 4; index += 1) await expect(page.getByRole('button', { name: `Wall ${index}` })).toHaveAttribute('aria-pressed', 'true');
+  await expect(rectangleRoomTool).toHaveAttribute('aria-pressed', 'true');
+
+  await page.keyboard.press(`${primary}+z`);
+  await expect(page.getByRole('button', { name: /^Wall \d+$/ })).toHaveCount(0);
+  await page.keyboard.press(`${primary}+Shift+z`);
+  for (let index = 1; index <= 4; index += 1) await expect(page.getByRole('button', { name: `Wall ${index}` })).toBeVisible();
+
+  expect(externalRequests).toEqual([]);
+  expect(cspViolations).toEqual([]);
+});

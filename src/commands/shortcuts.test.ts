@@ -15,7 +15,10 @@ import {
 describe('command definitions', () => {
   it('has unique stable IDs and an explicit default shortcut list for every command', () => {
     expect(new Set(COMMANDS.map((command) => command.id)).size).toBe(COMMANDS.length);
-    expect(COMMANDS.find((command) => command.id === 'tool.rectangle-room')?.defaultShortcuts).toEqual([]);
+    const rectangleRoom = COMMANDS.find((command) => command.id === 'tool.rectangle-room');
+    expect(rectangleRoom?.visibility).toEqual({ palette: true, menu: true });
+    expect(rectangleRoom?.description).toContain('four measured walls');
+    expect(rectangleRoom?.defaultShortcuts).toEqual([]);
     expect(COMMANDS.every((command) => Array.isArray(command.defaultShortcuts))).toBe(true);
     expect(TARGET_SPECIFIC_ACTIONS_ARE_DIRECT).toBe(true);
     expect(FIXED_GESTURES.map((gesture) => gesture.gesture)).toContain('Space + drag');
@@ -52,13 +55,13 @@ describe('command definitions', () => {
       'drawing.finish': ['Enter'],
       'tool.select': ['V'],
       'tool.wall': ['W'],
+      'tool.rectangle-room': [],
       'tool.door': [],
       'tool.window': [],
       'tool.furniture': [],
       'tool.dimension': [],
       'tool.label': [],
       'tool.measure': [],
-      'tool.rectangle-room': [],
       'project.importReference': [],
       'background.calibrate': [],
       'view.fit': [],

@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createDefaultProject, createId } from '../domain/defaults';
-import type { Opening, Vertex, Wall } from '../domain/model';
+import { PROJECT_COLLECTION_LIMITS, type Opening, type Vertex, type Wall } from '../domain/model';
 import { createDocumentStore } from './documentStore';
 
 function wallFixture() {
@@ -16,6 +16,142 @@ function wallFixture() {
 }
 
 describe('document command store', () => {
+  it('adds four fresh cyclic rectangle walls as one undoable command', () => {
+    const document = createDefaultProject();
+    const layer = document.layers[0];
+    layer.height = 3.1;
+    const store = createDocumentStore(document);
+    const execute = vi.fn(store.getState().execute);
+    store.setState({ execute });
+
+    const wallIds = store.getState().addRectangleRoom(layer.id, { x: 4, y: 3 }, { x: 1, y: -1 });
+
+    const state = store.getState();
+    expect(execute).toHaveBeenCalledOnce();
+    expect(execute.mock.calls[0][0]).toBe('Add rectangle room');
+    expect(new Set(wallIds).size).toBe(4);
+    expect(state.document.vertices).toHaveLength(4);
+    expect(state.document.vertices.map(({ x, y }) => ({ x, y }))).toEqual([
+      { x: 1, y: -1 },
+      { x: 4, y: -1 },
+      { x: 4, y: 3 },
+      { x: 1, y: 3 },
+    ]);
+    expect(state.document.walls).toHaveLength(4);
+    expect(state.document.walls.map((wall) => wall.id)).toEqual(wallIds);
+    state.document.walls.forEach((wall, index) => {
+      expect(wall).toMatchObject({
+        layerId: layer.id,
+        startVertexId: state.document.vertices[index].id,
+        endVertexId: state.document.vertices[(index + 1) % 4].id,
+        thickness: 0.2,
+        height: 3.1,
+      });
+    });
+    expect(state.undoStack).toHaveLength(1);
+    expect(state.undoStack[0].name).toBe('Add rectangle room');
+
+    store.getState().undo();
+    expect(store.getState().document.vertices).toHaveLength(0);
+    expect(store.getState().document.walls).toHaveLength(0);
+    expect(store.getState().redoStack).toHaveLength(1);
+    store.getState().redo();
+    expect(store.getState().document.vertices).toHaveLength(4);
+    expect(store.getState().document.walls.map((wall) => wall.id)).toEqual(wallIds);
+  });
+
+  it('does not reuse existing topology at coincident rectangle corners', () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    const existing = { id: createId(), layerId, x: 0, y: 0 };
+    document.vertices.push(existing);
+    const store = createDocumentStore(document);
+
+    store.getState().addRectangleRoom(layerId, { x: 0, y: 0 }, { x: 2, y: 2 });
+
+    expect(store.getState().document.vertices).toHaveLength(5);
+    const coincident = store.getState().document.vertices.filter((vertex) => vertex.x === 0 && vertex.y === 0);
+    expect(coincident).toHaveLength(2);
+    expect(coincident[1].id).not.toBe(existing.id);
+  });
+
+  it('rejects missing, locked, and undersized rectangle rooms atomically', () => {
+    const document = createDefaultProject();
+    document.layers[0].locked = true;
+    const store = createDocumentStore(document);
+    const before = store.getState();
+
+    expect(() => store.getState().addRectangleRoom(createId(), { x: 0, y: 0 }, { x: 2, y: 2 })).toThrow('Layer not found');
+    expect(() => store.getState().addRectangleRoom(document.layers[0].id, { x: 0, y: 0 }, { x: 2, y: 2 })).toThrow('Unlock the layer');
+    const unlockedDocument = createDefaultProject();
+    const unlockedStore = createDocumentStore(unlockedDocument);
+    const unlockedBefore = unlockedStore.getState();
+    expect(() => unlockedStore.getState().addRectangleRoom(unlockedDocument.layers[0].id, { x: 0, y: 0 }, { x: 2, y: 0 })).toThrow('at least 0.01 m');
+    expect(() => unlockedStore.getState().addRectangleRoom(unlockedDocument.layers[0].id, { x: -Number.MAX_VALUE, y: 0 }, { x: Number.MAX_VALUE, y: 1 })).toThrow('dimensions and area must remain finite');
+
+    expect(store.getState().document).toBe(before.document);
+    expect(store.getState().undoStack).toBe(before.undoStack);
+    expect(store.getState().redoStack).toBe(before.redoStack);
+    expect(unlockedStore.getState().document).toBe(unlockedBefore.document);
+    expect(unlockedStore.getState().undoStack).toBe(unlockedBefore.undoStack);
+    expect(unlockedStore.getState().redoStack).toBe(unlockedBefore.redoStack);
+  });
+
+  it('preflights rectangle collection limits without consuming redo history', () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    document.vertices = Array.from({ length: PROJECT_COLLECTION_LIMITS.vertices - 3 }, (_, index) => ({ id: createId(), layerId, x: index, y: 0 }));
+    const store = createDocumentStore(document);
+    store.getState().execute('Prime redo', (draft) => { draft.metadata.description = 'primed'; });
+    store.getState().undo();
+    const before = store.getState();
+
+    expect(() => store.getState().addRectangleRoom(layerId, { x: 0, y: 0 }, { x: 2, y: 2 })).toThrow('8,000 vertices limit');
+    expect(store.getState().document).toBe(before.document);
+    expect(store.getState().undoStack).toBe(before.undoStack);
+    expect(store.getState().redoStack).toBe(before.redoStack);
+
+    store.getState().redo();
+    expect(store.getState().document.metadata.description).toBe('primed');
+  });
+
+  it('preflights rectangle wall and aggregate limits', () => {
+    const wallLimited = createDefaultProject();
+    wallLimited.walls = Array(PROJECT_COLLECTION_LIMITS.walls - 3).fill(null) as never;
+    const wallStore = createDocumentStore(wallLimited);
+    expect(() => wallStore.getState().addRectangleRoom(wallLimited.layers[0].id, { x: 0, y: 0 }, { x: 2, y: 2 })).toThrow('5,000 walls limit');
+
+    const aggregateLimited = createDefaultProject();
+    aggregateLimited.vertices = Array(PROJECT_COLLECTION_LIMITS.vertices - 4).fill(null) as never;
+    aggregateLimited.walls = Array(PROJECT_COLLECTION_LIMITS.walls - 4).fill(null) as never;
+    aggregateLimited.openings = Array(PROJECT_COLLECTION_LIMITS.openings).fill(null) as never;
+    aggregateLimited.items = Array(PROJECT_COLLECTION_LIMITS.items).fill(null) as never;
+    aggregateLimited.customFurnitureDefinitions = Array(PROJECT_COLLECTION_LIMITS.customFurnitureDefinitions).fill(null) as never;
+    aggregateLimited.labels = Array(PROJECT_COLLECTION_LIMITS.labels).fill(null) as never;
+    aggregateLimited.dimensions = Array(1_000).fill(null) as never;
+    const aggregateStore = createDocumentStore(aggregateLimited);
+    expect(() => aggregateStore.getState().addRectangleRoom(aggregateLimited.layers[0].id, { x: 0, y: 0 }, { x: 2, y: 2 })).toThrow('25,000 total entity limit');
+  });
+
+  it('keeps both history stacks unchanged when rectangle schema validation fails', () => {
+    const document = createDefaultProject();
+    const store = createDocumentStore(document);
+    store.getState().execute('Prime redo', (draft) => { draft.metadata.description = 'primed'; });
+    store.getState().undo();
+    const before = store.getState();
+    const duplicateId = document.id as ReturnType<Crypto['randomUUID']>;
+    const randomUuid = vi.spyOn(crypto, 'randomUUID').mockReturnValue(duplicateId);
+
+    try {
+      expect(() => store.getState().addRectangleRoom(document.layers[0].id, { x: 0, y: 0 }, { x: 2, y: 2 })).toThrow('Duplicate global ID');
+    } finally {
+      randomUuid.mockRestore();
+    }
+    expect(store.getState().document).toBe(before.document);
+    expect(store.getState().undoStack).toBe(before.undoStack);
+    expect(store.getState().redoStack).toBe(before.redoStack);
+  });
+
   it('records one patch history item per command and supports undo/redo', () => {
     const { document, vertices, wall } = wallFixture();
     const store = createDocumentStore(document);
