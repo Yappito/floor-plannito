@@ -86,7 +86,10 @@ describe('editor snapping and wall rendering', () => {
     const vertex: Vertex = { id: createId(), layerId, x: 1, y: 1 };
     expect(snapPoint({ point: { x: 1.04, y: 1.02 }, gridSpacing: 0.5, tolerance: 0.1, vertices: [vertex] })).toMatchObject({ kind: 'vertex', targetId: vertex.id });
     expect(constrainOrthogonal({ x: 0, y: 0 }, { x: 2, y: 0.4 })).toEqual({ x: 2, y: 0 });
-    expect(snapPoint({ point: { x: 2, y: 0.05 }, gridSpacing: 1, tolerance: 0.1, vertices: [], grid: false, snapWalls: true, walls: [{ id: 'wall', start: { x: 0, y: 0 }, end: { x: 4, y: 0 } }] })).toMatchObject({ kind: 'wall', point: { x: 2, y: 0 } });
+    // With snapV2, midpoint has higher priority than wall.
+    expect(snapPoint({ point: { x: 2, y: 0.05 }, gridSpacing: 1, tolerance: 0.1, vertices: [], grid: false, snapWalls: true, snapV2: true, walls: [{ id: 'wall', start: { x: 0, y: 0 }, end: { x: 4, y: 0 } }] })).toMatchObject({ kind: 'midpoint', point: { x: 2, y: 0 } });
+    // Non-midpoint wall snap returns 'wall' kind (no snapV2).
+    expect(snapPoint({ point: { x: 1, y: 0.05 }, gridSpacing: 1, tolerance: 0.1, vertices: [], grid: false, snapWalls: true, walls: [{ id: 'wall', start: { x: 0, y: 0 }, end: { x: 4, y: 0 } }] })).toMatchObject({ kind: 'wall', point: { x: 1, y: 0 } });
   });
 
   it('leaves physical gaps for opening intervals', () => {

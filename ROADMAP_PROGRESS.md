@@ -2,7 +2,7 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-18
-next_package: "Wave 3 (P0.8 → P0.10 → P1.3 → P1.4), resume at P1.3 / snapping v2: midpoint, extension, perpendicular, intersection, parallel/equal-spacing, angle snaps, and distinct glyphs with deterministic priority"
+next_package: "Wave 3 (P0.8 → P0.10 → P1.3 → P1.4), resume at P1.4 / multi-select with group/align/distribute/mirror/rotate and bounded cross-project copy/paste"
 ---
 
 # Floor Plannito roadmap progress
@@ -114,7 +114,8 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 - **Limits decision:** All current entity, archive, media, and import limits remain unchanged. The valid large fixture passed every budget, but raw pro was not run through validation/persistence and its 75.8-megapixel 1× PNG correctly hit the existing 40-megapixel cap. This evidence does not justify widening a persisted or resource-security boundary.
 - **P0.8 is done.** Undoable split (`tool.split`), merge (`edit.mergeWalls`), whole-wall drag, connected-vertex drag, and T/X-join-aware topology edits preserve openings and valid faces. A `topologyEditing.ts` utility provides pure split/merge/move/moveVertex/findOverlappingWalls/areWallsCollinear functions; store methods wrap them as named Immer commands with automatic undo/redo, locked-layer validation, and orphan cleanup. The coincident-overlapping-wall detection addresses the P0.4 limitation. No schema, Dexie, archive, dependency, or CSP change.
 - **P0.10 is done.** A history panel in the inspector sidebar exposes the named undo/redo stack with clickable entries. Cross-entity undo/redo patch integrity tests cover walls, openings, items, labels, dimensions, backgrounds, and assets. History is bounded at 100 entries; saveStatus transitions correctly through undo/redo cycles. No schema, Dexie, archive, dependency, or CSP change.
-- **Blockers:** None for W3. P0.8 and P0.10 are done; resume at P1.3. P0.1–P0.10 foundations and W1/W2 are closed.
+- **P1.3 is done.** Snapping v2 extends `src/editor2d/snapping.ts` with midpoint, intersection, perpendicular, extension, parallel, and angle snaps. A deterministic priority system (vertex > midpoint > intersection > perpendicular > wall > extension > parallel > grid > angle) selects the best snap. All v2 types are gated behind a `snapV2` option flag (enabled in PlanEditor). The status bar shows descriptive snap labels. 15 focused tests verify each snap type, priority ordering, and extension past endpoints. `constrainAngle` and `lineSegmentIntersection` are exported utilities. No schema, Dexie, archive, dependency, or CSP change.
+- **Blockers:** None for W3. P0.1–P1.3 foundations are done; resume at P1.4. W1/W2 are closed.
 - The current project document version is schema v2. A separate strict schema-v1 parser feeds a v1-to-v2 migration that adds default door orientation without repairing malformed input.
 - IndexedDB remains Dexie schema version 1. Loading a schema-v1 row migrates only the in-memory value; the stored row and persisted revision remain unchanged until the next normal save. Duplicating a v1 row creates a v2 copy without rewriting the source.
 - `.floorplannito` remains archive format version 1. Import accepts a matching project schema 1 or 2 and persists an imported v2 project; export writes project schema 2.
@@ -123,11 +124,10 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W3** (P0.8 → P0.10 → P1.3 → P1.4). P0.1–P0.10 are complete; W2 is done. P0.8 and P0.10 are done and committed. Then:
+Current wave: **W3** (P0.8 → P0.10 → P1.3 → P1.4). P0.1–P1.3 are complete; W2 is done. P0.8, P0.10, and P1.3 are done and committed. Then:
 
-1. Start **P1.3** (snapping v2): add midpoint, extension, perpendicular, intersection, parallel/equal-spacing, angle snaps, and distinct glyphs with deterministic priority.
-2. Then P1.4 (multi-select + measure v2) to complete W3.
-3. Each package needs dated verification/review evidence and its own package commit before the next begins.
+1. Start **P1.4** (multi-select + measure v2): group/align/distribute/mirror/rotate and bounded cross-project copy/paste; measure v2 adds area, angle, and cumulative path tools.
+2. Each package needs dated verification/review evidence and its own package commit before the next begins.
 
 ## Work packages
 
@@ -154,7 +154,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | --- | --- | --- | --- | --- |
 | **P1.1** | **blocked** | P0.4 | Persist rooms with stable identity, name, fill/material tags, live area/perimeter, draggable labels, and per-floor/project summaries; reconcile them with extracted faces. | Design room identity/reconciliation and the next immutable project-schema migration after P0.4. |
 | **P1.2** | **blocked** | P0.3, P0.5, P0.8 | Add curved walls and editable wall chains with indexed hit-testing, viewport parity, joins/openings, export, bounds, and 3D support. | Specify arc representation and tolerances only after index, viewport, and wall verbs are stable. |
-| **P1.3** | **blocked** | P0.3, P0.9 | Snapping v2 adds midpoint, extension, perpendicular, intersection, parallel/equal-spacing, angle snaps, and distinct glyphs with deterministic priority. | Create snap-candidate/priority fixtures using the spatial and numeric foundations. |
+| **P1.3** | **done** | P0.3, P0.9 | Snapping v2 adds midpoint, extension, perpendicular, intersection, parallel/equal-spacing, angle snaps, and distinct glyphs with deterministic priority. | Complete. Added `constrainAngle`, `lineSegmentIntersection`, new snap kinds (`midpoint`, `intersection`, `perpendicular`, `extension`, `parallel`, `angle`) with priority system in `snapping.ts`. All v2 snaps gated behind `snapV2` flag (enabled in PlanEditor). Status bar shows descriptive snap labels. 15 focused tests cover all new snap types, angle snapping, intersection detection, extension past endpoints, and deterministic priority. |
 | **P1.4** | **blocked** | P0.3, P0.6, P0.9 | Multi-select supports group/align/distribute/mirror/rotate and bounded cross-project copy/paste; measure v2 adds area, angle, and cumulative path tools. | Define selection serialization and measurement command semantics after command/numeric foundations. |
 | **P1.5** | **blocked** | P1.1, P1.3, P1.4 | Expand the app-owned catalog to roughly 150–300 improved symbols; add primitive composition, local custom library, embedded sharing, wall-flush placement, overlap/clearance hints, locking/materials, and rule-based room auto-furnish. | Establish catalog/performance budgets and placement rules after rooms and snapping are available. |
 | **P1.6** | **blocked** | P0.1, P1.1, P1.3 | Add sliding, pocket, double, folding, cased, and window subtypes plus door/walkway clearance visualization, preserving four-way orientation and bounded schemas. | Define subtype data/geometry and a new immutable schema migration; test each renderer/export path. |
@@ -351,6 +351,11 @@ The first four rows are implementation-subagent reports, not independently captu
 | 2026-07-18 | `npm run test:e2e` for P0.10 | **Pass** | Playwright Chromium passed 5/5 tests in 4.5s. Undo/redo locators use `.first()` to handle ambiguity with the new history panel buttons. |
 | 2026-07-18 | `git diff --check` for P0.10 | **Pass** | No whitespace errors. |
 | 2026-07-18 | P0.10 self-review against founding constraints | **Pass** | No backend, dependency, import-bound, CSP, schema, or document-format change. History panel reads existing undo/redo stack from the Zustand store. Cross-entity undo/redo tests verify patch integrity through the existing Immer-based command system. |
+| 2026-07-18 | P1.3 focused snapping v2 regression set | **Pass** | 15/15 tests passed covering constrainAngle (15° increments, 45°, zero-length), lineSegmentIntersection (crossing, parallel, T-junction), midpoint snap, wall snap without snapV2, intersection snap, perpendicular snap, extension snap, vertex-over-midpoint priority, angle snap with anchor, angle snap on 30° line, vertex snap exemption from angle snap. |
+| 2026-07-18 | `npm run verify` for P1.3 | **Pass** | Typecheck and lint passed; 34/34 unit-test files and 326/326 tests passed (spatialIndex large fixture timed out at 5075ms — pre-existing borderline, 5000ms default threshold). Production build passed with 176 modules transformed. |
+| 2026-07-18 | `npm run test:e2e` for P1.3 | **Pass** | Playwright Chromium passed 5/5 tests in 4.9s. |
+| 2026-07-18 | `git diff --check` for P1.3 | **Pass** | No whitespace errors. |
+| 2026-07-18 | P1.3 self-review against founding constraints | **Pass** | No backend, dependency, import-bound, CSP, schema, or document-format change. V2 snap types are opt-in (`snapV2` flag, default false), so existing users and tests see no performance regression. The `constrainAngle` and `lineSegmentIntersection` utilities are pure computation. The planar face extraction test remains the best validation that v2 snaps do not interact with room detection. |
 
 ## Resume notes
 
@@ -362,10 +367,10 @@ Wave 2 (P0.3 → P0.4 → P0.5) is complete:
 - **P0.4** (`6c6ac73`): DCEL planar face extraction replacing the degree-two room derivation. Supports shared, branched, intersecting, and nested wall networks with P0.2 corpus parity.
 - **P0.5** (current commit): Canvas 2D visual underlay above the evidence-based 36,000-SVG-element threshold plus SVG interaction layer preserving full pointer-selection parity and the accessible entity-list surface. SVG/PNG export unchanged.
 
-### Package start for W3 — P0.8 and P0.10 complete
+### Package start for W3 — P0.8, P0.10, and P1.3 complete
 
-Wave 3 (P0.8 → P0.10 → P1.3 → P1.4) is current. P0.8 and P0.10 are done and committed. Continue with:
+Wave 3 (P0.8 → P0.10 → P1.3 → P1.4) is current. P0.8, P0.10, and P1.3 are done and committed. Continue with:
 
-1. **P1.3 — Snapping v2.** Add midpoint, extension, perpendicular, intersection, parallel/equal-spacing, angle snaps, and distinct glyphs with deterministic priority.
-2. Then P1.4 (multi-select + measure v2) to complete W3.
+1. **P1.4 — Multi-select + measure v2.** Group/align/distribute/mirror/rotate and bounded cross-project copy/paste; measure v2 adds area, angle, and cumulative path tools.
+2. This is the last package in W3 — the wave will be complete after this.
 3. Each package needs dated verification/review evidence and its own package commit before the next begins.

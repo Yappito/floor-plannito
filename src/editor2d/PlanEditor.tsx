@@ -36,6 +36,7 @@ import {
   toggleDrawingAngleLock,
   type DrawingEndpointResolution,
 } from './drawingInput';
+import type { SnapKind } from './snapping';
 import { areWallsCollinear } from './topologyEditing';
 import { CommandButton, useCommand, useCommandRegistrations } from '../commands/CommandProvider';
 import type { CommandId } from '../commands/definitions';
@@ -46,6 +47,13 @@ type DraftLine = { start: Vec2; startVertexId?: string; current: Vec2; snap: Sna
 type RectangleRoomDraft = { first: Vec2; pointerId: number; layerId: string; snap: SnapResult };
 type DragState = { start: Vec2; current: Vec2; ids: string[] };
 type FurnitureChoice = Pick<PlanItem, 'category' | 'catalogItemId' | 'customItemId' | 'width' | 'depth' | 'height'>;
+
+const SNAP_LABEL: Record<SnapKind, string> = {
+  none: '', grid: 'Grid', vertex: 'Vertex', midpoint: 'Midpoint',
+  wall: 'Wall', extension: 'Extension', perpendicular: 'Perpendicular',
+  intersection: 'Intersection', parallel: 'Parallel', angle: 'Angle',
+  orthogonal: 'Orthogonal',
+};
 
 const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
   { tool: 'select', icon: '↖', commandId: 'tool.select' },
@@ -291,6 +299,7 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     vertices: activeVertices, walls: wallSnapEntries, grid: document.settings.snap.enabled && document.settings.snap.grid,
     snapVertices: document.settings.snap.enabled && document.settings.snap.vertices,
     snapWalls: document.settings.snap.enabled && document.settings.snap.walls,
+    snapV2: true,
     index: spatialIndex,
   }), [activeVertices, camera.zoom, document.settings, spatialIndex, wallSnapEntries]);
   const drawingMaxMetres = tool === 'rectangle-room' ? MAX_TYPED_RECTANGLE_DIAGONAL_METRES : MAX_TYPED_WALL_LENGTH_METRES;
@@ -970,7 +979,7 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
           {calibrationPoints.length > 0 && <g className="calibration-line"><circle cx={calibrationPoints[0].x} cy={calibrationPoints[0].y} r={6 / camera.zoom} />{calibrationPoints[1] && <><line x1={calibrationPoints[0].x} y1={calibrationPoints[0].y} x2={calibrationPoints[1].x} y2={calibrationPoints[1].y} /><circle cx={calibrationPoints[1].x} cy={calibrationPoints[1].y} r={6 / camera.zoom} /></>}</g>}
         </g>
       </svg>
-      <div className="editor-status" role="status"><span>{assets.error ?? drawingResolution?.error ?? rectangleRoomPreviewState.error ?? drawingGestureError ?? (rectangleRoomPreview ? `Rectangle room preview · Diagonal ${formatLength(rectangleRoomResolution?.actualLength ?? 0, document.settings.displayUnit)} · Width ${formatLength(rectangleRoomPreview.width, document.settings.displayUnit)} · Height ${formatLength(rectangleRoomPreview.height, document.settings.displayUnit)} · Centerline area ${formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · Preview only; no room entity is persisted.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'wall' && wallResolution ? `Wall preview · Length ${formatLength(wallResolution.actualLength, document.settings.displayUnit)}.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : message)}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${rectangleRoomResolution?.snap.kind && rectangleRoomResolution.snap.kind !== 'none' ? ` · ${rectangleRoomResolution.snap.kind}` : tool === 'wall' && wallResolution?.snap.kind && wallResolution.snap.kind !== 'none' ? ` · ${wallResolution.snap.kind}` : draft?.snap.kind && draft.snap.kind !== 'none' ? ` · ${draft.snap.kind}` : ''}` : 'Snap off'}</span></div>
+      <div className="editor-status" role="status"><span>{assets.error ?? drawingResolution?.error ?? rectangleRoomPreviewState.error ?? drawingGestureError ?? (rectangleRoomPreview ? `Rectangle room preview · Diagonal ${formatLength(rectangleRoomResolution?.actualLength ?? 0, document.settings.displayUnit)} · Width ${formatLength(rectangleRoomPreview.width, document.settings.displayUnit)} · Height ${formatLength(rectangleRoomPreview.height, document.settings.displayUnit)} · Centerline area ${formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · Preview only; no room entity is persisted.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'wall' && wallResolution ? `Wall preview · Length ${formatLength(wallResolution.actualLength, document.settings.displayUnit)}.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : message)}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${(rectangleRoomResolution?.snap.kind && rectangleRoomResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[rectangleRoomResolution.snap.kind]}` : (tool === 'wall' && wallResolution?.snap.kind && wallResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[wallResolution.snap.kind]}` : (draft?.snap.kind && draft.snap.kind !== 'none') ? ` · ${SNAP_LABEL[draft.snap.kind]}` : ''}` : 'Snap off'}</span></div>
     </section>
     <aside className="inspector" data-tour="editor-inspector" aria-label="Layers and properties">
        <section><div className="panel-heading"><div><span className="eyebrow">Structure</span><h2>Layers</h2></div><CommandButton commandId="layer.add" className="top-action" /></div>
