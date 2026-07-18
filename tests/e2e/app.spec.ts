@@ -62,7 +62,7 @@ test('creates, edits, persists, previews, and exposes portable backup controls',
   await expect(page.getByLabel('Project name')).toHaveValue('Untitled plan');
   await completeTour(page, 'Editor tour');
 
-  await page.getByRole('button', { name: 'Wall' }).click();
+  await page.getByRole('button', { name: /^Wall$/ }).click();
   const editor = page.getByRole('application', { name: '2D floor plan editor' });
   const bounds = await editor.boundingBox();
   expect(bounds).not.toBeNull();
@@ -140,7 +140,7 @@ test('command palette and editable shortcuts stay discoverable and local', async
   await expect(palette).toBeVisible();
   await palette.getByRole('combobox', { name: 'Search commands' }).fill('tool.wall');
   await palette.getByRole('option', { name: /Wall/ }).click();
-  await expect(page.getByRole('button', { name: 'Wall' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: /^Wall$/ })).toHaveAttribute('aria-pressed', 'true');
 
   await page.getByRole('button', { name: 'Shortcuts' }).click();
   const shortcuts = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
@@ -154,7 +154,7 @@ test('command palette and editable shortcuts stay discoverable and local', async
 
   await page.getByRole('button', { name: 'Select' }).click();
   await page.keyboard.press('g');
-  await expect(page.getByRole('button', { name: 'Wall' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: /^Wall$/ })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Save now' }).first().click();
   await expect(page.getByRole('status').filter({ hasText: 'Saved locally' })).toBeVisible();
 
@@ -164,7 +164,7 @@ test('command palette and editable shortcuts stay discoverable and local', async
   await page.keyboard.press('w');
   await expect(page.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('g');
-  await expect(page.getByRole('button', { name: 'Wall' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: /^Wall$/ })).toHaveAttribute('aria-pressed', 'true');
 
   await page.getByRole('button', { name: 'Commands' }).click();
   await expect(page.getByRole('menu')).toContainText('Keyboard shortcuts');
@@ -182,7 +182,7 @@ test('rectangle room is discoverable and commits one measured four-wall edit', a
   await completeTour(page, 'Editor tour');
 
   const tools = page.getByRole('navigation', { name: 'Drawing tools' });
-  const wallTool = tools.getByRole('button', { name: 'Wall' });
+  const wallTool = tools.getByRole('button', { name: /^Wall$/ });
   const rectangleRoomTool = tools.getByRole('button', { name: 'Rectangle room' });
   await expect(wallTool).toBeVisible();
   await expect(rectangleRoomTool).toBeVisible();
@@ -258,7 +258,7 @@ test('typed wall length and rectangle diagonal share exact drawing input and ang
   expect(bounds).not.toBeNull();
   const anchor = { x: bounds!.x + 260, y: bounds!.y + 210 };
 
-  await tools.getByRole('button', { name: 'Wall' }).click();
+  await tools.getByRole('button', { name: /^Wall$/ }).click();
   await page.mouse.click(anchor.x, anchor.y);
   await page.mouse.move(anchor.x + 150, anchor.y + 100);
   await page.keyboard.type('2');

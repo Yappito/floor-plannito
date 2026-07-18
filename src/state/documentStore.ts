@@ -16,6 +16,8 @@ import { assertLockedLayerEntitiesUnchanged } from '../domain/entityEditability'
 import { createId } from '../domain/defaults';
 import { deriveRectangleRoom } from '../geometry/rectangleRoom';
 import type { Vec2 } from '../geometry/vector';
+import type { TopologyMutations } from '../editor2d/topologyEditing';
+import { splitWallAt as splitWallComputation, mergeCollinearWalls as mergeWallsComputation, moveWholeWall, moveVertex as moveVertexComputation } from '../editor2d/topologyEditing';
 
 enablePatches();
 
@@ -67,6 +69,10 @@ export interface DocumentState {
   addBackground: (background: Background) => void;
   updateBackground: (id: string, changes: Partial<Omit<Background, 'id'>>) => void;
   deleteBackground: (id: string) => void;
+  splitWall: (wallId: string, point: Vec2) => void;
+  mergeWalls: (wallId1: string, wallId2: string) => void;
+  moveWholeWall: (wallId: string, delta: Vec2) => void;
+  moveVertex: (vertexId: string, newPosition: Vec2) => void;
   addLayer: (layer: Layer) => void;
   updateLayer: (id: string, changes: Partial<Omit<Layer, 'id'>>) => void;
   deleteLayer: (id: string) => void;
@@ -83,6 +89,40 @@ function removeOrphanVertices(document: Draft<ProjectDocument>, candidates: read
   const used = new Set(document.walls.flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
   const candidateSet = new Set(candidates);
   document.vertices = document.vertices.filter((vertex) => !candidateSet.has(vertex.id) || used.has(vertex.id));
+}
+
+function applyTopologyMutations(draft: Draft<ProjectDocument>, mutations: TopologyMutations): void {
+  // Remove old entities
+  if (mutations.removeWallIds.length > 0) {
+    draft.walls = draft.walls.filter((w) => !mutations.removeWallIds.includes(w.id));
+  }
+  if (mutations.removeVertexIds.length > 0) {
+    draft.vertices = draft.vertices.filter((v) => !mutations.removeVertexIds.includes(v.id));
+  }
+
+  // Add new entities
+  draft.vertices.push(...mutations.addVertices);
+  draft.walls.push(...mutations.addWalls);
+
+  // Update vertex positions
+  for (const update of mutations.updateVertices) {
+    const vertex = draft.vertices.find((v) => v.id === update.id);
+    if (vertex) { vertex.x = update.x; vertex.y = update.y; }
+  }
+
+  // Update opening wall references
+  for (const update of mutations.updateOpenings) {
+    const opening = draft.openings.find((o) => o.id === update.id);
+    if (opening) {
+      opening.wallId = update.wallId;
+      if (update.offset !== undefined) opening.offset = update.offset;
+      if (update.width !== undefined) opening.width = update.width;
+    }
+  }
+
+  // Clean orphaned vertices (vertices no longer referenced by any wall)
+  const usedVertices = new Set(draft.walls.flatMap((w) => [w.startVertexId, w.endVertexId]));
+  draft.vertices = draft.vertices.filter((v) => usedVertices.has(v.id));
 }
 
 function assertRectangleRoomCapacity(document: ProjectDocument): void {
@@ -179,6 +219,42 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
         draft.walls.push(...walls);
       });
       return wallIds;
+    },
+    splitWall: (wallId, point) => {
+      const current = get();
+      const layer = current.document.layers.find((entry) => entry.id === current.document.walls.find((w) => w.id === wallId)?.layerId);
+      if (layer?.locked) throw new Error('Unlock the layer before editing its entities.');
+      const mutations = splitWallComputation(current.document, wallId, point);
+      current.execute('Split wall', (draft) => { applyTopologyMutations(draft, mutations); });
+    },
+    mergeWalls: (wallId1, wallId2) => {
+      const current = get();
+      const wall1 = current.document.walls.find((w) => w.id === wallId1);
+      const wall2 = current.document.walls.find((w) => w.id === wallId2);
+      if (!wall1 || !wall2) throw new Error('Wall not found');
+      const layer1 = current.document.layers.find((entry) => entry.id === wall1.layerId);
+      const layer2 = current.document.layers.find((entry) => entry.id === wall2.layerId);
+      if (layer1?.locked || layer2?.locked) throw new Error('Unlock the layer before editing its entities.');
+      const mutations = mergeWallsComputation(current.document, wallId1, wallId2);
+      current.execute('Merge walls', (draft) => { applyTopologyMutations(draft, mutations); });
+    },
+    moveWholeWall: (wallId, delta) => {
+      const current = get();
+      const wall = current.document.walls.find((w) => w.id === wallId);
+      if (!wall) throw new Error(`Wall not found: ${wallId}`);
+      const layer = current.document.layers.find((entry) => entry.id === wall.layerId);
+      if (layer?.locked) throw new Error('Unlock the layer before editing its entities.');
+      const mutations = moveWholeWall(current.document, wallId, delta);
+      current.execute('Move wall', (draft) => { applyTopologyMutations(draft, mutations); });
+    },
+    moveVertex: (vertexId, newPosition) => {
+      const current = get();
+      const vertex = current.document.vertices.find((v) => v.id === vertexId);
+      if (!vertex) throw new Error(`Vertex not found: ${vertexId}`);
+      const layer = current.document.layers.find((entry) => entry.id === vertex.layerId);
+      if (layer?.locked) throw new Error('Unlock the layer before editing its entities.');
+      const mutations = moveVertexComputation(current.document, vertexId, newPosition);
+      current.execute('Move vertex', (draft) => { applyTopologyMutations(draft, mutations); });
     },
     updateWall: (id, changes) => get().execute('Update wall', (draft) => {
       const wall = draft.walls.find((entry) => entry.id === id);
