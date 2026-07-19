@@ -1,6 +1,7 @@
 import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
 import { getAppSettings, saveAppSettings, database, type AppSettings, type ProjectRow } from '../persistence/database';
 import { useThemeStore } from '../state/themeStore';
+import { useProModeStore } from '../state/proModeStore';
 import { OnboardingDialog } from '../ui/OnboardingDialog';
 import { PlannerWorkspace } from './PlannerWorkspace';
 import { ProjectHome } from './ProjectHome';
@@ -37,7 +38,10 @@ function Application() {
   }, [theme]);
 
   useEffect(() => {
-    getAppSettings(database).then(setSettings).catch((error: unknown) => {
+    getAppSettings(database).then((loaded) => {
+      setSettings(loaded);
+      useProModeStore.getState().setProfileDefault(loaded.localProfile.proMode);
+    }).catch((error: unknown) => {
       setStartupError(error instanceof Error ? error.message : 'Browser storage is unavailable.');
     });
   }, []);
@@ -58,7 +62,7 @@ function Application() {
   return (
     <CommandProvider shortcutSettings={settings.localProfile.shortcuts} onSaveShortcuts={(shortcuts) => updateSettings((current) => ({ ...current, localProfile: { ...current.localProfile, shortcuts } }))}>
       {activeProject
-        ? <PlannerWorkspace db={database} project={activeProject} showTour={!settings.tours.editorCompleted} onTourComplete={() => updateSettings((current) => ({ ...current, tours: { ...current.tours, editorCompleted: true } }))} onBack={() => setActiveProject(null)} />
+        ? <PlannerWorkspace db={database} project={activeProject} showTour={!settings.tours.editorCompleted} profileProMode={settings.localProfile.proMode} onToggleProfileProMode={(value) => updateSettings((current) => ({ ...current, localProfile: { ...current.localProfile, proMode: value } }))} onTourComplete={() => updateSettings((current) => ({ ...current, tours: { ...current.tours, editorCompleted: true } }))} onBack={() => setActiveProject(null)} />
         : <>
           <ProjectHome db={database} displayName={settings.localProfile.displayName} displayUnit={settings.localProfile.displayUnit} showTour={settings.onboardingComplete && !settings.tours.homeCompleted} onTourComplete={() => updateSettings((current) => ({ ...current, tours: { ...current.tours, homeCompleted: true } }))} onOpen={setActiveProject} />
           {!settings.onboardingComplete && <OnboardingDialog onComplete={completeOnboarding} />}

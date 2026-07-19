@@ -240,6 +240,30 @@ describe('document command store', () => {
     expect(store.getState().document.settings.snap).toEqual({ ...before.snap, enabled: false });
   });
 
+  it('sets proMode project override via updateSettings', () => {
+    const store = createDocumentStore(createDefaultProject());
+    expect(store.getState().document.settings.proMode).toBeUndefined();
+    store.getState().updateSettings({ proMode: true });
+    expect(store.getState().document.settings.proMode).toBe(true);
+    store.getState().updateSettings({ proMode: false });
+    expect(store.getState().document.settings.proMode).toBe(false);
+  });
+
+  it('undoes and redoes a proMode toggle', () => {
+    const store = createDocumentStore(createDefaultProject());
+    store.getState().updateSettings({ proMode: true });
+    expect(store.getState().document.settings.proMode).toBe(true);
+    expect(store.getState().undoStack).toHaveLength(1);
+    expect(store.getState().undoStack[0].name).toBe('Update project settings');
+
+    store.getState().undo();
+    expect(store.getState().document.settings.proMode).toBeUndefined();
+    expect(store.getState().redoStack).toHaveLength(1);
+
+    store.getState().redo();
+    expect(store.getState().document.settings.proMode).toBe(true);
+  });
+
   it('rejects direct and generic mutations of locked-layer entities while allowing layer management', () => {
     const { document, vertices, wall } = wallFixture();
     document.vertices.push(...vertices);

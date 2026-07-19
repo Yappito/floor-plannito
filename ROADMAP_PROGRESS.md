@@ -2,9 +2,10 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-19
-next_package: "W6 P1.12 done. Resume at P2.1 (Pro mode toggle: profile default + per-project override, progressive disclosure)"
+next_package: "W6 P2.1 done. Resume at P2.2 (CAD command-line strip with relative/polar input)"
 p1_11_commit: bf321ec
 p1_12_commit: db1cdcd
+p2_1_commit: 6dabc9e
 ---
 
 # Floor Plannito roadmap progress
@@ -129,7 +130,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W6** (P1.11 → P1.12 → P2.1 → P2.2). P1.11 and P1.12 are done. P2.1 is backlog but its dependencies (P0 foundations, P1 standard foundations) are all complete. Resume at P2.1 (Pro mode toggle: profile default + per-project override, progressive disclosure).
+Current wave: **W6** (P1.11 → P1.12 → P2.1 → P2.2). P1.11, P1.12, and P2.1 are done. Resume at P2.2 (CAD command-line strip with relative/polar input, extending the numeric-input grammar and command registry).
 
 ## Work packages
 
@@ -171,7 +172,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 
 | ID | Status | Dependencies | Deliverable / acceptance summary | Next action |
 | --- | --- | --- | --- | --- |
-| **P2.1** | **backlog** | P0 foundations, P1 standard foundations | Add profile default plus per-project pro override as progressive disclosure; keep one document format and render pro data harmlessly in standard mode. | Specify precedence, persistence, and standard-mode fallback behavior before adding pro entities. |
+| **P2.1** | **done** | P0 foundations, P1 standard foundations | Add profile default plus per-project pro override as progressive disclosure; keep one document format and render pro data harmlessly in standard mode. | Complete. Profile setting in AppSettings (z.boolean().default(false)), optional per-project override in schema v2 settings. Zustand store resolves effective = projectOverride ?? profileDefault. ProBadge component in workspace bar toggles mode. Toggle command registered. Command gating pattern established. No schema version bump. No new dependencies. |
 | **P2.2** | **backlog** | P0.6, P0.9, P2.1 | Add a CAD command-line strip with keyboard-relative `@x,y` and polar `distance<angle` input, parsing displayed units without bypassing commands. | Extend the numeric-input grammar and command registry with parser fixtures. |
 | **P2.3** | **backlog** | P0.3, P0.8, P1.2, P1.3, P2.1, P2.2 | Add lockable guides plus offset, trim, extend, fillet, chamfer, and linear/polar array with topology-safe previews and undo. | Define each verb's geometric tolerances, ambiguity handling, and atomic command result. |
 | **P2.4** | **backlog** | P0.5, P1.3, P2.1, P2.2 | Add precision/rounding settings, project/true north, rotatable grids/origin, labelled structural axes, and line-weight plot preview. | Specify coordinate transforms and output-scale rules before persistence design. |
@@ -272,6 +273,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **D-017 P1.11 unblocked — dependencies fully met** | 2026-07-19 | P1.11 (Standard UX) was blocked on P0.5 (Canvas viewport), P0.6 (Command registry), P0.10 (History panel), and P1.7 (3D upgrades). All four are now done and committed. With the renderer, commands, history, and 3D stack stable, Standard UX work can begin: themes/render styles via CSS custom properties (no new dependencies), context menus for entity types, minimap canvas overlay, split 2D/3D synced views, per-project view-state persistence using existing ProjectRow fields, and an onboarding sample project. P1.12 remains blocked on P1.11. |
 | **D-018 P1.11 done — Standard UX delivered via CSS custom properties, Canvas 2D, and existing stores** | 2026-07-19 | P1.11 (Standard UX close-out) is complete with all gates passed. Themes use CSS custom properties with `[data-theme]` attribute — no JS-based styling, no new dependencies. ContextMenu is a pure React component using standard DOM API. Minimap uses Canvas 2D (CSP-safe under `script-src 'self'`). Split view uses CSS grid. View-state saves to existing ProjectRow.viewState field (no schema/Dexie version change). Demo apartment is a static ProjectDocument factory function. All 406 existing tests pass, 5 e2e tests pass, build produces 185 modules. P1.12 is now unblocked. |
 | **D-019 P1.12 done — Accessibility close-out delivered via focus traps, keyboard entities, touch gestures, and CSS contrast fixes** | 2026-07-19 | P1.12 (Accessibility close-out) is complete with all gates passed. Focus traps added to 8 dialog types via a generic `useFocusTrap<T>` hook. SVG entities are keyboard-focusable with Enter/Space for selection and Delete for removal. Touch pan (single-finger) and pinch-zoom added using standard PointerEvent API. `--muted` color contrast fixed to WCAG AA. High-contrast `@media` query added. Focus outlines restored where removed. Colorblind-safe selection indicators added via `stroke-dasharray`. No new npm dependencies, no schema/Dexie/archive version change, one document format preserved. |
+| **D-020 Pro mode is profile default + per-project override with progressive disclosure** | 2026-07-19 | Pro mode is controlled by two independent settings: `AppSettings.localProfile.proMode` (profile default, z.boolean().default(false)) and `ProjectDocument.settings.proMode` (per-project override, optional boolean). Effective mode = `projectOverride ?? profileDefault`, resolved by `useProModeStore` (Zustand). Toggling updates both the project override and the profile default so the preference carries across projects (progressive disclosure). The `useEffectiveProMode()` hook and `disabledReason` pattern on command registrations establish the gating mechanism for future pro features. No schema version bump (proMode is optional and backward-compatible with schema v2). No Dexie/archive version change. No new npm dependencies. Standard mode ignores the optional proMode field and renders all data harmlessly. |
 
 | 2026-07-19 | P1.6 focused subtype geometry regression set | **Pass** | 33/33 tests in `src/geometry/doors.test.ts` pass, covering all 6 door subtypes (hinged leafs, sliding panels, pocket slot+panel, double leaves, folding fold points, cased empty), 3 window subtypes (fixed empty, casement leaf, sliding empty), door-swing clearance points, and walkway clearance rectangle. 11 new tests added alongside 22 existing. |
 | 2026-07-19 | Full unit test suite | **Pass** | 381/381 tests pass across 36 files (11 new subtype tests plus existing 370). |
@@ -497,3 +499,8 @@ All founding constraints satisfied: browser-local, zero backend, no new dependen
 | 2026-07-19 | `npm run test:e2e` for P1.12 | **Pass** | Playwright Chromium passes 5/5 tests in 5.1s with no CSP violations or external requests. |
 | 2026-07-19 | `git diff --check` for P1.12 | **Pass** | No whitespace errors after trailing whitespace fix. |
 | 2026-07-19 | P1.12 self-review against founding constraints | **Pass** | Browser-local, zero backend, no new npm dependencies. Focus trap is a pure React hook (no external deps). Touch pan/pinch uses standard PointerEvent API (CSP-safe). SVG keyboard uses native DOM tabindex/aria. CSS fixes use standard media queries and custom properties. No schema version, Dexie version, or archive format change. One document format preserved. |
+| 2026-07-19 | P2.1 focused pro mode regression set | **Pass** | 38/38 tests pass in 3 files: proModeStore (5 — defaults, profile/project override, independent setting), database (13 — existing + 2 new proMode persistence and backward-compat), documentStore (20 — existing + 2 new proMode toggle/undo/redo). |
+| 2026-07-19 | `npm run verify` for P2.1 | **Pass** | Typecheck and lint pass (0 errors, 5 pre-existing react-hooks/exhaustive-deps warnings). 415/415 tests pass across 39 files (1 new: proModeStore.test.ts). Production build passes with 188 modules transformed (2 new: proModeStore.ts, ProBadge.tsx). |
+| 2026-07-19 | `npm run test:e2e` for P2.1 | **Pass** | Playwright Chromium passes 5/5 tests in 5.0s with no CSP violations or external requests. |
+| 2026-07-19 | `git diff --check` for P2.1 | **Pass** | No whitespace errors across 10 modified files and 3 new files. |
+| 2026-07-19 | P2.1 self-review against founding constraints | **Pass** | Browser-local, zero backend, no new npm dependencies, CSP-safe (ProBadge is plain React button + Zustand store). proMode is optional in schema v2 settings (backward compatible, no schema version bump, no Dexie/archive version change). Standard mode simply doesn't activate the toggle; optional proMode field is ignored by all standard-mode code. One document format preserved. |

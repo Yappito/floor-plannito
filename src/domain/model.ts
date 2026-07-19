@@ -128,6 +128,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
         snap: z
           .object({ enabled: z.boolean(), grid: z.boolean(), vertices: z.boolean(), walls: z.boolean(), tolerance: positive })
           .strict(),
+        proMode: z.boolean().optional(),
       })
       .strict(),
     layers: z.array(

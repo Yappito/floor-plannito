@@ -28,6 +28,7 @@ type SettingsChanges = {
   displayUnit?: ProjectDocument['settings']['displayUnit'];
   grid?: Partial<ProjectDocument['settings']['grid']>;
   snap?: Partial<ProjectDocument['settings']['snap']>;
+  proMode?: boolean;
 };
 
 type EntityChanges<Entity> = Entity extends unknown ? Partial<Omit<Entity, 'id'>> : never;
@@ -354,6 +355,7 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       if (changes.displayUnit !== undefined) draft.settings.displayUnit = changes.displayUnit;
       if (changes.grid) Object.assign(draft.settings.grid, changes.grid);
       if (changes.snap) Object.assign(draft.settings.snap, changes.snap);
+      if (changes.proMode !== undefined) draft.settings.proMode = changes.proMode;
     }),
     reconcileRooms: () => get().execute('Reconcile rooms', (draft) => {
       draft.rooms = reconcileRooms(draft.rooms, draft);

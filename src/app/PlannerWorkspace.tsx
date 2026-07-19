@@ -7,11 +7,13 @@ import { ProjectConflictError, saveProject, updateProjectViewState, type FloorPl
 import { PlanEditor } from '../editor2d/PlanEditor';
 import type { ViewportCamera } from '../editor2d/viewport';
 import { useWorkspaceStore } from '../state/workspaceStore';
+import { useProModeStore, useEffectiveProMode } from '../state/proModeStore';
 import { ExportDialog } from '../ui/ExportDialog';
 import { requestPersistentStorage } from '../persistence/storage';
 import { GuidedTour, type GuidedTourStep } from '../ui/GuidedTour';
 import { CommandButton, CommandMenu, useCommandRegistrations } from '../commands/CommandProvider';
 import { ThemeToggle } from '../ui/ThemeToggle';
+import { ProBadge } from '../ui/ProBadge';
 
 const ThreeDView = lazy(() => import('../editor3d/ThreeDView'));
 
@@ -19,6 +21,8 @@ interface PlannerWorkspaceProps {
   db: FloorPlanDatabase;
   project: ProjectRow;
   showTour: boolean;
+  profileProMode: boolean;
+  onToggleProfileProMode: (value: boolean) => void;
   onTourComplete: () => Promise<void>;
   onBack: () => void;
 }
@@ -42,8 +46,14 @@ interface ProjectViewState {
   viewMode: ViewMode;
 }
 
-export function PlannerWorkspace({ db, project, showTour, onTourComplete, onBack }: PlannerWorkspaceProps) {
+export function PlannerWorkspace({ db, project, showTour, profileProMode, onToggleProfileProMode, onTourComplete, onBack }: PlannerWorkspaceProps) {
   const store = useMemo(() => createDocumentStore(project.document, project.persistedRevision), [project]);
+
+  // Sync pro mode state on mount and when profile default or project changes
+  useEffect(() => {
+    useProModeStore.getState().setProfileDefault(profileProMode);
+    useProModeStore.getState().setProjectOverride(project.document.settings.proMode ?? null);
+  }, [profileProMode, project]);
   const document = useStore(store, (state) => state.document);
   const saveStatus = useStore(store, (state) => state.saveStatus);
   const saveError = useStore(store, (state) => state.saveError);
@@ -142,6 +152,8 @@ export function PlannerWorkspace({ db, project, showTour, onTourComplete, onBack
     if (status === 'saved') onBack();
   };
 
+  const effectiveProMode = useEffectiveProMode();
+
   useCommandRegistrations([
     ['workspace.back', { handler: leave }],
     ['project.save', { handler: () => autosave.flush() }],
@@ -150,6 +162,18 @@ export function PlannerWorkspace({ db, project, showTour, onTourComplete, onBack
     ['view.plan2d', { handler: () => setViewMode('2d'), active: viewMode === '2d' }],
     ['view.preview3d', { handler: () => setViewMode('3d'), active: viewMode === '3d' }],
     ['view.split', { handler: () => setViewMode('split'), active: viewMode === 'split' }],
+    ['app.toggleProMode', {
+      handler: () => {
+        const next = !effectiveProMode;
+        // Update both the project override and the profile default so
+        // the preference carries across projects (progressive disclosure).
+        store.getState().updateSettings({ proMode: next });
+        useProModeStore.getState().setProjectOverride(next);
+        useProModeStore.getState().setProfileDefault(next);
+        onToggleProfileProMode(next);
+      },
+      active: effectiveProMode,
+    }],
   ]);
 
   return (
@@ -165,6 +189,7 @@ export function PlannerWorkspace({ db, project, showTour, onTourComplete, onBack
         </div>
         <div className="segmented workspace-view-toggle" data-tour="editor-view-toggle" aria-label="Workspace view"><CommandButton commandId="view.plan2d" className={viewMode === '2d' ? 'is-active' : ''} aria-pressed={viewMode === '2d'}>2D</CommandButton><CommandButton commandId="view.split" className={viewMode === 'split' ? 'is-active' : ''} aria-pressed={viewMode === 'split'}>Split</CommandButton><CommandButton commandId="view.preview3d" className={viewMode === '3d' ? 'is-active' : ''} aria-pressed={viewMode === '3d'}>3D</CommandButton></div>
         <ThemeToggle />
+        <ProBadge />
         <CommandMenu />
         <CommandButton commandId="help.editorTour" className="top-action tour-replay">Tour</CommandButton>
         <CommandButton commandId="app.shortcutSettings" className="top-action">Shortcuts</CommandButton>

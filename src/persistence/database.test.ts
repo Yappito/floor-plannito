@@ -130,10 +130,10 @@ describe('IndexedDB project persistence', () => {
   it('stores a truthful local profile and onboarding preference', async () => {
     const db = makeDatabase();
     expect((await getAppSettings(db)).onboardingComplete).toBe(false);
-    await saveAppSettings(db, { onboardingComplete: true, localProfile: { displayName: 'Ari', displayUnit: 'imperial', shortcuts: { version: 1, overrides: { 'tool.wall': ['B'] } } }, tours: { homeCompleted: true, editorCompleted: false } });
-    expect(await getAppSettings(db)).toEqual({ onboardingComplete: true, localProfile: { displayName: 'Ari', displayUnit: 'imperial', shortcuts: { version: 1, overrides: { 'tool.wall': ['B'] } } }, tours: { homeCompleted: true, editorCompleted: false } });
+    await saveAppSettings(db, { onboardingComplete: true, localProfile: { displayName: 'Ari', displayUnit: 'imperial', shortcuts: { version: 1, overrides: { 'tool.wall': ['B'] } }, proMode: false }, tours: { homeCompleted: true, editorCompleted: false } });
+    expect(await getAppSettings(db)).toEqual({ onboardingComplete: true, localProfile: { displayName: 'Ari', displayUnit: 'imperial', shortcuts: { version: 1, overrides: { 'tool.wall': ['B'] } }, proMode: false }, tours: { homeCompleted: true, editorCompleted: false } });
     await db.settings.put({ key: 'app', value: { onboardingComplete: 'yes' } as never });
-    expect(await getAppSettings(db)).toEqual({ onboardingComplete: false, localProfile: { displayName: null, displayUnit: 'metric', shortcuts: DEFAULT_SHORTCUT_SETTINGS }, tours: { homeCompleted: false, editorCompleted: false } });
+    expect(await getAppSettings(db)).toEqual({ onboardingComplete: false, localProfile: { displayName: null, displayUnit: 'metric', shortcuts: DEFAULT_SHORTCUT_SETTINGS, proMode: false }, tours: { homeCompleted: false, editorCompleted: false } });
   });
 
   it('adds tour defaults to settings saved before tours without resetting onboarding or profile', async () => {
@@ -141,7 +141,7 @@ describe('IndexedDB project persistence', () => {
     await db.settings.put({ key: 'app', value: { onboardingComplete: true, localProfile: { displayName: 'Existing planner', displayUnit: 'imperial' } } as never });
     expect(await getAppSettings(db)).toEqual({
       onboardingComplete: true,
-      localProfile: { displayName: 'Existing planner', displayUnit: 'imperial', shortcuts: DEFAULT_SHORTCUT_SETTINGS },
+      localProfile: { displayName: 'Existing planner', displayUnit: 'imperial', shortcuts: DEFAULT_SHORTCUT_SETTINGS, proMode: false },
       tours: { homeCompleted: false, editorCompleted: false },
     });
   });
@@ -155,14 +155,14 @@ describe('IndexedDB project persistence', () => {
     } as never });
     expect(await getAppSettings(db)).toEqual({
       onboardingComplete: true,
-      localProfile: { displayName: 'Existing planner', displayUnit: 'imperial', shortcuts: DEFAULT_SHORTCUT_SETTINGS },
+      localProfile: { displayName: 'Existing planner', displayUnit: 'imperial', shortcuts: DEFAULT_SHORTCUT_SETTINGS, proMode: false },
       tours: { homeCompleted: true, editorCompleted: false },
     });
   });
 
   it('strictly rejects malformed shortcut writes without changing the stored row', async () => {
     const db = makeDatabase();
-    const valid = { onboardingComplete: true, localProfile: { displayName: null, displayUnit: 'metric' as const, shortcuts: { version: 1 as const, overrides: { 'tool.wall': ['B'] } } }, tours: { homeCompleted: false, editorCompleted: false } };
+    const valid = { onboardingComplete: true, localProfile: { displayName: null, displayUnit: 'metric' as const, shortcuts: { version: 1 as const, overrides: { 'tool.wall': ['B'] } }, proMode: false }, tours: { homeCompleted: false, editorCompleted: false } };
     await saveAppSettings(db, valid);
     const before = await db.settings.get('app');
     await expect(saveAppSettings(db, { ...valid, localProfile: { ...valid.localProfile, shortcuts: { version: 1, overrides: { unknown: ['X'] } } } } as never)).rejects.toThrow('Unknown command ID');
@@ -179,5 +179,22 @@ describe('IndexedDB project persistence', () => {
     const blob = new Blob(['x'], { type: 'image/png' });
     await db.assets.put({ id, projectId: project.id, metadata: { id, fileName: 'x.png', mimeType: 'image/png', byteSize: 2, createdAt: new Date().toISOString() }, blob });
     await expect(getAssetForProject(db, project.id, id)).rejects.toThrow('metadata is invalid');
+  });
+
+  it('persists proMode in the local profile and defaults it to false', async () => {
+    const db = makeDatabase();
+    expect((await getAppSettings(db)).localProfile.proMode).toBe(false);
+
+    await saveAppSettings(db, { onboardingComplete: true, localProfile: { displayName: null, displayUnit: 'metric', shortcuts: { version: 1, overrides: {} }, proMode: true }, tours: { homeCompleted: false, editorCompleted: false } });
+    expect((await getAppSettings(db)).localProfile.proMode).toBe(true);
+
+    await saveAppSettings(db, { onboardingComplete: true, localProfile: { displayName: null, displayUnit: 'metric', shortcuts: { version: 1, overrides: {} }, proMode: false }, tours: { homeCompleted: false, editorCompleted: false } });
+    expect((await getAppSettings(db)).localProfile.proMode).toBe(false);
+  });
+
+  it('defaults proMode to false for settings saved before proMode existed', async () => {
+    const db = makeDatabase();
+    await db.settings.put({ key: 'app', value: { onboardingComplete: true, localProfile: { displayName: 'Legacy', displayUnit: 'metric' }, tours: { homeCompleted: false, editorCompleted: false } } as never });
+    expect((await getAppSettings(db)).localProfile.proMode).toBe(false);
   });
 });

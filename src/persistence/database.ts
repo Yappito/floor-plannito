@@ -38,6 +38,7 @@ const storedAppSettingsSchema = z.object({
     displayName: z.string().trim().min(1).max(120).nullable(),
     displayUnit: displayUnitSchema,
     shortcuts: z.unknown().optional(),
+    proMode: z.boolean().default(false),
   }).strict(),
   tours: z.object({
     homeCompleted: z.boolean(),
@@ -51,13 +52,14 @@ export interface AppSettings {
     displayName: string | null;
     displayUnit: z.infer<typeof displayUnitSchema>;
     shortcuts: ShortcutSettings;
+    proMode: boolean;
   };
   tours: { homeCompleted: boolean; editorCompleted: boolean };
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   onboardingComplete: false,
-  localProfile: { displayName: null, displayUnit: 'metric', shortcuts: DEFAULT_SHORTCUT_SETTINGS },
+  localProfile: { displayName: null, displayUnit: 'metric', shortcuts: DEFAULT_SHORTCUT_SETTINGS, proMode: false },
   tours: { homeCompleted: false, editorCompleted: false },
 };
 

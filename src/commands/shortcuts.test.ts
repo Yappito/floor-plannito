@@ -32,6 +32,7 @@ describe('command definitions', () => {
     expect(DEFAULT_SHORTCUTS).toEqual({
       'app.commandPalette': ['Mod+K'],
       'app.shortcutSettings': [],
+      'app.toggleProMode': [],
       'project.new': [],
       'project.openArchive': [],
       'help.homeTour': [],
