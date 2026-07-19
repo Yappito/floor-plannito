@@ -1,5 +1,6 @@
 import type { Opening, Vertex, Wall } from '../domain/model';
 import { add, distance, dot, normalize, perpendicular, scale, subtract, type Vec2 } from './vector';
+import { arcTangentAtT, isCurvedWall, signedArcLength } from './arc';
 
 export interface WallFrame {
   origin: Vec2;
@@ -12,8 +13,26 @@ export function wallFrame(wall: Wall, start: Vertex, end: Vertex): WallFrame {
   if (wall.startVertexId !== start.id || wall.endVertexId !== end.id) {
     throw new Error('Vertices do not match wall endpoint references');
   }
+  if (isCurvedWall(wall)) {
+    // For curved walls, use the tangent at the start point.
+    const tangent = arcTangentAtT(wall.curve, start, end, 0);
+    return {
+      origin: start,
+      tangent: normalize(tangent),
+      normal: perpendicular(normalize(tangent)),
+      length: signedArcLength(wall.curve, start, end),
+    };
+  }
   const direction = subtract(end, start);
   return { origin: start, tangent: normalize(direction), normal: perpendicular(normalize(direction)), length: distance(start, end) };
+}
+
+/** Compute the wall length, accounting for arcs. */
+export function wallLength(wall: Wall, start: Vertex, end: Vertex): number {
+  if (isCurvedWall(wall)) {
+    return signedArcLength(wall.curve, start, end);
+  }
+  return distance(start, end);
 }
 
 export function planToWallLocal(point: Vec2, frame: WallFrame): Vec2 {
@@ -23,6 +42,16 @@ export function planToWallLocal(point: Vec2, frame: WallFrame): Vec2 {
 
 export function wallLocalToPlan(point: Vec2, frame: WallFrame): Vec2 {
   return add(frame.origin, add(scale(frame.tangent, point.x), scale(frame.normal, point.y)));
+}
+
+/** Tangent direction at a given wall-relative offset along a wall. */
+export function wallTangentAtOffset(wall: Wall, start: Vertex, end: Vertex, offset: number): Vec2 {
+  if (isCurvedWall(wall)) {
+    const totalLength = signedArcLength(wall.curve, start, end);
+    const t = totalLength > 0 ? Math.max(0, Math.min(1, offset / totalLength)) : 0;
+    return normalize(arcTangentAtT(wall.curve, start, end, t));
+  }
+  return normalize(subtract(end, start));
 }
 
 export interface OpeningValidation {

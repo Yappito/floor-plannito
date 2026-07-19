@@ -8,6 +8,7 @@ import { indexProjectDocument } from '../domain/documentIndexes';
 import { doorLocalGeometry } from '../geometry/doors';
 import type { DerivedRoom } from '../geometry/rooms';
 import { deriveWallSolidBlocks } from '../geometry/walls';
+import { isCurvedWall, signedArcLength, arcTangentAtT, pointAtArcT } from '../geometry/arc';
 import { createGeometryWorkerClient, type GeometryWorkerClient } from '../geometry/geometryWorkerClient';
 import type { DocumentState } from '../state/documentStore';
 import { useWorkspaceStore } from '../state/workspaceStore';
@@ -77,19 +78,81 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
   for (const layer of document.layers.filter((entry) => layerIds.has(entry.id))) {
     for (const wall of document.walls.filter((entry) => entry.layerId === layer.id)) {
       const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId); if (!start || !end) continue;
-      const length = Math.hypot(end.x - start.x, end.y - start.y); const group = new THREE.Group(); group.name = `wall:${wall.id}`;
       const openings = indexes.openingsByWallId.get(wall.id) ?? [];
-      for (const block of deriveWallSolidBlocks(wall, length, openings)) addBox(group, [block.width, block.height, block.depth], [block.x + block.width / 2, block.z + block.height / 2, 0], '#d9d2c5', selected.has(wall.id));
-      for (const opening of openings) {
-        if (opening.kind === 'window') addBox(group, [opening.width * .94, opening.height * .94, .025], [opening.offset + opening.width / 2, opening.sillHeight + opening.height / 2, 0], '#9bc8cf', selected.has(opening.id));
-        else {
-          const geometry = doorLocalGeometry(opening);
-          const closedDirection = Math.sign(geometry.closedLeafEnd.x - geometry.hinge.x);
-          const door = addBox(group, [opening.width * .92, opening.height, .035], [geometry.hinge.x + closedDirection * opening.width * .46, opening.height / 2, -geometry.normalSign * wall.thickness * .55], '#987151', selected.has(opening.id));
-          door.name = `door:${opening.id}`;
+      if (isCurvedWall(wall)) {
+        // For curved walls, tessellate into segments and place blocks along the arc.
+        const arcLen = signedArcLength(wall.curve!, start, end);
+        const group = new THREE.Group(); group.name = `wall:${wall.id}`;
+        const segments = 16;
+        const arcSegLen = arcLen / segments;
+        let segOffset = 0;
+        for (let segIdx = 0; segIdx < segments; segIdx += 1) {
+          const t0 = segIdx / segments;
+          const t1 = (segIdx + 1) / segments;
+          const p0 = pointAtArcT(wall.curve!, start, end, t0);
+          const p1 = pointAtArcT(wall.curve!, start, end, t1);
+          const segLength = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+          // Build solid blocks for this segment, using the arc segment offset.
+          const segOpenings = openings.filter((o) => {
+            const oEnd = o.offset + o.width;
+            return oEnd > segOffset && o.offset < segOffset + arcSegLen;
+          }).map((o) => ({
+            ...o,
+            offset: Math.max(0, o.offset - segOffset),
+            width: Math.min(o.width, arcSegLen - Math.max(0, o.offset - segOffset)),
+          }));
+          if (segOpenings.length > 0 || segIdx === 0 || segIdx === segments - 1) {
+            // Only add visible blocks if there are openings or it's an endpoint segment.
+            for (const block of deriveWallSolidBlocks(wall, segLength, segOpenings)) {
+              addBox(group, [block.width, block.height, block.depth], [block.x - segLength / 2 + block.width / 2, block.z + block.height / 2, 0], '#d9d2c5', selected.has(wall.id));
+            }
+          }
+          // Add window glass (uses the original opening data, not the offset version).
+          for (const opening of openings) {
+            if (opening.kind === 'window') {
+              const oMid = opening.offset + opening.width / 2;
+              if (oMid >= segOffset && oMid < segOffset + arcSegLen) {
+                addBox(group, [opening.width * .94, opening.height * .94, .025], [oMid - segOffset - segLength / 2 + opening.width / 2, opening.sillHeight + opening.height / 2, 0], '#9bc8cf', selected.has(opening.id));
+              }
+            }
+          }
+          segOffset += arcSegLen;
         }
+        // Add door geometry (uses wall-local coordinates, positioned at the door offset).
+        for (const opening of openings) {
+          if (opening.kind === 'door') {
+            const doorTOffset = opening.offset + opening.width / 2;
+            const t = arcLen > 0 ? Math.max(0, Math.min(1, doorTOffset / arcLen)) : 0;
+            const doorPos = pointAtArcT(wall.curve!, start, end, t);
+            const doorTangent = arcTangentAtT(wall.curve!, start, end, t);
+            const doorGroup = new THREE.Group();
+            const geometry = doorLocalGeometry(opening);
+            const closedDirection = Math.sign(geometry.closedLeafEnd.x - geometry.hinge.x);
+            const door = addBox(doorGroup, [opening.width * .92, opening.height, .035], [geometry.hinge.x + closedDirection * opening.width * .46, opening.height / 2, -geometry.normalSign * wall.thickness * .55], '#987151', selected.has(opening.id));
+            door.name = `door:${opening.id}`;
+            doorGroup.position.set(doorPos.x, layer.elevation, -doorPos.y);
+            doorGroup.rotation.y = Math.atan2(doorTangent.y, doorTangent.x);
+            scene.add(doorGroup);
+          }
+        }
+        group.position.set(start.x, layer.elevation, -start.y);
+        group.rotation.y = Math.atan2(end.y - start.y, end.x - start.x);
+        scene.add(group);
+        wallGroups.set(wall.id, group);
+      } else {
+        const length = Math.hypot(end.x - start.x, end.y - start.y); const group = new THREE.Group(); group.name = `wall:${wall.id}`;
+        for (const block of deriveWallSolidBlocks(wall, length, openings)) addBox(group, [block.width, block.height, block.depth], [block.x + block.width / 2, block.z + block.height / 2, 0], '#d9d2c5', selected.has(wall.id));
+        for (const opening of openings) {
+          if (opening.kind === 'window') addBox(group, [opening.width * .94, opening.height * .94, .025], [opening.offset + opening.width / 2, opening.sillHeight + opening.height / 2, 0], '#9bc8cf', selected.has(opening.id));
+          else {
+            const geometry = doorLocalGeometry(opening);
+            const closedDirection = Math.sign(geometry.closedLeafEnd.x - geometry.hinge.x);
+            const door = addBox(group, [opening.width * .92, opening.height, .035], [geometry.hinge.x + closedDirection * opening.width * .46, opening.height / 2, -geometry.normalSign * wall.thickness * .55], '#987151', selected.has(opening.id));
+            door.name = `door:${opening.id}`;
+          }
+        }
+        group.position.set(start.x, layer.elevation, -start.y); group.rotation.y = Math.atan2(end.y - start.y, end.x - start.x); scene.add(group); wallGroups.set(wall.id, group);
       }
-      group.position.set(start.x, layer.elevation, -start.y); group.rotation.y = Math.atan2(end.y - start.y, end.x - start.x); scene.add(group); wallGroups.set(wall.id, group);
     }
     document.items.filter((item) => item.layerId === layer.id).forEach((item) => scene.add(furnitureObject(item, document, selected.has(item.id))));
   }

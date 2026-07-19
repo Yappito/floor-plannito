@@ -1,5 +1,6 @@
 import type { Vertex } from '../domain/model';
 import { closestPointOnSegment, distance, type Vec2 } from './vector';
+import { arcBounds, closestPointOnArc } from './arc';
 
 /**
  * A wall entry as used by the spatial index. Mirrors the shape produced by
@@ -10,6 +11,8 @@ export interface WallEntry {
   id: string;
   start: Vec2;
   end: Vec2;
+  /** Optional curve data for arc walls. Present only for curved walls. */
+  curve?: { centerX: number; centerY: number; sweep: 1 | -1 };
 }
 
 export interface Bounds {
@@ -77,10 +80,20 @@ export function buildSpatialIndex(
   for (let index = 0; index < walls.length; index += 1) {
     const wall = walls[index];
     const entry: IndexedWall = { ...wall, __order: index };
-    const minX = Math.min(wall.start.x, wall.end.x);
-    const maxX = Math.max(wall.start.x, wall.end.x);
-    const minY = Math.min(wall.start.y, wall.end.y);
-    const maxY = Math.max(wall.start.y, wall.end.y);
+    let minX: number; let maxX: number; let minY: number; let maxY: number;
+    if (wall.curve) {
+      // Compute bounding box including arc extrema.
+      const bounds = arcBounds(
+        { type: 'arc', centerX: wall.curve.centerX, centerY: wall.curve.centerY, sweep: wall.curve.sweep },
+        wall.start, wall.end,
+      );
+      minX = bounds.minX; maxX = bounds.maxX; minY = bounds.minY; maxY = bounds.maxY;
+    } else {
+      minX = Math.min(wall.start.x, wall.end.x);
+      maxX = Math.max(wall.start.x, wall.end.x);
+      minY = Math.min(wall.start.y, wall.end.y);
+      maxY = Math.max(wall.start.y, wall.end.y);
+    }
     const firstX = Math.floor(minX / safeCellSize);
     const lastX = Math.floor(maxX / safeCellSize);
     const firstY = Math.floor(minY / safeCellSize);
@@ -174,7 +187,16 @@ export function buildSpatialIndex(
       let best: IndexedWall | null = null;
       let bestDistance = Infinity;
       for (const candidate of candidates) {
-        const projected = closestPointOnSegment(point, candidate.start, candidate.end);
+        let projected: { point: Vec2; t: number; distance: number };
+        if (candidate.curve) {
+          projected = closestPointOnArc(
+            point,
+            { type: 'arc', centerX: candidate.curve.centerX, centerY: candidate.curve.centerY, sweep: candidate.curve.sweep },
+            candidate.start, candidate.end,
+          );
+        } else {
+          projected = closestPointOnSegment(point, candidate.start, candidate.end);
+        }
         if (projected.distance <= tolerance && projected.distance < bestDistance) {
           best = candidate;
           bestDistance = projected.distance;

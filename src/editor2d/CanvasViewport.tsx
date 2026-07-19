@@ -3,8 +3,9 @@ import type { ProjectDocument } from '../domain/model';
 import type { ProjectDocumentIndexes } from '../domain/documentIndexes';
 import { doorPlanGeometry } from '../geometry/doors';
 import { formatArea, formatLength } from '../geometry/units';
-import { distance, type Vec2 } from '../geometry/vector';
+import { distance, normalize, type Vec2 } from '../geometry/vector';
 import { pointAtWallOffset, wallPlanSegments } from './wallGeometry';
+import { isCurvedWall, signedArcLength, arcTangentAtT } from '../geometry/arc';
 import { cameraViewBox, type ViewportCamera, type ViewportSize } from './viewport';
 
 interface CanvasViewportProps {
@@ -109,10 +110,12 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
         if (!start || !end) continue;
         const openings = indexes.openingsByWallId.get(wall.id) ?? [];
         const isWallSelected = selectedSet.has(wall.id);
+        const wallIsCurved = isCurvedWall(wall);
         ctx.strokeStyle = isWallSelected ? '#c15e3e' : '#314a40';
         ctx.fillStyle = isWallSelected ? '#c15e3e' : '#314a40';
         ctx.lineCap = 'butt';
         // Wall segments as thick lines (thickness in world units).
+        // For curved walls, wallPlanSegments returns tessellated arc segments.
         ctx.lineWidth = wall.thickness;
         for (const segment of wallPlanSegments(wall, start, end, openings)) {
           ctx.beginPath();
@@ -122,11 +125,22 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
         }
         // Openings.
         for (const opening of openings) {
-          const begin = pointAtWallOffset(start, end, opening.offset);
-          const finish = pointAtWallOffset(start, end, opening.offset + opening.width);
+          const begin = pointAtWallOffset(start, end, opening.offset, wall);
+          const finish = pointAtWallOffset(start, end, opening.offset + opening.width, wall);
           const isOpeningSelected = selectedSet.has(opening.id);
+          // Compute wall tangent and normal at the opening's mid-point (for correct orientation).
+          let wallTangent: Vec2;
+          if (wallIsCurved) {
+            const arcLen = signedArcLength(wall.curve!, start, end);
+            const midOffset = opening.offset + opening.width / 2;
+            const t = arcLen > 0 ? Math.max(0, Math.min(1, midOffset / arcLen)) : 0;
+            wallTangent = normalize(arcTangentAtT(wall.curve!, start, end, t));
+          } else {
+            wallTangent = normalize({ x: end.x - start.x, y: end.y - start.y });
+          }
+          const wallNormal: Vec2 = { x: -wallTangent.y, y: wallTangent.x };
           if (opening.kind === 'door') {
-            const geo = doorPlanGeometry(opening, start, end);
+            const geo = doorPlanGeometry(opening, start, end, wall);
             // Door leaf line + swing arc.
             ctx.strokeStyle = isOpeningSelected ? '#c15e3e' : '#375449';
             ctx.lineWidth = 1.5 / scale;
@@ -148,17 +162,14 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
             ctx.setLineDash([]);
           } else {
             // Window: two parallel lines offset by wall.thickness * 0.28.
-            const dir = { x: end.x - start.x, y: end.y - start.y };
-            const len = Math.hypot(dir.x, dir.y) || 1;
-            const n = { x: -dir.y / len, y: dir.x / len };
             const off = wall.thickness * 0.28;
             ctx.strokeStyle = isOpeningSelected ? '#c15e3e' : '#375449';
             ctx.lineWidth = 1.5 / scale;
             ctx.beginPath();
-            ctx.moveTo(begin.x + n.x * off, begin.y + n.y * off);
-            ctx.lineTo(finish.x + n.x * off, finish.y + n.y * off);
-            ctx.moveTo(begin.x - n.x * off, begin.y - n.y * off);
-            ctx.lineTo(finish.x - n.x * off, finish.y - n.y * off);
+            ctx.moveTo(begin.x + wallNormal.x * off, begin.y + wallNormal.y * off);
+            ctx.lineTo(finish.x + wallNormal.x * off, finish.y + wallNormal.y * off);
+            ctx.moveTo(begin.x - wallNormal.x * off, begin.y - wallNormal.y * off);
+            ctx.lineTo(finish.x - wallNormal.x * off, finish.y - wallNormal.y * off);
             ctx.stroke();
           }
         }

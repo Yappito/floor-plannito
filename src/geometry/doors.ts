@@ -1,5 +1,6 @@
-import type { DoorOpening } from '../domain/model';
+import type { DoorOpening, Wall } from '../domain/model';
 import { add, normalize, perpendicular, scale, subtract, type Vec2 } from './vector';
+import { isCurvedWall, signedArcLength, arcTangentAtT, pointAtArcT, type ArcCurve } from './arc';
 
 type DoorOrientation = Pick<DoorOpening, 'offset' | 'width' | 'hingeSide' | 'swingSide'>;
 const FULL_CIRCLE = Math.PI * 2;
@@ -53,11 +54,39 @@ export function doorLocalGeometry(door: DoorOrientation): DoorGeometry {
   };
 }
 
-export function doorPlanGeometry(door: DoorOrientation, wallStart: Vec2, wallEnd: Vec2): DoorGeometry {
+/**
+ * Compute door plan geometry, handling curved walls by using the wall tangent
+ * at the opening's offset position. For straight walls this behaves identically
+ * to the original implementation.
+ */
+export function doorPlanGeometry(
+  door: DoorOrientation,
+  wallStart: Vec2,
+  wallEnd: Vec2,
+  wall?: Pick<Wall, 'curve'> | null,
+): DoorGeometry {
   const local = doorLocalGeometry(door);
-  const tangent = normalize(subtract(wallEnd, wallStart));
-  const normal = perpendicular(tangent);
-  const toPlan = (point: Vec2): Vec2 => add(wallStart, add(scale(tangent, point.x), scale(normal, point.y)));
+
+  let tangent: Vec2;
+  let normal: Vec2;
+  let origin: Vec2;
+
+  if (wall && isCurvedWall(wall as Wall)) {
+    const arcCurve = wall.curve as ArcCurve;
+    const totalLength = signedArcLength(arcCurve, wallStart, wallEnd);
+    const midOffset = door.offset + door.width / 2;
+    const t = totalLength > 0 ? Math.max(0, Math.min(1, midOffset / totalLength)) : 0;
+    tangent = normalize(arcTangentAtT(arcCurve, wallStart, wallEnd, t));
+    normal = perpendicular(tangent);
+    const originT = totalLength > 0 ? Math.max(0, Math.min(1, door.offset / totalLength)) : 0;
+    origin = pointAtArcT(arcCurve, wallStart, wallEnd, originT);
+  } else {
+    tangent = normalize(subtract(wallEnd, wallStart));
+    normal = perpendicular(tangent);
+    origin = { x: wallStart.x, y: wallStart.y };
+  }
+
+  const toPlan = (point: Vec2): Vec2 => add(origin, add(scale(tangent, point.x), scale(normal, point.y)));
   return {
     hinge: toPlan(local.hinge),
     closedLeafEnd: toPlan(local.closedLeafEnd),

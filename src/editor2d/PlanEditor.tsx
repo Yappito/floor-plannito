@@ -13,6 +13,7 @@ import { roomCentroid } from '../domain/rooms';
 import { buildSpatialIndex } from '../geometry/spatialIndex';
 import { formatArea, formatLength, parseLength } from '../geometry/units';
 import { closestPointOnSegment, distance, normalize, type Vec2 } from '../geometry/vector';
+import { isCurvedWall, signedArcLength, closestPointOnArc, arcTangentAtT } from '../geometry/arc';
 import { planToSource } from '../geometry/transforms';
 import { validateOpeningIntervals } from '../geometry/walls';
 import { getAssetForProject, type FloorPlanDatabase } from '../persistence/database';
@@ -191,11 +192,21 @@ function LengthField({ label, value, unit, disabled, onCommit }: { label: string
 }
 
 function OpeningSymbol({ opening, wall, start, end, selected, onPointerDown }: { opening: Opening; wall: Wall; start: Vertex; end: Vertex; selected: boolean; onPointerDown: (event: ReactPointerEvent<SVGGElement>) => void }) {
-  const direction = normalize({ x: end.x - start.x, y: end.y - start.y });
-  const begin = pointAtWallOffset(start, end, opening.offset);
-  const finish = pointAtWallOffset(start, end, opening.offset + opening.width);
+  const wallIsCurved = isCurvedWall(wall);
+  // Compute direction at the opening's mid-point (important for curved walls).
+  let direction: Vec2;
+  if (wallIsCurved) {
+    const arcLen = signedArcLength(wall.curve!, start, end);
+    const midOffset = opening.offset + opening.width / 2;
+    const t = arcLen > 0 ? Math.max(0, Math.min(1, midOffset / arcLen)) : 0;
+    direction = normalize(arcTangentAtT(wall.curve!, start, end, t));
+  } else {
+    direction = normalize({ x: end.x - start.x, y: end.y - start.y });
+  }
+  const begin = pointAtWallOffset(start, end, opening.offset, wall);
+  const finish = pointAtWallOffset(start, end, opening.offset + opening.width, wall);
   const angle = Math.atan2(direction.y, direction.x) * 180 / Math.PI;
-  const doorGeometry = opening.kind === 'door' ? doorPlanGeometry(opening, start, end) : null;
+  const doorGeometry = opening.kind === 'door' ? doorPlanGeometry(opening, start, end, wall) : null;
   return <g className={`opening-symbol ${selected ? 'is-selected' : ''}`} onPointerDown={onPointerDown}>
     <line className="entity-hit" x1={begin.x} y1={begin.y} x2={finish.x} y2={finish.y} />
     {opening.kind === 'door' && doorGeometry ? <>
@@ -364,7 +375,11 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
   const wallSnapEntries = useMemo(() => activeWalls.flatMap((wall) => {
     const start = indexes.verticesById.get(wall.startVertexId);
     const end = indexes.verticesById.get(wall.endVertexId);
-    return start && end ? [{ id: wall.id, start, end }] : [];
+    if (!start || !end) return [];
+    if (wall.curve) {
+      return [{ id: wall.id, start, end, curve: { centerX: wall.curve.centerX, centerY: wall.curve.centerY, sweep: wall.curve.sweep } }];
+    }
+    return [{ id: wall.id, start, end }];
   }), [activeWalls, indexes]);
   const spatialIndex = useMemo(() => buildSpatialIndex(activeVertices, wallSnapEntries, document.settings.grid.spacing || 1), [activeVertices, wallSnapEntries, document.settings.grid.spacing]);
   const snapped = useCallback((point: Vec2) => snapPoint({
@@ -461,12 +476,24 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     const start = indexes.verticesById.get(wall.startVertexId);
     const end = indexes.verticesById.get(wall.endVertexId);
     if (!start || !end) return;
-    const projection = closestPointOnSegment(point, start, end);
-    const wallLength = distance(start, end);
+    const wallIsCurved = isCurvedWall(wall);
+    let offset: number;
+    let wallLength: number;
+    if (wallIsCurved) {
+      const arcLen = signedArcLength(wall.curve!, start, end);
+      wallLength = arcLen;
+      // Find the closest point on the arc to determine the offset.
+      const closest = closestPointOnArc(point, wall.curve!, start, end);
+      offset = closest.t * arcLen - (kind === 'door' ? 0.9 : 1.2) / 2;
+    } else {
+      const projection = closestPointOnSegment(point, start, end);
+      wallLength = distance(start, end);
+      offset = projection.t * wallLength - (kind === 'door' ? 0.9 : 1.2) / 2;
+    }
     const width = kind === 'door' ? 0.9 : 1.2;
     const openingBase = {
       id: createId(), layerId: wall.layerId, wallId: wall.id,
-      offset: Math.max(0, Math.min(wallLength - width, projection.t * wallLength - width / 2)), width,
+      offset: Math.max(0, Math.min(wallLength - width, offset)), width,
       sillHeight: kind === 'door' ? 0 : 0.9, height: kind === 'door' ? 2.1 : 1.2,
     };
     const opening: Opening = kind === 'door'
@@ -1178,12 +1205,15 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
             {document.walls.filter((wall) => wall.layerId === layer.id).map((wall) => {
               const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId); if (!start || !end) return null;
               const openings = indexes.openingsByWallId.get(wall.id) ?? []; const isSelected = selectedIds.includes(wall.id);
+              const wallIsCurved = isCurvedWall(wall);
               return <g key={wall.id} className={isSelected ? 'is-selected' : ''}>
                 {!useCanvasViewport && wallPlanSegments(wall, start, end, openings).map((segment, index) => <line key={index} className="wall-line" x1={segment.start.x} y1={segment.start.y} x2={segment.end.x} y2={segment.end.y} strokeWidth={wall.thickness} />)}
-                <line className="entity-hit" x1={start.x} y1={start.y} x2={end.x} y2={end.y} onPointerDown={(event) => { if (tool === 'door' || tool === 'window') { event.stopPropagation(); placeOpening(wall, worldPoint(event.clientX, event.clientY), tool); } else entityPointerDown(wall.id, event); }} />
+                {wallIsCurved
+                  ? <path className="entity-hit" d={wallPlanSegments(wall, start, end, []).map((s) => `M ${s.start.x} ${s.start.y} L ${s.end.x} ${s.end.y}`).join(' ')} fill="none" onPointerDown={(event) => { if (tool === 'door' || tool === 'window') { event.stopPropagation(); placeOpening(wall, worldPoint(event.clientX, event.clientY), tool); } else entityPointerDown(wall.id, event); }} />
+                  : <line className="entity-hit" x1={start.x} y1={start.y} x2={end.x} y2={end.y} onPointerDown={(event) => { if (tool === 'door' || tool === 'window') { event.stopPropagation(); placeOpening(wall, worldPoint(event.clientX, event.clientY), tool); } else entityPointerDown(wall.id, event); }} />}
                 {isSelected && <><circle className="entity-handle" cx={start.x} cy={start.y} r={6 / camera.zoom} onPointerDown={(event) => vertexPointerDown(wall.startVertexId, wall.id, event)} /><circle className="entity-handle" cx={end.x} cy={end.y} r={6 / camera.zoom} onPointerDown={(event) => vertexPointerDown(wall.endVertexId, wall.id, event)} /></>}
                 {!useCanvasViewport && openings.map((opening) => <OpeningSymbol key={opening.id} opening={opening} wall={wall} start={start} end={end} selected={selectedIds.includes(opening.id)} onPointerDown={(event) => entityPointerDown(opening.id, event)} />)}
-                {useCanvasViewport && openings.map((opening) => { const begin = pointAtWallOffset(start, end, opening.offset); const finish = pointAtWallOffset(start, end, opening.offset + opening.width); return <line key={opening.id} className="entity-hit" x1={begin.x} y1={begin.y} x2={finish.x} y2={finish.y} onPointerDown={(event) => entityPointerDown(opening.id, event)} />; })}
+                {useCanvasViewport && openings.map((opening) => { const begin = pointAtWallOffset(start, end, opening.offset, wall); const finish = pointAtWallOffset(start, end, opening.offset + opening.width, wall); return <line key={opening.id} className="entity-hit" x1={begin.x} y1={begin.y} x2={finish.x} y2={finish.y} onPointerDown={(event) => entityPointerDown(opening.id, event)} />; })}
               </g>;
             })}
             {!useCanvasViewport && document.items.filter((item) => item.layerId === layer.id).map((item) => { const dragging = drag?.ids.includes(item.id); return <g key={item.id} transform={`translate(${item.transform.x + (dragging ? dragDelta.x : 0)} ${item.transform.y + (dragging ? dragDelta.y : 0)}) rotate(${item.transform.rotation * 180 / Math.PI})`} className={`plan-item ${selectedIds.includes(item.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(item.id, event)}><FurnitureSymbol item={item} /></g>; })}

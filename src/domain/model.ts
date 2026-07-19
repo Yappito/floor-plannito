@@ -133,7 +133,14 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
     vertices: z.array(z.object({ id, layerId: id, x: finite, y: finite }).strict()).max(PROJECT_COLLECTION_LIMITS.vertices),
     walls: z.array(
       z
-        .object({ id, layerId: id, startVertexId: id, endVertexId: id, thickness: positive, height: positive })
+        .object({
+          id, layerId: id, startVertexId: id, endVertexId: id, thickness: positive, height: positive,
+          curve: z.object({
+            centerX: finite,
+            centerY: finite,
+            sweep: z.union([z.literal(1), z.literal(-1)]),
+          }).strict().optional(),
+        })
         .strict(),
     ).max(PROJECT_COLLECTION_LIMITS.walls),
     openings: z.array(projectOpeningSchema).max(PROJECT_COLLECTION_LIMITS.openings),
@@ -260,6 +267,17 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
         context.addIssue({ code: 'custom', message: `Wall ${wall.id} endpoints must differ` });
       } else if (start.x === end.x && start.y === end.y) {
         context.addIssue({ code: 'custom', message: `Wall ${wall.id} must have a positive length` });
+      } else if (wall.curve) {
+        // Validate arc curve: center must be finite, start/end must not coincide with center.
+        const dxc = start.x - wall.curve.centerX;
+        const dyc = start.y - wall.curve.centerY;
+        const dxc2 = end.x - wall.curve.centerX;
+        const dyc2 = end.y - wall.curve.centerY;
+        const r1 = Math.hypot(dxc, dyc);
+        const r2 = Math.hypot(dxc2, dyc2);
+        if (r1 < 1e-9 || r2 < 1e-9) {
+          context.addIssue({ code: 'custom', message: `Wall ${wall.id} arc center must not coincide with an endpoint` });
+        }
       }
     }
     const openingsByWall = new Map<string, typeof document.openings>();
@@ -273,11 +291,27 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       } else if (wall.layerId !== opening.layerId) {
         context.addIssue({ code: 'custom', message: `Opening ${opening.id} must be on its wall's layer` });
       } else {
-        const start = vertices.get(wall.startVertexId);
-        const end = vertices.get(wall.endVertexId);
-        if (start && end) {
-          const wallLength = Math.hypot(end.x - start.x, end.y - start.y);
-          if (opening.offset + opening.width > wallLength) {
+        const ws = vertices.get(wall.startVertexId);
+        const we = vertices.get(wall.endVertexId);
+        if (ws && we) {
+          let wLen = Math.hypot(we.x - ws.x, we.y - ws.y);
+          if (wall.curve) {
+            const dx1 = ws.x - wall.curve.centerX;
+            const dy1 = ws.y - wall.curve.centerY;
+            const dx2 = we.x - wall.curve.centerX;
+            const dy2 = we.y - wall.curve.centerY;
+            const r1 = Math.hypot(dx1, dy1);
+            const r2 = Math.hypot(dx2, dy2);
+            if (r1 >= 1e-9 && r2 >= 1e-9) {
+              const a1 = Math.atan2(dy1, dx1);
+              const a2 = Math.atan2(dy2, dx2);
+              let delta = a2 - a1;
+              if (wall.curve.sweep === 1 && delta < 0) delta += Math.PI * 2;
+              else if (wall.curve.sweep === -1 && delta > 0) delta -= Math.PI * 2;
+              wLen = Math.abs(delta * (r1 + r2) / 2);
+            }
+          }
+          if (opening.offset + opening.width > wLen) {
             context.addIssue({ code: 'custom', message: `Opening ${opening.id} extends beyond the wall` });
           }
           if (opening.sillHeight + opening.height > wall.height) {

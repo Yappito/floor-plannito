@@ -1,6 +1,7 @@
 import type { ProjectDocument, Vertex, Wall } from '../domain/model';
 import { createId } from '../domain/defaults';
 import { closestPointOnSegment, distance, type Vec2 } from '../geometry/vector';
+import { isCurvedWall, signedArcLength, closestPointOnArc, pointAtArcT } from '../geometry/arc';
 
 /**
  * Results of a topology edit operation.
@@ -42,6 +43,10 @@ export function splitWallAt(
   const end = document.vertices.find((v) => v.id === wall.endVertexId);
   if (!start || !end) throw new Error('Wall has missing endpoints');
 
+  if (isCurvedWall(wall)) {
+    return splitCurvedWallAt(document, wall, start, end, point, minSegment);
+  }
+
   const projection = closestPointOnSegment(point, start, end);
   const wallLength = distance(start, end);
   if (projection.t <= minSegment / wallLength || projection.t >= 1 - minSegment / wallLength) {
@@ -60,13 +65,10 @@ export function splitWallAt(
   for (const opening of openingsOnWall) {
     const openEnd = opening.offset + opening.width;
     if (openEnd <= splitOffset + 1e-9) {
-      // Fully in first sub-wall
       openingUpdates.push({ id: opening.id, wallId: newWall1.id });
     } else if (opening.offset >= splitOffset - 1e-9) {
-      // Fully in second sub-wall
       openingUpdates.push({ id: opening.id, wallId: newWall2.id, offset: opening.offset - splitOffset });
     } else {
-      // Straddles the split point: truncate at split and assign to first sub-wall
       openingUpdates.push({ id: opening.id, wallId: newWall1.id, width: splitOffset - opening.offset });
     }
   }
@@ -77,6 +79,63 @@ export function splitWallAt(
     updateVertices: [],
     updateOpenings: openingUpdates,
     removeWallIds: [wallId],
+    removeVertexIds: [],
+  };
+}
+
+/** Split a curved wall at a point along its arc. */
+function splitCurvedWallAt(
+  document: Pick<ProjectDocument, 'vertices' | 'walls' | 'openings'>,
+  wall: Wall & { curve: import('../geometry/arc').ArcCurve },
+  start: Vertex, end: Vertex,
+  point: Vec2,
+  minSegment: number,
+): TopologyMutations {
+  const arcLen = signedArcLength(wall.curve, start, end);
+  const closest = closestPointOnArc(point, wall.curve, start, end);
+  const splitOffset = closest.t * arcLen;
+
+  if (splitOffset < minSegment || splitOffset > arcLen - minSegment) {
+    throw new Error('Split point is too close to the wall endpoint.');
+  }
+
+  const newPoint = pointAtArcT(wall.curve, start, end, closest.t);
+  const newVertex: Vertex = { id: createId(), layerId: wall.layerId, x: newPoint.x, y: newPoint.y };
+
+  // Both resulting walls keep the same center and sweep.
+  const newWall1: Wall = {
+    id: createId(), layerId: wall.layerId,
+    startVertexId: wall.startVertexId, endVertexId: newVertex.id,
+    thickness: wall.thickness, height: wall.height,
+    curve: { centerX: wall.curve.centerX, centerY: wall.curve.centerY, sweep: wall.curve.sweep },
+  };
+  const newWall2: Wall = {
+    id: createId(), layerId: wall.layerId,
+    startVertexId: newVertex.id, endVertexId: wall.endVertexId,
+    thickness: wall.thickness, height: wall.height,
+    curve: { centerX: wall.curve.centerX, centerY: wall.curve.centerY, sweep: wall.curve.sweep },
+  };
+
+  const openingsOnWall = document.openings.filter((o) => o.wallId === wall.id);
+  const openingUpdates: TopologyMutations['updateOpenings'] = [];
+
+  for (const opening of openingsOnWall) {
+    const openEnd = opening.offset + opening.width;
+    if (openEnd <= splitOffset + 1e-9) {
+      openingUpdates.push({ id: opening.id, wallId: newWall1.id });
+    } else if (opening.offset >= splitOffset - 1e-9) {
+      openingUpdates.push({ id: opening.id, wallId: newWall2.id, offset: opening.offset - splitOffset });
+    } else {
+      openingUpdates.push({ id: opening.id, wallId: newWall1.id, width: splitOffset - opening.offset });
+    }
+  }
+
+  return {
+    addVertices: [newVertex],
+    addWalls: [newWall1, newWall2],
+    updateVertices: [],
+    updateOpenings: openingUpdates,
+    removeWallIds: [wall.id],
     removeVertexIds: [],
   };
 }
@@ -211,13 +270,37 @@ export function moveWholeWall(
   const end = document.vertices.find((v) => v.id === wall.endVertexId);
   if (!start || !end) throw new Error('Wall has missing endpoints');
 
-  return {
-    ...emptyMutations(),
-    updateVertices: [
-      { id: wall.startVertexId, x: start.x + delta.x, y: start.y + delta.y },
-      { id: wall.endVertexId, x: end.x + delta.x, y: end.y + delta.y },
-    ],
-  };
+  const updates: { id: string; x: number; y: number }[] = [
+    { id: wall.startVertexId, x: start.x + delta.x, y: start.y + delta.y },
+    { id: wall.endVertexId, x: end.x + delta.x, y: end.y + delta.y },
+  ];
+
+  // Also update the arc center if the wall is curved.
+  if (wall.curve) {
+    // The wall schema doesn't allow updating curve directly via vertex updates;
+    // but we need to update the wall's curve center. We add a wall-level update
+    // by removing and re-adding the wall. For simplicity, we just update the
+    // store's wall curve via the mutation return - but the mutation only supports
+    // vertex updates. For now, return an additional remove+add pattern.
+    // Actually, since the vertices move and the curve stays relative to vertices,
+    // we need to move the center by the same delta. We'll encode this as a wall
+    // replacement (remove old, add new).
+    return {
+      ...emptyMutations(),
+      updateVertices: updates,
+      addWalls: [{
+        ...wall,
+        curve: {
+          centerX: wall.curve.centerX + delta.x,
+          centerY: wall.curve.centerY + delta.y,
+          sweep: wall.curve.sweep,
+        },
+      }],
+      removeWallIds: [wallId],
+    };
+  }
+
+  return { ...emptyMutations(), updateVertices: updates };
 }
 
 /**
@@ -239,6 +322,9 @@ export function areWallsCollinear(
   wall2: Wall,
   tolerance = 0.001,
 ): boolean {
+  // Curved walls are not collinear with any other wall.
+  if (wall1.curve || wall2.curve) return false;
+
   const sharedVertexId =
     wall1.startVertexId === wall2.startVertexId ? wall1.startVertexId :
     wall1.startVertexId === wall2.endVertexId ? wall1.startVertexId :
@@ -281,6 +367,8 @@ export function findOverlappingWalls(
       const w1 = document.walls[i];
       const w2 = document.walls[j];
       if (w1.layerId !== w2.layerId) continue;
+      // Skip curved walls for overlap detection.
+      if (w1.curve || w2.curve) continue;
 
       const s1 = verticesById.get(w1.startVertexId);
       const e1 = verticesById.get(w1.endVertexId);

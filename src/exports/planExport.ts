@@ -4,6 +4,7 @@ import { formatLength } from '../geometry/units';
 import { normalize, perpendicular } from '../geometry/vector';
 import { sourceToPlan } from '../geometry/transforms';
 import { pointAtWallOffset, wallPlanSegments } from '../editor2d/wallGeometry';
+import { isCurvedWall, signedArcLength, arcTangentAtT } from '../geometry/arc';
 import { conservativeTextCorners } from '../editor2d/textBounds';
 import { indexProjectDocument } from '../domain/documentIndexes';
 
@@ -73,21 +74,54 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
       const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId);
       if (!start || !end) continue;
       const openings = indexes.openingsByWallId.get(wall.id) ?? [];
-      for (const segment of wallPlanSegments(wall, start, end, openings)) layerMarkup.push(`<line class="wall" x1="${n(segment.start.x)}" y1="${n(segment.start.y)}" x2="${n(segment.end.x)}" y2="${n(segment.end.y)}" stroke-width="${n(wall.thickness)}"/>`);
-      const halfThickness = wall.thickness / 2;
-      for (const endpoint of [start, end]) points.push(
-        { x: endpoint.x - halfThickness, y: endpoint.y - halfThickness }, { x: endpoint.x + halfThickness, y: endpoint.y - halfThickness },
-        { x: endpoint.x + halfThickness, y: endpoint.y + halfThickness }, { x: endpoint.x - halfThickness, y: endpoint.y + halfThickness },
-      );
+      const isCurved = isCurvedWall(wall);
+      if (isCurved) {
+        // Curved wall: export as SVG path with arc commands.
+        const segments = wallPlanSegments(wall, start, end, openings);
+        if (segments.length > 0) {
+          let pathD = `M ${n(segments[0].start.x)} ${n(segments[0].start.y)}`;
+          for (const seg of segments) {
+            pathD += ` L ${n(seg.end.x)} ${n(seg.end.y)}`;
+          }
+          layerMarkup.push(`<path class="wall" d="${pathD}" stroke-width="${n(wall.thickness)}"/>`);
+        }
+      } else {
+        for (const segment of wallPlanSegments(wall, start, end, openings)) layerMarkup.push(`<line class="wall" x1="${n(segment.start.x)}" y1="${n(segment.start.y)}" x2="${n(segment.end.x)}" y2="${n(segment.end.y)}" stroke-width="${n(wall.thickness)}"/>`);
+      }
+      // Bounds points: include tessellated arc bounds for curved walls.
+      if (isCurved) {
+        const arcLen = signedArcLength(wall.curve!, start, end);
+        for (let i = 0; i <= 8; i += 1) {
+          const t = i / 8;
+          const pt = pointAtWallOffset(start, end, t * arcLen, wall);
+          points.push({ x: pt.x - wall.thickness / 2, y: pt.y - wall.thickness / 2 });
+          points.push({ x: pt.x + wall.thickness / 2, y: pt.y + wall.thickness / 2 });
+        }
+      } else {
+        const halfThickness = wall.thickness / 2;
+        for (const endpoint of [start, end]) points.push(
+          { x: endpoint.x - halfThickness, y: endpoint.y - halfThickness }, { x: endpoint.x + halfThickness, y: endpoint.y - halfThickness },
+          { x: endpoint.x + halfThickness, y: endpoint.y + halfThickness }, { x: endpoint.x - halfThickness, y: endpoint.y + halfThickness },
+        );
+      }
       const direction = normalize({ x: end.x - start.x, y: end.y - start.y });
+      const openWallTangent = isCurved
+        ? (offset: number) => {
+            const arcLen = signedArcLength(wall.curve!, start, end);
+            const t = arcLen > 0 ? Math.max(0, Math.min(1, offset / arcLen)) : 0;
+            return arcTangentAtT(wall.curve!, start, end, t);
+          }
+        : () => direction;
       for (const opening of openings) {
-        const begin = pointAtWallOffset(start, end, opening.offset); const finish = pointAtWallOffset(start, end, opening.offset + opening.width);
+        const begin = pointAtWallOffset(start, end, opening.offset, wall);
+        const finish = pointAtWallOffset(start, end, opening.offset + opening.width, wall);
         if (opening.kind === 'door') {
-          const geometry = doorPlanGeometry(opening, start, end);
+          const geometry = doorPlanGeometry(opening, start, end, wall);
           layerMarkup.push(`<g class="opening door"><line x1="${n(geometry.hinge.x)}" y1="${n(geometry.hinge.y)}" x2="${n(geometry.openLeafEnd.x)}" y2="${n(geometry.openLeafEnd.y)}"/><path d="M ${n(geometry.closedLeafEnd.x)} ${n(geometry.closedLeafEnd.y)} A ${n(opening.width)} ${n(opening.width)} 0 0 ${geometry.arcSweepFlag} ${n(geometry.openLeafEnd.x)} ${n(geometry.openLeafEnd.y)}"/></g>`);
           points.push(...doorGeometryBoundsPoints(geometry, opening.width));
         } else {
-          const angle = Math.atan2(direction.y, direction.x) * 180 / Math.PI;
+          const tangent = openWallTangent(opening.offset + opening.width / 2);
+          const angle = Math.atan2(tangent.y, tangent.x) * 180 / Math.PI;
           layerMarkup.push(`<g class="opening window" transform="translate(${n(begin.x)} ${n(begin.y)}) rotate(${n(angle)})"><line x1="0" y1="${n(-wall.thickness * .28)}" x2="${n(opening.width)}" y2="${n(-wall.thickness * .28)}"/><line x1="0" y1="${n(wall.thickness * .28)}" x2="${n(opening.width)}" y2="${n(wall.thickness * .28)}"/></g>`);
           points.push(begin, finish);
         }

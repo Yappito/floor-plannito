@@ -3,6 +3,7 @@ import type { ProjectDocument } from '../domain/model';
 import { doorGeometryBoundsPoints, doorPlanGeometry } from '../geometry/doors';
 import { sourceToPlan } from '../geometry/transforms';
 import type { Vec2 } from '../geometry/vector';
+import { isCurvedWall, pointAtArcT } from '../geometry/arc';
 import type { WorldBounds } from './viewport';
 import { conservativeTextCorners } from './textBounds';
 
@@ -23,6 +24,17 @@ function rotatedItemCorners(item: ProjectDocument['items'][number]): Vec2[] {
 export function boundsForDocument(document: ProjectDocument): WorldBounds {
   const points: Vec2[] = document.vertices.map((vertex) => ({ x: vertex.x, y: vertex.y }));
   const indexes = indexProjectDocument(document);
+  // Add arc wall bounds (tessellate each curved wall).
+  for (const wall of document.walls) {
+    if (!isCurvedWall(wall)) continue;
+    const start = indexes.verticesById.get(wall.startVertexId);
+    const end = indexes.verticesById.get(wall.endVertexId);
+    if (!start || !end) continue;
+    for (let i = 0; i <= 8; i += 1) {
+      const pt = pointAtArcT(wall.curve!, start, end, i / 8);
+      points.push(pt);
+    }
+  }
   document.openings.forEach((opening) => {
     if (opening.kind !== 'door') return;
     const wall = indexes.wallsById.get(opening.wallId);
