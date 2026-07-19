@@ -200,5 +200,7 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     rooms,
     backgrounds: [],
     assets: [],
+    guideLines: [],
+    guidePoints: [],
   };
 }

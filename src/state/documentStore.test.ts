@@ -412,6 +412,137 @@ describe('document command store', () => {
     expect(store.getState().undoStack).toHaveLength(0);
   });
 
+  it('adds a guide line as an undoable command', () => {
+    const document = createDefaultProject();
+    const store = createDocumentStore(document);
+    const gl = { id: createId(), layerId: document.layers[0].id, x: 5, y: 10, dx: 1, dy: 0, locked: false };
+
+    store.getState().addGuideLine(gl);
+    expect(store.getState().document.guideLines).toHaveLength(1);
+    expect(store.getState().document.guideLines[0].id).toBe(gl.id);
+    expect(store.getState().undoStack).toHaveLength(1);
+    expect(store.getState().undoStack[0].name).toBe('Add guide line');
+
+    store.getState().undo();
+    expect(store.getState().document.guideLines).toHaveLength(0);
+
+    store.getState().redo();
+    expect(store.getState().document.guideLines).toHaveLength(1);
+    expect(store.getState().document.guideLines[0].id).toBe(gl.id);
+  });
+
+  it('adds a guide point as an undoable command', () => {
+    const document = createDefaultProject();
+    const store = createDocumentStore(document);
+    const gp = { id: createId(), layerId: document.layers[0].id, x: 3, y: 7, locked: false };
+
+    store.getState().addGuidePoint(gp);
+    expect(store.getState().document.guidePoints).toHaveLength(1);
+    expect(store.getState().undoStack).toHaveLength(1);
+    expect(store.getState().undoStack[0].name).toBe('Add guide point');
+
+    store.getState().undo();
+    expect(store.getState().document.guidePoints).toHaveLength(0);
+
+    store.getState().redo();
+    expect(store.getState().document.guidePoints).toHaveLength(1);
+  });
+
+  it('updates and deletes a guide line', () => {
+    const document = createDefaultProject();
+    const store = createDocumentStore(document);
+    const gl = { id: createId(), layerId: document.layers[0].id, x: 0, y: 0, dx: 1, dy: 0, locked: false };
+    store.getState().addGuideLine(gl);
+
+    store.getState().updateGuideLine(gl.id, { locked: true });
+    expect(store.getState().document.guideLines[0].locked).toBe(true);
+    expect(store.getState().undoStack).toHaveLength(2);
+
+    store.getState().undo();
+    expect(store.getState().document.guideLines[0].locked).toBe(false);
+
+    store.getState().deleteGuideLine(gl.id);
+    expect(store.getState().document.guideLines).toHaveLength(0);
+
+    store.getState().undo();
+    expect(store.getState().document.guideLines).toHaveLength(1);
+  });
+
+  it('deletes a guide point and rejects deleting non-existent guide entities', () => {
+    const document = createDefaultProject();
+    const store = createDocumentStore(document);
+    const gp = { id: createId(), layerId: document.layers[0].id, x: 1, y: 2, locked: false };
+    store.getState().addGuidePoint(gp);
+    expect(store.getState().document.guidePoints).toHaveLength(1);
+
+    store.getState().deleteGuidePoint(gp.id);
+    expect(store.getState().document.guidePoints).toHaveLength(0);
+
+    expect(() => store.getState().deleteGuidePoint('no-such-id')).toThrow('Guide point not found');
+    expect(() => store.getState().deleteGuideLine('no-such-id')).toThrow('Guide line not found');
+  });
+
+  it('updates a guide point', () => {
+    const document = createDefaultProject();
+    const store = createDocumentStore(document);
+    const gp = { id: createId(), layerId: document.layers[0].id, x: 1, y: 2, locked: false };
+    store.getState().addGuidePoint(gp);
+
+    store.getState().updateGuidePoint(gp.id, { locked: true });
+    expect(store.getState().document.guidePoints[0].locked).toBe(true);
+
+    store.getState().updateGuidePoint(gp.id, { x: 5, y: 6 });
+    expect(store.getState().document.guidePoints[0].x).toBe(5);
+    expect(store.getState().document.guidePoints[0].y).toBe(6);
+  });
+
+  it('throws when updating non-existent guide line or point', () => {
+    const store = createDocumentStore(createDefaultProject());
+    expect(() => store.getState().updateGuideLine('no-such-id', { locked: true })).toThrow('Guide line not found');
+    expect(() => store.getState().updateGuidePoint('no-such-id', { locked: true })).toThrow('Guide point not found');
+  });
+
+  it('offsetWall creates a parallel wall via the store and supports undo/redo', () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    const v0 = { id: createId(), layerId, x: 0, y: 0 };
+    const v1 = { id: createId(), layerId, x: 4, y: 0 };
+    const wall = { id: createId(), layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7 };
+    document.vertices.push(v0, v1);
+    document.walls.push(wall);
+    const store = createDocumentStore(document);
+
+    expect(store.getState().document.walls).toHaveLength(1);
+    store.getState().offsetWall(wall.id, 0.5);
+
+    expect(store.getState().document.walls).toHaveLength(2);
+    expect(store.getState().document.vertices).toHaveLength(4);
+    expect(store.getState().undoStack).toHaveLength(1);
+    expect(store.getState().undoStack[0].name).toBe('Offset wall');
+
+    store.getState().undo();
+    expect(store.getState().document.walls).toHaveLength(1);
+    expect(store.getState().document.vertices).toHaveLength(2);
+
+    store.getState().redo();
+    expect(store.getState().document.walls).toHaveLength(2);
+    expect(store.getState().document.vertices).toHaveLength(4);
+  });
+
+  it('offsetWall rejects locked layer', () => {
+    const document = createDefaultProject();
+    document.layers[0].locked = true;
+    const layerId = document.layers[0].id;
+    const v0 = { id: createId(), layerId, x: 0, y: 0 };
+    const v1 = { id: createId(), layerId, x: 4, y: 0 };
+    const wall = { id: createId(), layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7 };
+    document.vertices.push(v0, v1);
+    document.walls.push(wall);
+    const store = createDocumentStore(document);
+
+    expect(() => store.getState().offsetWall(wall.id, 0.5)).toThrow('Unlock the layer');
+  });
+
   it('undo/redo stack content is independently recorded via named history steps', () => {
     const store = createDocumentStore(createDefaultProject());
     const layerId = store.getState().document.layers[0].id;

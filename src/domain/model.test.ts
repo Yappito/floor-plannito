@@ -137,6 +137,77 @@ describe('project V2 model', () => {
     expect(result.error?.issues.some((issue) => issue.message.includes('overlap'))).toBe(true);
   });
 
+  it('validates a guide line in the document', () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    document.guideLines.push({ id: createId(), layerId, x: 10, y: 20, dx: 0.6, dy: 0.8, locked: false });
+    expect(validateProjectDocument(JSON.parse(JSON.stringify(document)))).toEqual(document);
+  });
+
+  it('validates a guide point in the document', () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    document.guidePoints.push({ id: createId(), layerId, x: 15, y: 25, locked: true });
+    expect(validateProjectDocument(JSON.parse(JSON.stringify(document)))).toEqual(document);
+  });
+
+  it('rejects a guide line with missing direction', () => {
+    const document = createDefaultProject();
+    const doc = { ...document, guideLines: [{ id: createId(), layerId: document.layers[0].id, x: 0, y: 0, locked: false }] };
+    expect(() => validateProjectDocument(doc)).toThrow();
+  });
+
+  it('rejects a guide point with an extra unknown field', () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    const gp = { id: createId(), layerId, x: 1, y: 2, locked: false, unknownField: 'test' };
+    document.guidePoints.push(gp as never);
+    expect(() => validateProjectDocument(document)).toThrow();
+  });
+
+  it('enforces guide line and point collection limits', () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    document.guideLines = Array.from({ length: PROJECT_COLLECTION_LIMITS.guideLines + 1 }, () => ({
+      id: createId(), layerId, x: 0, y: 0, dx: 1, dy: 0, locked: false,
+    }));
+    expect(() => validateProjectDocument(document)).toThrow(/guideLines limit/);
+  });
+
+  it('enforces guide point collection limits', () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    document.guidePoints = Array.from({ length: PROJECT_COLLECTION_LIMITS.guidePoints + 1 }, () => ({
+      id: createId(), layerId, x: 0, y: 0, locked: false,
+    }));
+    expect(() => validateProjectDocument(document)).toThrow(/guidePoints limit/);
+  });
+
+  it('detects duplicate IDs between guide lines and guide points', () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    const dupId = createId();
+    document.guideLines.push({ id: dupId, layerId, x: 0, y: 0, dx: 1, dy: 0, locked: false });
+    document.guidePoints.push({ id: dupId, layerId, x: 1, y: 2, locked: false });
+    expect(() => validateProjectDocument(document)).toThrow(/Duplicate global ID/);
+  });
+
+  it('includes guide lines and points in aggregate entity limit', () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    document.vertices = Array.from({ length: PROJECT_COLLECTION_LIMITS.vertices }, () => ({ id: createId(), layerId, x: 0, y: 0 }));
+    document.walls = Array.from({ length: PROJECT_COLLECTION_LIMITS.walls }, () => ({ id: createId(), layerId, startVertexId: document.vertices[0].id, endVertexId: document.vertices[1].id, thickness: 0.2, height: 2.7 }));
+    document.openings = Array.from({ length: PROJECT_COLLECTION_LIMITS.openings }, () => ({ id: createId(), layerId, wallId: document.walls[0].id, kind: 'door', offset: 0, width: 0.5, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive', subtype: 'hinged' as const }));
+    document.items = Array.from({ length: PROJECT_COLLECTION_LIMITS.items }, () => ({ id: createId(), layerId, category: 'chair', catalogItemId: 'chair-1', customItemId: null, transform: { x: 0, y: 0, elevation: 0, rotation: 0 }, width: 0.6, depth: 0.6, height: 0.9, locked: false, color: null, materialTag: null }));
+    document.customFurnitureDefinitions = Array.from({ length: PROJECT_COLLECTION_LIMITS.customFurnitureDefinitions }, () => ({ id: createId(), name: 'test', category: 'chair', width: 0.6, depth: 0.6, height: 0.9, color: null }));
+    document.labels = Array.from({ length: PROJECT_COLLECTION_LIMITS.labels }, () => ({ id: createId(), layerId, text: 'test', position: { x: 0, y: 0 }, rotation: 0, fontSize: 0.2 }));
+    document.dimensions = Array.from({ length: PROJECT_COLLECTION_LIMITS.dimensions }, () => ({ id: createId(), layerId, start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, offset: 0.5, labelOverride: null }));
+    // Add one guide line and one guide point, bringing total over the 25,000 limit
+    document.guideLines.push({ id: createId(), layerId, x: 0, y: 0, dx: 1, dy: 0, locked: false });
+    document.guidePoints.push({ id: createId(), layerId, x: 1, y: 1, locked: false });
+    expect(() => validateProjectDocument(document)).toThrow(/total entity limit/);
+  });
+
   it('ships the required original catalog categories without treating openings as furniture', () => {
     const categories = new Set(ORIGINAL_CATALOG.map((item) => item.category));
     for (const category of ['desk', 'chair', 'table', 'sofa', 'bed', 'storage', 'shelf', 'kitchen', 'appliance', 'bath', 'plant', 'stairs', 'electronics', 'lighting', 'office', 'kids', 'outdoor']) {

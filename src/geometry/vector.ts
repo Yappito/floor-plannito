@@ -5,6 +5,9 @@ export interface Vec2 {
 
 export const add = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x + b.x, y: a.y + b.y });
 export const subtract = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x - b.x, y: a.y - b.y });
+/** Alias for `subtract`. */
+export const sub = subtract;
+export const perpDot = (a: Vec2, b: Vec2): number => a.x * b.y - a.y * b.x;
 export const scale = (vector: Vec2, factor: number): Vec2 => ({ x: vector.x * factor, y: vector.y * factor });
 export const dot = (a: Vec2, b: Vec2): number => a.x * b.x + a.y * b.y;
 export const length = (vector: Vec2): number => Math.hypot(vector.x, vector.y);

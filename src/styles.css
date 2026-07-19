@@ -538,6 +538,18 @@ image.is-selected { filter: drop-shadow(0 0 4px #b95f43); }
   .shortcut-row__default { grid-column: 1; }
 }
 
+/* Guide lines and guide points (P2.3 pro drafting) */
+.guide-line { stroke: #ff6b35; stroke-width: 1; stroke-dasharray: 6 3; pointer-events: stroke; cursor: pointer; }
+.guide-line.is-selected { stroke: #c15e3e; stroke-width: 1.5; }
+.guide-line.is-locked { stroke: #999; stroke-dasharray: 2 2; }
+.guide-point { cursor: pointer; }
+.guide-point circle { fill: #ff6b35; }
+.guide-point line { stroke: #ff6b35; stroke-width: 1; }
+.guide-point.is-selected circle { fill: #c15e3e; }
+.guide-point.is-selected line { stroke: #c15e3e; }
+.guide-point.is-locked circle { fill: #999; }
+.guide-point.is-locked line { stroke: #999; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }

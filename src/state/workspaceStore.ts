@@ -3,7 +3,7 @@ import { create } from 'zustand';
 interface WorkspaceState {
   activeLayerId: string | null;
   selectedIds: string[];
-  tool: 'select' | 'wall' | 'rectangle-room' | 'door' | 'window' | 'item' | 'dimension' | 'label' | 'measure' | 'calibrate' | 'split';
+  tool: 'select' | 'wall' | 'rectangle-room' | 'door' | 'window' | 'item' | 'dimension' | 'label' | 'measure' | 'calibrate' | 'split' | 'guide-line' | 'guide-point' | 'offset' | 'trim' | 'extend' | 'fillet' | 'chamfer' | 'array';
   setActiveLayer: (id: string) => void;
   select: (ids: string[]) => void;
   setTool: (tool: WorkspaceState['tool']) => void;

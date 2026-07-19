@@ -20,6 +20,8 @@ export const PROJECT_COLLECTION_LIMITS = {
   backgrounds: 250,
   assets: 250,
   rooms: 200,
+  guideLines: 500,
+  guidePoints: 500,
 } as const;
 
 export const displayUnitSchema = z.enum(['metric', 'imperial']);
@@ -101,6 +103,24 @@ const roomSchema = z.object({
   materialTag: z.string().max(80).nullable(),
   wallIds: z.array(z.string()).max(200),
   labelPosition: point.nullable(),
+}).strict();
+
+export const guideLineSchema = z.object({
+  id,
+  layerId: id,
+  x: finite,
+  y: finite,
+  dx: finite,
+  dy: finite,
+  locked: z.boolean(),
+}).strict();
+
+export const guidePointSchema = z.object({
+  id,
+  layerId: id,
+  x: finite,
+  y: finite,
+  locked: z.boolean(),
 }).strict();
 
 function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema extends z.ZodType<z.infer<typeof projectOpeningV1Schema>>>(
@@ -225,11 +245,14 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
     ).max(PROJECT_COLLECTION_LIMITS.backgrounds),
     assets: z.array(assetMetadataSchema).max(PROJECT_COLLECTION_LIMITS.assets),
     rooms: z.array(roomSchema).max(PROJECT_COLLECTION_LIMITS.rooms).default([]),
+    guideLines: z.array(guideLineSchema).max(PROJECT_COLLECTION_LIMITS.guideLines).default([]),
+    guidePoints: z.array(guidePointSchema).max(PROJECT_COLLECTION_LIMITS.guidePoints).default([]),
   })
   .strict()
   .superRefine((document, context) => {
     const totalEntities = document.layers.length + document.vertices.length + document.walls.length + document.openings.length + document.items.length
-      + document.customFurnitureDefinitions.length + document.labels.length + document.dimensions.length + document.backgrounds.length + document.assets.length + document.rooms.length;
+      + document.customFurnitureDefinitions.length + document.labels.length + document.dimensions.length + document.backgrounds.length + document.assets.length + document.rooms.length
+      + document.guideLines.length + document.guidePoints.length;
     if (totalEntities > MAX_PROJECT_ENTITIES) {
       context.addIssue({ code: 'custom', message: `Project exceeds the ${MAX_PROJECT_ENTITIES.toLocaleString('en-US')} total entity limit` });
       return;
@@ -246,6 +269,8 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       ['background', document.backgrounds],
       ['room', document.rooms],
       ['asset', document.assets],
+      ['guide line', document.guideLines],
+      ['guide point', document.guidePoints],
     ] as const;
 
     const idOwners = new Map<string, string>();
@@ -264,7 +289,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
     const walls = new Map(document.walls.map((wall) => [wall.id, wall]));
     const assets = new Set(document.assets.map((asset) => asset.id));
     const customFurnitureDefinitions = new Set(document.customFurnitureDefinitions.map((definition) => definition.id));
-    const layerEntries = [document.vertices, document.walls, document.openings, document.items, document.labels, document.dimensions, document.backgrounds, document.rooms];
+    const layerEntries = [document.vertices, document.walls, document.openings, document.items, document.labels, document.dimensions, document.backgrounds, document.rooms, document.guideLines, document.guidePoints];
 
     for (const entries of layerEntries) {
       for (const entry of entries) {
@@ -380,12 +405,15 @@ export type Room = ProjectDocument['rooms'][number];
 export type Dimension = ProjectDocument['dimensions'][number];
 export type Background = ProjectDocument['backgrounds'][number];
 export type AssetMetadata = ProjectDocument['assets'][number];
+export type GuideLine = z.infer<typeof guideLineSchema>;
+export type GuidePoint = z.infer<typeof guidePointSchema>;
 
 export function assertProjectCollectionLimits(input: unknown): void {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Project document collections are invalid.');
   const candidate = input as Record<string, unknown>;
   // Collections added in schema v3 may be absent in v1/v2 documents before migration.
-  const v3Collections = new Set(['rooms']);
+  // guideLines and guidePoints were added as optional (default []) collections in schema v2.
+  const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints']);
   let totalEntities = 0;
   for (const [name, limit] of Object.entries(PROJECT_COLLECTION_LIMITS)) {
     const collection = candidate[name];

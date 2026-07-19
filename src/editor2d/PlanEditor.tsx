@@ -50,6 +50,8 @@ import type { CommandId } from '../commands/definitions';
 import { ContextMenu, type ContextMenuItem } from '../ui/ContextMenu';
 import { useFocusTrap } from '../ui/useFocusTrap';
 import { Minimap } from './Minimap';
+import { createGuideLine, createGuidePoint } from './guideUtils';
+import { findSharedVertex } from './draftingVerbs';
 
 type Tool = ReturnType<typeof useWorkspaceStore.getState>['tool'];
 type WallDragMode = { wallId: string; mode: 'whole' | 'vertex'; vertexId?: string; startPos: Vec2; currentPos: Vec2 };
@@ -100,8 +102,16 @@ const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
   { tool: 'label', icon: 'T', commandId: 'tool.label' },
   { tool: 'split', icon: '✂', commandId: 'tool.split' },
   { tool: 'measure', icon: '⌁', commandId: 'tool.measure' },
+  { tool: 'guide-line', icon: '⸺', commandId: 'tool.guideLine' },
+  { tool: 'guide-point', icon: '⦿', commandId: 'tool.guidePoint' },
+  { tool: 'offset', icon: '∥', commandId: 'drafting.offset' },
+  { tool: 'trim', icon: '⊢', commandId: 'drafting.trim' },
+  { tool: 'extend', icon: '⊣', commandId: 'drafting.extend' },
+  { tool: 'fillet', icon: '⌒', commandId: 'drafting.fillet' },
+  { tool: 'chamfer', icon: '∠', commandId: 'drafting.chamfer' },
+  { tool: 'array', icon: '⊞', commandId: 'drafting.array' },
 ];
-const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'dimension', 'label', 'calibrate', 'split']);
+const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'dimension', 'label', 'calibrate', 'split', 'guide-line', 'guide-point', 'offset', 'trim', 'extend', 'fillet', 'chamfer', 'array']);
 const MAX_TYPED_RECTANGLE_DIAGONAL_METRES = Math.SQRT2 * MAX_RECTANGLE_ROOM_SIDE_METRES;
 /**
  * Evidence-based threshold (P0.5) above which the interactive viewport switches
@@ -180,7 +190,7 @@ function useAssetUrls(db: FloorPlanDatabase, document: ProjectDocument): { urls:
   return { urls, error };
 }
 
-function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | null {
+function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | 'guide-line' | 'guide-point' | null {
   if (document.rooms.some((entry) => entry.id === id)) return 'room';
   if (document.walls.some((entry) => entry.id === id)) return 'wall';
   if (document.openings.some((entry) => entry.id === id)) return 'opening';
@@ -188,6 +198,8 @@ function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' |
   if (document.labels.some((entry) => entry.id === id)) return 'label';
   if (document.dimensions.some((entry) => entry.id === id)) return 'dimension';
   if (document.backgrounds.some((entry) => entry.id === id)) return 'background';
+  if (document.guideLines.some((entry) => entry.id === id)) return 'guide-line';
+  if (document.guidePoints.some((entry) => entry.id === id)) return 'guide-point';
   return null;
 }
 
@@ -320,6 +332,18 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entityId: string } | null>(null);
   const [calibrationUnit, setCalibrationUnit] = useState(document.settings.displayUnit === 'metric' ? 'm' : 'ft');
   const [pinchDistance, setPinchDistance] = useState<number | null>(null);
+  // Pro drafting state
+  const [guideDraft, setGuideDraft] = useState<{ start: Vec2; current: Vec2 } | null>(null);
+  const [draftingVerbState, setDraftingVerbState] = useState<{
+    kind: 'offset' | 'trim' | 'extend' | 'fillet' | 'chamfer' | 'array' | null;
+    step: number;
+    wallIds: string[];
+    point1: Vec2 | null;
+    point2: Vec2 | null;
+    value: string;
+    numValue: number;
+    error: string | null;
+  }>({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null });
   const assets = useAssetUrls(db, document);
   const urls = assets.urls;
   const indexes = useMemo(() => indexProjectDocument(document), [document]);
@@ -662,6 +686,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.labels = draftDocument.labels.filter((label) => !selectedIdSet.has(label.id));
         draftDocument.dimensions = draftDocument.dimensions.filter((dimension) => !selectedIdSet.has(dimension.id));
         draftDocument.backgrounds = draftDocument.backgrounds.filter((background) => !selectedIdSet.has(background.id));
+        draftDocument.guideLines = draftDocument.guideLines.filter((gl) => !selectedIdSet.has(gl.id));
+        draftDocument.guidePoints = draftDocument.guidePoints.filter((gp) => !selectedIdSet.has(gp.id));
         const usedVertices = new Set(draftDocument.walls.flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
         const endpointCandidateSet = new Set(endpointCandidates);
         draftDocument.vertices = draftDocument.vertices.filter((vertex) => !endpointCandidateSet.has(vertex.id) || usedVertices.has(vertex.id));
@@ -872,6 +898,35 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     if (tool === 'select') { select([]); return; }
     if (tool === 'split') { return; }
     if (tool !== 'measure' && activeLayer.locked) { reportLockedLayer(); return; }
+    // Pro drafting tools
+    if (tool === 'guide-line') {
+      const result = snapped(point);
+      if (!guideDraft) {
+        setGuideDraft({ start: result.point, current: result.point });
+        setMessage('Click a second point to define the guide line direction.');
+      } else {
+        const dx = result.point.x - guideDraft.start.x;
+        const dy = result.point.y - guideDraft.start.y;
+        if (Math.hypot(dx, dy) > 0.001) {
+          store.getState().addGuideLine(createGuideLine(activeLayerId, guideDraft.start.x, guideDraft.start.y, dx, dy, false));
+          setMessage('Guide line added. You can click again to add more, or switch tools.');
+        } else {
+          setMessage('Points are too close. Try again.');
+        }
+        setGuideDraft(null);
+      }
+      return;
+    }
+    if (tool === 'guide-point') {
+      const result = snapped(point);
+      store.getState().addGuidePoint(createGuidePoint(activeLayerId, result.point.x, result.point.y, false));
+      setMessage('Guide point added.');
+      return;
+    }
+    if (tool === 'offset' || tool === 'trim' || tool === 'extend' || tool === 'fillet' || tool === 'chamfer' || tool === 'array') {
+      handleDraftingVerbClick(point);
+      return;
+    }
     const result = snapped(point);
     if (tool === 'item') setPlacementPoint(result.point);
     if (tool === 'rectangle-room') {
@@ -939,6 +994,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       setDraft({ ...draft, current: constrained.point, snap: constrained });
     }
     if (measure && !measureFixed) setMeasure({ ...measure, current: result.point });
+    if (tool === 'guide-line' && guideDraft) {
+      setGuideDraft({ ...guideDraft, current: result.point });
+    }
   };
 
   const svgPointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -1085,6 +1143,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     setMeasureFixed(false);
     setMeasurePoints([]);
     setCalibrationPoints([]);
+    setGuideDraft(null);
+    setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null });
     select([]);
     setTool('select');
   };
@@ -1259,6 +1319,189 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     } catch (error) { reportError(error); }
   }, [reportError, selectedIds, store, setMessage]);
 
+  const handleDraftingVerbClick = useCallback((point: Vec2) => {
+    const doc = store.getState().document;
+    const result = snapped(point);
+
+    // Find the wall under the click point (for tools that operate on walls)
+    const clickedWall = doc.walls.find((wall) => {
+      if (wall.layerId !== activeLayerId) return false;
+      const start = doc.vertices.find((v) => v.id === wall.startVertexId);
+      const end = doc.vertices.find((v) => v.id === wall.endVertexId);
+      if (!start || !end) return false;
+      if (wall.curve) return false; // Skip curved walls for simplicity
+      const proj = closestPointOnSegment(result.point, start, end);
+      return proj.distance <= (wall.thickness / 2 + 0.1);
+    });
+
+    const state = draftingVerbState;
+
+    if (tool === 'offset') {
+      if (state.step === 0) {
+        if (!clickedWall) { setMessage('Click on a wall to offset.'); return; }
+        setDraftingVerbState({ ...state, kind: 'offset', step: 1, wallIds: [clickedWall.id], point1: result.point });
+        setMessage('Click on the side to set the offset distance.');
+      } else if (state.step === 1) {
+        const wall = doc.walls.find((w) => w.id === state.wallIds[0]);
+        if (!wall) { setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null }); return; }
+        const start = doc.vertices.find((v) => v.id === wall.startVertexId);
+        const end = doc.vertices.find((v) => v.id === wall.endVertexId);
+        if (!start || !end) return;
+
+        // Signed distance from the wall centerline to the clicked point
+        const wx = end.x - start.x;
+        const wy = end.y - start.y;
+        const wLen = Math.hypot(wx, wy);
+        if (wLen < 0.001) return;
+        const cross = wx * (result.point.y - start.y) - wy * (result.point.x - start.x);
+        const signedDist = cross / wLen;
+        if (Math.abs(signedDist) < 0.001) { setMessage('Click on one side of the wall, not on it.'); return; }
+
+        try {
+          store.getState().offsetWall(state.wallIds[0], signedDist);
+          setMessage(`Wall offset by ${formatLength(Math.abs(signedDist), document.settings.displayUnit)}.`);
+        } catch (error) { setMessage(error instanceof Error ? error.message : 'Offset failed.'); }
+        setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null });
+      }
+      return;
+    }
+
+    if (tool === 'trim') {
+      if (state.step === 0) {
+        if (!clickedWall) { setMessage('Click on the wall segment to trim.'); return; }
+        setDraftingVerbState({ ...state, kind: 'trim', step: 1, wallIds: [clickedWall.id], point1: result.point });
+        setMessage('Now click on the cutting wall (the wall that defines the trim boundary), or click near the end to trim to that end.');
+      } else if (state.step === 1) {
+        if (clickedWall && clickedWall.id !== state.wallIds[0]) {
+          const wallToTrim = state.wallIds[0];
+          const ws = doc.vertices.find((v) => v.id === clickedWall.startVertexId);
+          const we = doc.vertices.find((v) => v.id === clickedWall.endVertexId);
+          if (!ws || !we) return;
+          const proj = closestPointOnSegment(state.point1!, ws, we);
+          const trimEnd = proj.t < 0.5 ? 'start' : 'end';
+          try {
+            store.getState().trimWall(wallToTrim, clickedWall.id, trimEnd);
+            setMessage('Wall trimmed.');
+          } catch (error) { setMessage(error instanceof Error ? error.message : 'Trim failed.'); }
+        } else {
+          setMessage('Click on a different wall to use as the cutting edge.');
+        }
+        setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null });
+      }
+      return;
+    }
+
+    if (tool === 'extend') {
+      if (state.step === 0) {
+        if (!clickedWall) { setMessage('Click on the wall to extend.'); return; }
+        setDraftingVerbState({ ...state, kind: 'extend', step: 1, wallIds: [clickedWall.id], point1: result.point });
+        setMessage('Now click on the target wall to extend to.');
+      } else if (state.step === 1) {
+        if (clickedWall && clickedWall.id !== state.wallIds[0]) {
+          try {
+            store.getState().extendWall(state.wallIds[0], clickedWall.id, 'end');
+            setMessage('Wall extended.');
+          } catch (error) { setMessage(error instanceof Error ? error.message : 'Extend failed.'); }
+        } else {
+          setMessage('Click on a different wall to extend to.');
+        }
+        setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null });
+      }
+      return;
+    }
+
+    if (tool === 'fillet' || tool === 'chamfer') {
+      if (state.step === 0) {
+        if (!clickedWall) { setMessage(`Click on the first ${tool === 'fillet' ? 'wall to fillet' : 'wall to chamfer'}.`); return; }
+        setDraftingVerbState({ ...state, kind: tool, step: 1, wallIds: [clickedWall.id], point1: result.point });
+        setMessage(`Now click on the adjacent ${tool === 'fillet' ? 'wall to fillet' : 'wall to chamfer'}.`);
+      } else if (state.step === 1) {
+        if (clickedWall && clickedWall.id !== state.wallIds[0]) {
+          const w1 = doc.walls.find((w) => w.id === state.wallIds[0])!;
+          const w1start = doc.vertices.find((v) => v.id === w1.startVertexId)!;
+          const w1end = doc.vertices.find((v) => v.id === w1.endVertexId)!;
+          const w2start = doc.vertices.find((v) => v.id === clickedWall.startVertexId)!;
+          const w2end = doc.vertices.find((v) => v.id === clickedWall.endVertexId)!;
+          const shared = findSharedVertex(w1, w1start, w1end, clickedWall, w2start, w2end);
+          if (!shared) { setMessage('Walls must share a vertex. Select adjacent walls.'); return; }
+
+          const dist1 = distance(shared.shared, shared.outer1);
+          const dist2 = distance(shared.shared, shared.outer2);
+          const defaultVal = Math.min(dist1, dist2) * 0.3;
+
+          if (tool === 'fillet') {
+            const radius = window.prompt(`Enter fillet radius (max ${Math.min(dist1, dist2).toFixed(3)}m):`, defaultVal.toFixed(3));
+            if (!radius) { setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null }); return; }
+            const r = parseFloat(radius);
+            if (!Number.isFinite(r) || r <= 0) { setMessage('Invalid radius.'); }
+            else {
+              try { store.getState().filletWalls(state.wallIds[0], clickedWall.id, r); setMessage('Fillet added.'); }
+              catch (error) { setMessage(error instanceof Error ? error.message : 'Fillet failed.'); }
+            }
+          } else {
+            const distStr = window.prompt(`Enter chamfer distance along first wall (max ${dist1.toFixed(3)}m):`, defaultVal.toFixed(3));
+            if (!distStr) { setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null }); return; }
+            const d1 = parseFloat(distStr);
+            if (!Number.isFinite(d1) || d1 <= 0) { setMessage('Invalid distance.'); }
+            else {
+              const distStr2 = window.prompt(`Enter chamfer distance along second wall (max ${dist2.toFixed(3)}m):`, d1.toFixed(3));
+              if (!distStr2) { setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null }); return; }
+              const d2 = parseFloat(distStr2);
+              if (!Number.isFinite(d2) || d2 <= 0) { setMessage('Invalid distance.'); }
+              else {
+                try { store.getState().chamferWalls(state.wallIds[0], clickedWall.id, d1, d2); setMessage('Chamfer added.'); }
+                catch (error) { setMessage(error instanceof Error ? error.message : 'Chamfer failed.'); }
+              }
+            }
+          }
+        } else {
+          setMessage(`Click on a different adjacent ${tool === 'fillet' ? 'wall' : 'wall'}.`);
+        }
+        setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null });
+      }
+      return;
+    }
+
+    if (tool === 'array') {
+      const selected = useWorkspaceStore.getState().selectedIds;
+      const selectedWalls = selected.filter((id) => doc.walls.some((w) => w.id === id));
+      if (selectedWalls.length === 0) { setMessage('Select at least one wall first, then activate the Array tool.'); return; }
+
+      const arrayType = window.prompt('Array type: "linear" or "polar"?', 'linear');
+      if (!arrayType || !['linear', 'polar'].includes(arrayType.toLowerCase())) { setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null }); return; }
+
+      if (arrayType.toLowerCase() === 'linear') {
+        const dirStr = window.prompt('Array direction (e.g., "1,0" for right, "0,1" for up):', '1,0');
+        if (!dirStr) { setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null }); return; }
+        const [dx, dy] = dirStr.split(',').map(Number);
+        if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) { setMessage('Invalid direction.'); return; }
+        const spacing = parseFloat(window.prompt('Spacing between copies (metres):', '1') ?? '');
+        if (!Number.isFinite(spacing) || spacing <= 0) { setMessage('Invalid spacing.'); return; }
+        const count = parseInt(window.prompt('Number of copies (2-100):', '3') ?? '', 10);
+        if (!Number.isFinite(count) || count < 2 || count > 100) { setMessage('Invalid count.'); return; }
+        try {
+          store.getState().linearArrayWalls(selectedWalls, { x: dx, y: dy }, spacing, count);
+          setMessage(`Array complete: ${count} copies of ${selectedWalls.length} walls.`);
+        } catch (error) { setMessage(error instanceof Error ? error.message : 'Array failed.'); }
+      } else {
+        const centerStr = window.prompt('Center point (x,y):', '0,0');
+        if (!centerStr) { setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null }); return; }
+        const [cx, cy] = centerStr.split(',').map(Number);
+        if (!Number.isFinite(cx) || !Number.isFinite(cy)) { setMessage('Invalid center.'); return; }
+        const angleStep = parseFloat(window.prompt('Angle step between copies (degrees):', '45') ?? '');
+        if (!Number.isFinite(angleStep) || Math.abs(angleStep) < 0.1) { setMessage('Invalid angle step.'); return; }
+        const count = parseInt(window.prompt('Number of copies (2-100):', '4') ?? '', 10);
+        if (!Number.isFinite(count) || count < 2 || count > 100) { setMessage('Invalid count.'); return; }
+        try {
+          store.getState().polarArrayWalls(selectedWalls, { x: cx, y: cy }, angleStep, count);
+          setMessage(`Polar array complete: ${count} copies.`);
+        } catch (error) { setMessage(error instanceof Error ? error.message : 'Array failed.'); }
+      }
+      setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null });
+      return;
+    }
+  }, [tool, draftingVerbState, activeLayerId, document, snapped, formatLength, store]);
+
   const mergeSelectedWalls = () => {
     if (selectedIds.length !== 2) { setMessage('Select exactly two adjacent walls to merge.'); return; }
     const wall1 = document.walls.find((w) => w.id === selectedIds[0]);
@@ -1281,6 +1524,17 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     setTool(nextTool);
     if (nextTool === 'item') setFurnitureOpen(true);
     setDraft(null); setWallDrag(null); setMeasure(null); setMeasureFixed(false); setCalibrationPoints([]); setPlacementPoint(null);
+    setGuideDraft(null);
+    setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null });
+    // Set appropriate message for pro tools
+    if (nextTool === 'guide-line') setMessage('Click two points to define a guide line, or click one point and enter a direction.');
+    else if (nextTool === 'guide-point') setMessage('Click to place a guide point.');
+    else if (nextTool === 'offset') setMessage('Click a wall to offset, then click to set the offset distance and side.');
+    else if (nextTool === 'trim') setMessage('Click the wall segment to trim, then click the cutting wall.');
+    else if (nextTool === 'extend') setMessage('Click the wall to extend, then click the target wall to extend to.');
+    else if (nextTool === 'fillet') setMessage('Click two adjacent walls to fillet (rounded corner), then enter a radius.');
+    else if (nextTool === 'chamfer') setMessage('Click two adjacent walls to chamfer (beveled corner), then enter distances.');
+    else if (nextTool === 'array') setMessage('Select walls to array, then choose linear or polar, and set parameters.');
   };
   useCommandRegistrations([
     ['edit.undo', { handler: () => store.getState().undo(), disabledReason: undoCount ? null : 'There is nothing to undo.' }],
@@ -1318,6 +1572,14 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     ['layer.add', { handler: addLayer }],
     ['layer.rename', { handler: renameLayer }],
     ['layer.delete', { handler: removeLayer, disabledReason: document.layers.length === 1 ? 'A project must keep at least one layer.' : null }],
+    ['tool.guideLine', { handler: () => activateTool('guide-line'), active: tool === 'guide-line', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
+    ['tool.guidePoint', { handler: () => activateTool('guide-point'), active: tool === 'guide-point', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
+    ['drafting.offset', { handler: () => activateTool('offset'), active: tool === 'offset', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
+    ['drafting.trim', { handler: () => activateTool('trim'), active: tool === 'trim', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
+    ['drafting.extend', { handler: () => activateTool('extend'), active: tool === 'extend', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
+    ['drafting.fillet', { handler: () => activateTool('fillet'), active: tool === 'fillet', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
+    ['drafting.chamfer', { handler: () => activateTool('chamfer'), active: tool === 'chamfer', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
+    ['drafting.array', { handler: () => activateTool('array'), active: tool === 'array', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
   ]);
 
   const contextMenuItems: ContextMenuItem[] = [];
@@ -1460,7 +1722,36 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
             })}
             {!useCanvasViewport && document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => <g key={dimension.id} data-eid={dimension.id} className={`dimension ${selectedIds.includes(dimension.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(dimension.id, event)}><line x1={dimension.start.x} y1={dimension.start.y} x2={dimension.end.x} y2={dimension.end.y} /><circle cx={dimension.start.x} cy={dimension.start.y} r={2.5 / camera.zoom} /><circle cx={dimension.end.x} cy={dimension.end.y} r={2.5 / camera.zoom} /><text x={(dimension.start.x + dimension.end.x) / 2} y={(dimension.start.y + dimension.end.y) / 2 - 8 / camera.zoom} fontSize={12 / camera.zoom}>{dimension.labelOverride ?? formatLength(distance(dimension.start, dimension.end), document.settings.displayUnit)}</text></g>)}
             {useCanvasViewport && document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => { const minX = Math.min(dimension.start.x, dimension.end.x); const minY = Math.min(dimension.start.y, dimension.end.y); const w = Math.abs(dimension.end.x - dimension.start.x); const h = Math.abs(dimension.end.y - dimension.start.y); return <rect key={dimension.id} data-eid={dimension.id} className="entity-hit" x={minX - 0.2} y={minY - 0.2} width={Math.max(0.4, w)} height={Math.max(0.4, h)} onPointerDown={(event) => entityPointerDown(dimension.id, event)} />; })}
+            {useCanvasViewport && document.guideLines.filter((gl) => gl.layerId === layer.id).map((gl) => {
+              const viewSize = 10000;
+              return <line key={gl.id} data-eid={gl.id} className="entity-hit" x1={gl.x - gl.dx * viewSize} y1={gl.y - gl.dy * viewSize} x2={gl.x + gl.dx * viewSize} y2={gl.y + gl.dy * viewSize} onPointerDown={(event) => entityPointerDown(gl.id, event)} />;
+            })}
+            {useCanvasViewport && document.guidePoints.filter((gp) => gp.layerId === layer.id).map((gp) => (
+              <rect key={gp.id} data-eid={gp.id} className="entity-hit" x={gp.x - 0.5} y={gp.y - 0.5} width={1} height={1} onPointerDown={(event) => entityPointerDown(gp.id, event)} />
+            ))}
           </g>)}
+          {/* Guide lines */}
+          {!useCanvasViewport && document.guideLines.filter((gl) => gl.layerId === activeLayerId).map((gl) => {
+            const viewSize = 10000;
+            const startX = gl.x - gl.dx * viewSize;
+            const startY = gl.y - gl.dy * viewSize;
+            const endX = gl.x + gl.dx * viewSize;
+            const endY = gl.y + gl.dy * viewSize;
+            return <line key={gl.id} data-eid={gl.id} className={`guide-line ${selectedIds.includes(gl.id) ? 'is-selected' : ''} ${gl.locked ? 'is-locked' : ''}`} x1={startX} y1={startY} x2={endX} y2={endY} onPointerDown={(event) => entityPointerDown(gl.id, event)} />;
+          })}
+          {/* Guide points */}
+          {!useCanvasViewport && document.guidePoints.filter((gp) => gp.layerId === activeLayerId).map((gp) => (
+            <g key={gp.id} data-eid={gp.id} className={`guide-point ${selectedIds.includes(gp.id) ? 'is-selected' : ''} ${gp.locked ? 'is-locked' : ''}`} onPointerDown={(event) => entityPointerDown(gp.id, event)}>
+              <circle cx={gp.x} cy={gp.y} r={4 / camera.zoom} />
+              <line x1={gp.x - 6 / camera.zoom} y1={gp.y} x2={gp.x + 6 / camera.zoom} y2={gp.y} />
+              <line x1={gp.x} y1={gp.y - 6 / camera.zoom} x2={gp.x} y2={gp.y + 6 / camera.zoom} />
+            </g>
+          ))}
+          {/* Guide line draft */}
+          {!useCanvasViewport && tool === 'guide-line' && guideDraft && <g className="draft-line" pointerEvents="none" aria-hidden="true">
+            <line x1={guideDraft.start.x} y1={guideDraft.start.y} x2={guideDraft.current.x} y2={guideDraft.current.y} stroke="#c15e3e" strokeWidth={1 / camera.zoom} strokeDasharray={`${4 / camera.zoom} ${4 / camera.zoom}`} />
+            <circle cx={guideDraft.start.x} cy={guideDraft.start.y} r={4 / camera.zoom} fill="#c15e3e" />
+          </g>}
           {!useCanvasViewport && tool === 'item' && furnitureChoice && placementPoint && <g transform={`translate(${placementPoint.x} ${placementPoint.y})`} className="placement-preview" pointerEvents="none"><FurnitureSymbol item={furnitureChoice} preview /></g>}
           {!useCanvasViewport && rectangleRoomPreview && <g className="rectangle-room-preview" pointerEvents="none" aria-hidden="true">
             {rectangleRoomPreview.corners.map((corner, index) => { const next = rectangleRoomPreview.corners[(index + 1) % rectangleRoomPreview.corners.length]; return <line key={index} x1={corner.x} y1={corner.y} x2={next.x} y2={next.y} />; })}
@@ -1531,6 +1822,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         ...document.labels.filter((entry) => entry.layerId === activeLayerId).map((entry) => ({ id: entry.id, label: `Label: ${entry.text}` })),
         ...document.dimensions.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Dimension ${index + 1}` })),
         ...document.backgrounds.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Background ${index + 1}${entry.calibrated ? '' : ' (uncalibrated)'}` })),
+        ...document.guideLines.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Guide line ${index + 1}` })),
+        ...document.guidePoints.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Guide point ${index + 1}` })),
       ]).map((entry) => <button key={entry.id} className={selectedIds.includes(entry.id) ? 'is-selected' : ''} aria-pressed={selectedIds.includes(entry.id)} onClick={(event) => select(event.shiftKey ? [...selectedIds.filter((id) => id !== entry.id), ...(selectedIds.includes(entry.id) ? [] : [entry.id])] : [entry.id])}>{entry.label}</button>)}</div></section>
     </aside>
     {importOpen && <ImportDialog db={db} store={store} activeLayerId={activeLayerId} onActiveLayer={setActiveLayer} onCalibrate={(backgroundId, layerId) => { setActiveLayer(layerId); select([backgroundId]); setTool('calibrate'); setCalibrationPoints([]); setMessage('Click two points with a known real-world distance'); setImportOpen(false); }} onClose={() => setImportOpen(false)} />}

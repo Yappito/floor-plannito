@@ -17,15 +17,15 @@ import {
 } from '../../src/performance/corpus';
 
 const EXPECTED_COUNTS = {
-  small: { layers: 1, vertices: 48, walls: 48, openings: 24, doors: 12, windows: 12, items: 12, customFurnitureDefinitions: 0, labels: 12, dimensions: 12, backgrounds: 0, assets: 0, rooms: 0, totalEntities: 157 },
-  large: { layers: 1, vertices: 4_000, walls: 4_000, openings: 2_000, doors: 1_000, windows: 1_000, items: 1_000, customFurnitureDefinitions: 0, labels: 1_000, dimensions: 1_000, backgrounds: 0, assets: 0, rooms: 0, totalEntities: 13_001 },
-  pro: { layers: 1, vertices: 8_016, walls: 8_016, openings: 4_008, doors: 2_004, windows: 2_004, items: 2_004, customFurnitureDefinitions: 0, labels: 2_004, dimensions: 2_004, backgrounds: 0, assets: 0, rooms: 0, totalEntities: 26_053 },
+  small: { layers: 1, vertices: 48, walls: 48, openings: 24, doors: 12, windows: 12, items: 12, customFurnitureDefinitions: 0, labels: 12, dimensions: 12, backgrounds: 0, assets: 0, rooms: 0, guideLines: 0, guidePoints: 0, totalEntities: 157 },
+  large: { layers: 1, vertices: 4_000, walls: 4_000, openings: 2_000, doors: 1_000, windows: 1_000, items: 1_000, customFurnitureDefinitions: 0, labels: 1_000, dimensions: 1_000, backgrounds: 0, assets: 0, rooms: 0, guideLines: 0, guidePoints: 0, totalEntities: 13_001 },
+  pro: { layers: 1, vertices: 8_016, walls: 8_016, openings: 4_008, doors: 2_004, windows: 2_004, items: 2_004, customFurnitureDefinitions: 0, labels: 2_004, dimensions: 2_004, backgrounds: 0, assets: 0, rooms: 0, guideLines: 0, guidePoints: 0, totalEntities: 26_053 },
 } as const;
 
 const EXPECTED_JSON = {
-  small: { bytes: 31_814, crc32: 'c94b726f' },
-  large: { bytes: 2_613_285, crc32: '4bf840ed' },
-  pro: { bytes: 5_233_348, crc32: '1ba2a52e' },
+  small: { bytes: 31_847, crc32: 'a9fe81f4' },
+  large: { bytes: 2_613_318, crc32: '0e70efed' },
+  pro: { bytes: 5_233_381, crc32: '3ab3b86a' },
 } as const;
 
 const fixtures = new Map<PerformanceFixtureName, PerformanceFixture>();

@@ -3,6 +3,8 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import type {
   Background,
   Dimension,
+  GuideLine,
+  GuidePoint,
   Label,
   Layer,
   Opening,
@@ -19,6 +21,7 @@ import { deriveRectangleRoom } from '../geometry/rectangleRoom';
 import type { Vec2 } from '../geometry/vector';
 import type { TopologyMutations } from '../editor2d/topologyEditing';
 import { splitWallAt as splitWallComputation, mergeCollinearWalls as mergeWallsComputation, moveWholeWall, moveVertex as moveVertexComputation } from '../editor2d/topologyEditing';
+import { offsetWall as offsetWallComputation, trimWall as trimWallComputation, extendWall as extendWallComputation, filletWalls as filletWallsComputation, chamferWalls as chamferWallsComputation, linearArrayWalls as linearArrayComputation, polarArrayWalls as polarArrayComputation } from '../editor2d/draftingVerbs';
 
 enablePatches();
 
@@ -81,6 +84,19 @@ export interface DocumentState {
   deleteLayer: (id: string) => void;
   updateSettings: (changes: SettingsChanges) => void;
   reconcileRooms: () => void;
+  addGuideLine: (guideLine: GuideLine) => void;
+  addGuidePoint: (guidePoint: GuidePoint) => void;
+  updateGuideLine: (id: string, changes: Partial<Omit<GuideLine, 'id'>>) => void;
+  updateGuidePoint: (id: string, changes: Partial<Omit<GuidePoint, 'id'>>) => void;
+  deleteGuideLine: (id: string) => void;
+  deleteGuidePoint: (id: string) => void;
+  offsetWall: (wallId: string, distance: number) => void;
+  trimWall: (wallToTrimId: string, cuttingWallId: string, trimEnd: 'start' | 'end') => void;
+  extendWall: (wallToExtendId: string, targetWallId: string, extendEnd: 'start' | 'end') => void;
+  filletWalls: (wallId1: string, wallId2: string, radius: number) => void;
+  chamferWalls: (wallId1: string, wallId2: string, distance1: number, distance2: number) => void;
+  linearArrayWalls: (wallIds: string[], direction: Vec2, spacing: number, count: number) => void;
+  polarArrayWalls: (wallIds: string[], center: Vec2, angleStepDeg: number, count: number) => void;
 }
 
 const MAX_HISTORY = 100;
@@ -95,7 +111,7 @@ function removeOrphanVertices(document: Draft<ProjectDocument>, candidates: read
   document.vertices = document.vertices.filter((vertex) => !candidateSet.has(vertex.id) || used.has(vertex.id));
 }
 
-function applyTopologyMutations(draft: Draft<ProjectDocument>, mutations: TopologyMutations): void {
+export function applyTopologyMutations(draft: Draft<ProjectDocument>, mutations: TopologyMutations): void {
   // Remove old entities
   if (mutations.removeWallIds.length > 0) {
     draft.walls = draft.walls.filter((w) => !mutations.removeWallIds.includes(w.id));
@@ -360,6 +376,118 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
     reconcileRooms: () => get().execute('Reconcile rooms', (draft) => {
       draft.rooms = reconcileRooms(draft.rooms, draft);
     }),
+    addGuideLine: (guideLine) => get().execute('Add guide line', (draft) => { draft.guideLines.push(guideLine); }),
+    addGuidePoint: (guidePoint) => get().execute('Add guide point', (draft) => { draft.guidePoints.push(guidePoint); }),
+    updateGuideLine: (id, changes) => get().execute('Update guide line', (draft) => {
+      const gl = draft.guideLines.find((entry) => entry.id === id);
+      if (!gl) throw new Error(`Guide line not found: ${id}`);
+      Object.assign(gl, changes);
+    }),
+    updateGuidePoint: (id, changes) => get().execute('Update guide point', (draft) => {
+      const gp = draft.guidePoints.find((entry) => entry.id === id);
+      if (!gp) throw new Error(`Guide point not found: ${id}`);
+      Object.assign(gp, changes);
+    }),
+    deleteGuideLine: (id) => get().execute('Delete guide line', (draft) => {
+      if (!draft.guideLines.some((entry) => entry.id === id)) throw new Error(`Guide line not found: ${id}`);
+      draft.guideLines = draft.guideLines.filter((entry) => entry.id !== id);
+    }),
+    deleteGuidePoint: (id) => get().execute('Delete guide point', (draft) => {
+      if (!draft.guidePoints.some((entry) => entry.id === id)) throw new Error(`Guide point not found: ${id}`);
+      draft.guidePoints = draft.guidePoints.filter((entry) => entry.id !== id);
+    }),
+    offsetWall: (wallId, distance) => {
+      const current = get();
+      const wall = current.document.walls.find((w) => w.id === wallId);
+      if (!wall) throw new Error(`Wall not found: ${wallId}`);
+      const layer = current.document.layers.find((entry) => entry.id === wall.layerId);
+      if (layer?.locked) throw new Error('Unlock the layer before editing its entities.');
+      const mutations = offsetWallComputation(current.document, wallId, distance);
+      current.execute('Offset wall', (draft) => {
+        applyTopologyMutations(draft, mutations);
+        draft.rooms = reconcileRooms(draft.rooms, draft);
+      });
+    },
+    trimWall: (wallToTrimId, cuttingWallId, trimEnd) => {
+      const current = get();
+      const wall = current.document.walls.find((w) => w.id === wallToTrimId);
+      if (!wall) throw new Error(`Wall not found: ${wallToTrimId}`);
+      const layer = current.document.layers.find((entry) => entry.id === wall.layerId);
+      if (layer?.locked) throw new Error('Unlock the layer before editing its entities.');
+      const mutations = trimWallComputation(current.document, wallToTrimId, cuttingWallId, trimEnd);
+      current.execute('Trim wall', (draft) => {
+        applyTopologyMutations(draft, mutations);
+        draft.rooms = reconcileRooms(draft.rooms, draft);
+      });
+    },
+    extendWall: (wallToExtendId, targetWallId, extendEnd) => {
+      const current = get();
+      const wall = current.document.walls.find((w) => w.id === wallToExtendId);
+      if (!wall) throw new Error(`Wall not found: ${wallToExtendId}`);
+      const layer = current.document.layers.find((entry) => entry.id === wall.layerId);
+      if (layer?.locked) throw new Error('Unlock the layer before editing its entities.');
+      const mutations = extendWallComputation(current.document, wallToExtendId, targetWallId, extendEnd);
+      current.execute('Extend wall', (draft) => {
+        applyTopologyMutations(draft, mutations);
+        draft.rooms = reconcileRooms(draft.rooms, draft);
+      });
+    },
+    filletWalls: (wallId1, wallId2, radius) => {
+      const current = get();
+      const wall1 = current.document.walls.find((w) => w.id === wallId1);
+      const wall2 = current.document.walls.find((w) => w.id === wallId2);
+      if (!wall1 || !wall2) throw new Error('Wall not found');
+      const layer1 = current.document.layers.find((entry) => entry.id === wall1.layerId);
+      const layer2 = current.document.layers.find((entry) => entry.id === wall2.layerId);
+      if (layer1?.locked || layer2?.locked) throw new Error('Unlock the layer before editing its entities.');
+      const mutations = filletWallsComputation(current.document, wallId1, wallId2, radius);
+      current.execute('Fillet walls', (draft) => {
+        applyTopologyMutations(draft, mutations);
+        draft.rooms = reconcileRooms(draft.rooms, draft);
+      });
+    },
+    chamferWalls: (wallId1, wallId2, distance1, distance2) => {
+      const current = get();
+      const wall1 = current.document.walls.find((w) => w.id === wallId1);
+      const wall2 = current.document.walls.find((w) => w.id === wallId2);
+      if (!wall1 || !wall2) throw new Error('Wall not found');
+      const layer1 = current.document.layers.find((entry) => entry.id === wall1.layerId);
+      const layer2 = current.document.layers.find((entry) => entry.id === wall2.layerId);
+      if (layer1?.locked || layer2?.locked) throw new Error('Unlock the layer before editing its entities.');
+      const mutations = chamferWallsComputation(current.document, wallId1, wallId2, distance1, distance2);
+      current.execute('Chamfer walls', (draft) => {
+        applyTopologyMutations(draft, mutations);
+        draft.rooms = reconcileRooms(draft.rooms, draft);
+      });
+    },
+    linearArrayWalls: (wallIds, direction, spacing, count) => {
+      const current = get();
+      for (const wid of wallIds) {
+        const w = current.document.walls.find((wall) => wall.id === wid);
+        if (!w) throw new Error(`Wall not found: ${wid}`);
+        const layer = current.document.layers.find((entry) => entry.id === w.layerId);
+        if (layer?.locked) throw new Error('Unlock the layer before editing its entities.');
+      }
+      const mutations = linearArrayComputation(current.document, wallIds, direction, spacing, count);
+      current.execute('Linear array', (draft) => {
+        applyTopologyMutations(draft, mutations);
+        draft.rooms = reconcileRooms(draft.rooms, draft);
+      });
+    },
+    polarArrayWalls: (wallIds, center, angleStepDeg, count) => {
+      const current = get();
+      for (const wid of wallIds) {
+        const w = current.document.walls.find((wall) => wall.id === wid);
+        if (!w) throw new Error(`Wall not found: ${wid}`);
+        const layer = current.document.layers.find((entry) => entry.id === w.layerId);
+        if (layer?.locked) throw new Error('Unlock the layer before editing its entities.');
+      }
+      const mutations = polarArrayComputation(current.document, wallIds, center, angleStepDeg, count);
+      current.execute('Polar array', (draft) => {
+        applyTopologyMutations(draft, mutations);
+        draft.rooms = reconcileRooms(draft.rooms, draft);
+      });
+    },
     });
   });
 }
