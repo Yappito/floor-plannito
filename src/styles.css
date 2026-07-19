@@ -282,6 +282,12 @@ image.is-selected { filter: drop-shadow(0 0 4px #b95f43); }
 .settings-section { display: grid; gap: 9px; }
 .settings-section h2 { margin-bottom: 4px; }
 .settings-section select, .export-options select { width: 100%; border: 1px solid #d5d0c5; background: #fff; padding: 6px; font-size: 10px; }
+.calculator-card { background: #f3f2ed; border-radius: 4px; padding: 8px; margin: 6px 0; font-size: 11px; }
+.calculator-card h3 { margin: 0 0 4px; font-size: 11px; color: #345245; }
+.calculator-card p { margin: 0; color: #58665f; }
+.calculator-card details { margin-top: 4px; }
+.calculator-card details summary { cursor: pointer; color: #6f8f7a; font-size: 10px; }
+.calculator-card details ul { margin: 4px 0 0; padding-left: 16px; color: #71887d; font-size: 9px; }
 .check-row { display: flex !important; align-items: center; gap: 7px !important; color: #5d6862; font-size: 10px !important; font-weight: 600 !important; }
 .check-row input { accent-color: var(--green); }
 .export-dialog fieldset { display: flex; flex-wrap: wrap; gap: 13px; border: 0; margin: 12px 0; padding: 0; }

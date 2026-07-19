@@ -2,7 +2,7 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-19
-next_package: "Wave 4 (P1.1 → P1.2 → P1.6 → P1.10), P1.1, P1.2, and P1.6 are done, resume at P1.10 / paint, flooring, and wallpaper calculators"
+next_package: "Wave 4 is complete. Resume at Wave 5 (P1.5 → P1.7 → P1.8 → P1.9)"
 ---
 
 # Floor Plannito roadmap progress
@@ -72,7 +72,7 @@ Rules:
 | **W1** | P0.2 → P0.6 → P0.7 → P0.9 | Performance evidence + command registry + first drawing commands | **complete** — all four packages done |
 | **W2** | P0.3 → P0.4 → P0.5 | Spatial index, worker geometry, face extraction, threshold viewport | **complete** — all three packages done |
 | **W3** | P0.8 → P0.10 → P1.3 → P1.4 | Wall verbs, undo hardening, snapping v2, multi-select + measure v2 | **complete** — all four packages done |
-| **W4** | P1.1 → P1.2 → P1.6 → P1.10 | Rooms first-class, curved walls, opening subtypes, calculators | **current** — P1.1, P1.2, and P1.6 done, resume at P1.10 |
+| **W4** | P1.1 → P1.2 → P1.6 → P1.10 | Rooms first-class, curved walls, opening subtypes, calculators | **complete** — all four packages done |
 | **W5** | P1.5 → P1.7 → P1.8 → P1.9 | Catalog expansion, 3D upgrades, exports (vector PDF), library management | pending |
 | **W6** | P1.11 → P1.12 → P2.1 → P2.2 | Standard UX/accessibility close-out, pro toggle, CAD command line | pending |
 | **W7** | P2.3 → P2.4 → P2.5 | Pro drafting verbs, precision/grids, wall assemblies + hatching | pending |
@@ -127,10 +127,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W4** (P1.1 → P1.2 → P1.6 → P1.10). P1.1, P1.2, and P1.6 are done. Then:
-
-1. Start **P1.10** (calculators): local paint, flooring, and wallpaper calculators derive transparent unit-aware quantities from rooms, walls, and openings and label assumptions.
-2. Each package needs dated verification/review evidence and its own package commit before the next begins.
+Current wave: **W5** (P1.5 → P1.7 → P1.8 → P1.9). This wave is pending — no packages have started. Resume at P1.5 (catalog expansion).
 
 ## Work packages
 
@@ -164,7 +161,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P1.7** | **blocked** | P1.1, P1.6 | Upgrade 3D with presets/bookmarks, materials, opening frames/glass, clip height, exploded levels, local screenshot/measure, and foundations for later walk/sun/WebXR work. | Specify scene ownership and performance budgets after rooms/opening subtypes stabilize. |
 | **P1.8** | **blocked** | P0.2, P0.5 | Add scaled vector PDF, configurable PNG DPI, clipboard output, trace controls, and bounded whole-workspace backup while preserving local-only processing. | Benchmark export budgets and evaluate CSP-safe bundled PDF generation before selecting a library. |
 | **P1.9** | **ready** | P0.1, P0.6 | Improve project library with templates, duplicate, tags, star/search/sort, notes, punch/photo pins, and a storage/quota dashboard. | In W5, define which data is project-schema vs profile-local and specify bounded search/storage behavior. |
-| **P1.10** | **blocked** | P1.1, P1.6 | Local paint, flooring, and wallpaper calculators derive transparent unit-aware quantities from rooms, walls, and openings and label assumptions. | Specify formulas, exclusions, rounding, and test fixtures after room/opening models stabilize. |
+| **P1.10** | **done** | P1.1, P1.6 | Local paint, flooring, and wallpaper calculators derive transparent unit-aware quantities from rooms, walls, and openings and label assumptions. | Complete. Three pure calculator functions in `src/domain/calculators.ts` with advisory framing. Paint calculator uses wall area minus half opening deduction. Flooring calculator uses room area plus waste factor. Wallpaper calculator handles pattern repeat. UI panel in inspector sidebar shows estimates per room with expandable assumptions. 11 focused tests. |
 | **P1.11** | **blocked** | P0.5, P0.6, P0.10, P1.7 | Deliver standard desktop UX: themes/render styles, context menus, minimap, split 2D/3D, persisted view state, and onboarding sample without hiding data. | Create interaction/accessibility acceptance matrix once renderer, commands, history, and 3D are stable. |
 | **P1.12** | **blocked** | P0.5, P0.6, P1.11 | Establish keyboard-only and screen-reader entity workflows, contrast/reduced-motion/color-safe defaults, and baseline pinch pan/zoom while remaining desktop-first. | Audit current semantics and input handling; set automated/manual accessibility and touch criteria. |
 
@@ -275,7 +272,12 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | 2026-07-19 | `npm run verify` for P1.6 | **Pass** | Typecheck and lint passed (0 errors, 4 pre-existing react-hooks/exhaustive-deps warnings). 381/381 tests pass. Production build passed with 178 modules transformed. |
 | 2026-07-19 | `npm run test:e2e` for P1.6 | **Pass** | Playwright Chromium passed 5/5 tests in 4.8s with no CSP violations or external requests. |
 | 2026-07-19 | `git diff --check` for P1.6 | **Pass** | No whitespace errors across 19 modified files. |
-| 2026-07-19 | P1.6 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (no new dependencies, no eval, no fetch), bounded imports maintained, advisory framing preserved for clearance visualization. Subtype fields are optional with defaults, backward-compatible with existing v2 documents. No schema/Dexie/archive version bump. Single document format preserved. |
+| 2026-07-19 | P1.10 focused calculator test set | **Pass** | 11/11 tests in `src/domain/calculators.test.ts` pass, covering paint (area, opening deduction, edge cases), flooring (waste, pack coverage, zero area), and wallpaper (pattern repeat, tall walls). |
+| 2026-07-19 | Full unit test suite | **Pass** | 392/392 tests pass across 37 files (11 new calculator tests plus existing 381). |
+| 2026-07-19 | `npm run verify` for P1.10 | **Pass** | Typecheck and lint passed (0 errors, 4 pre-existing warnings). 392/392 tests pass. Production build passed with 179 modules transformed. |
+| 2026-07-19 | `npm run test:e2e` for P1.10 | **Pass** | Playwright Chromium passed 5/5 tests in 4.9s with no CSP violations or external requests. |
+| 2026-07-19 | `git diff --check` for P1.10 | **Pass** | No whitespace errors. |
+| 2026-07-19 | P1.10 self-review against founding constraints | **Pass** | Browser-local, zero backend, no new dependencies, no schema/Dexie/archive change. All calculator results include advisory disclaimer and transparent assumptions. One document format preserved. |
 
 ## Verification log
 
@@ -404,11 +406,11 @@ Wave 3 (P0.8 → P0.10 → P1.3 → P1.4) is complete:
 - **P1.3** (`3399fa5`): Snapping v2 — 6 new snap types with deterministic priority.
 - **P1.4** (current commit): Multi-select operations (align, distribute, mirror, rotate) and measure v2 (area, angle, path).
 
-### W4 in progress
+### W4 complete
 
-Wave 4 (P1.1 → P1.2 → P1.6 → P1.10) is in progress:
+Wave 4 (P1.1 → P1.2 → P1.6 → P1.10) is complete:
 
-- **P1.1** (`0e9b3db`): Rooms as first-class entities with name, fill, area/perimeter, labels, and reconciliation with extracted faces.
-- **P1.2** (current commit): Curved walls with arc schema, arc math utilities, full renderer/export/indexer/topology support, and 33 focused tests.
-- **P1.6** (current commit): Opening subtypes — sliding, pocket, double, folding, cased, and window subtypes plus door-swing and walkway clearance visualization. Schema with defaults, subtype geometry in doors.ts, all renderers updated, inspector subtype selector.
-- **P1.10** (next): Paint, flooring, and wallpaper calculators.
+- **P1.1** (`fffcef9`): Rooms as first-class entities with name, fill, area/perimeter, labels, and reconciliation with extracted faces.
+- **P1.2** (`53e5cb5`): Curved walls with arc schema, arc math utilities, full renderer/export/indexer/topology support.
+- **P1.6** (`8b8554c`): Opening subtypes (hinged/sliding/pocket/double/folding/cased for doors; fixed/casement/sliding for windows) with clearance visualization, all renderers, and inspector UI.
+- **P1.10** (next commit): Paint, flooring, and wallpaper calculators with advisory assumptions and inspector panel.

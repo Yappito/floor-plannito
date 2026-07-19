@@ -10,6 +10,7 @@ import type { CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Ver
 import { doorSubtypeGeometry, doorSwingClearance, doorWalkwayClearance, windowSubtypeGeometry } from '../geometry/doors';
 import { deriveRectangleRoom, MAX_RECTANGLE_ROOM_SIDE_METRES } from '../geometry/rectangleRoom';
 import { roomCentroid } from '../domain/rooms';
+import { paintCalculator, flooringCalculator, wallpaperCalculator } from '../domain/calculators';
 import { buildSpatialIndex } from '../geometry/spatialIndex';
 import { formatArea, formatLength, parseLength } from '../geometry/units';
 import { closestPointOnSegment, distance, normalize, type Vec2 } from '../geometry/vector';
@@ -1306,6 +1307,20 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
           </div>
         </div>;
       })}</div><div className="room-summary"><strong>Total</strong><small>{formatArea(totalArea, document.settings.displayUnit)} · {formatLength(totalPerimeter, document.settings.displayUnit)}</small></div></section>}
+      {document.rooms.length > 0 && activeRooms.length > 0 && (() => {
+        const room = activeRooms[0];
+        const geo = roomGeometries.get(room.id);
+        if (!geo) return null;
+        const openingsOnRoom: { width: number; height: number }[] = [];
+        for (const wallId of room.wallIds) {
+          const wallOpenings = document.openings.filter((o) => o.wallId === wallId);
+          openingsOnRoom.push(...wallOpenings);
+        }
+        const paint = paintCalculator(geo.perimeter, document.layers.find((l) => l.id === room.layerId)?.height ?? 2.7, openingsOnRoom);
+        const flooring = flooringCalculator(geo.area);
+        const wallpaper = wallpaperCalculator(geo.perimeter, document.layers.find((l) => l.id === room.layerId)?.height ?? 2.7);
+        return <section className="calculators-section"><span className="eyebrow">Estimates</span><h2>Calculators</h2><div className="calculator-card"><h3>Paint</h3><p>{paint.totalLitres} L ({paint.coats} coats) · {formatArea(paint.netWallAreaM2, document.settings.displayUnit)} net</p><details><summary>Assumptions</summary><ul>{paint.assumptions.map((a, i) => <li key={i}>{a}</li>)}</ul></details></div><div className="calculator-card"><h3>Flooring</h3><p>{flooring.packsNeeded} packs · {formatArea(flooring.roomAreaM2, document.settings.displayUnit)} at {Math.round(flooring.wasteFraction * 100)}% waste</p><details><summary>Assumptions</summary><ul>{flooring.assumptions.map((a, i) => <li key={i}>{a}</li>)}</ul></details></div><div className="calculator-card"><h3>Wallpaper</h3><p>{wallpaper.rollsNeeded} rolls · {wallpaper.stripsNeeded} strips of {wallpaper.wallHeightM.toFixed(2)}m</p><details><summary>Assumptions</summary><ul>{wallpaper.assumptions.map((a, i) => <li key={i}>{a}</li>)}</ul></details></div></section>;
+      })()}
       <section className="properties-section"><span className="eyebrow">Selection</span><h2>Properties</h2>
         {!selected && selectedIds.length === 0 && <p className="panel-empty">Select an entity in the plan or from the accessible list below.</p>}
         {selectedIds.length > 1 && <p>{selectedIds.length} entities selected</p>}
