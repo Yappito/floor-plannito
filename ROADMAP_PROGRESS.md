@@ -3,7 +3,7 @@ roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-19
 next_package: "W7 P2.3 done. Resume at P2.4 (precision/rounding, project/true north, rotatable grids, structural axes, line-weight preview)"
-p2_3_commit: 68ad06b
+p2_3_commit: 09db2ad
 p2_2_commit: 51c5343
 p1_11_commit: bf321ec
 p1_12_commit: db1cdcd
