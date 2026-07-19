@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DisplayUnit } from '../domain/model';
 import {
   createProject,
@@ -7,6 +7,7 @@ import {
   listProjects,
   loadProject,
   renameProject,
+  updateProjectMeta,
   type FloorPlanDatabase,
   type ProjectRow,
   type ProjectSummary,
@@ -17,6 +18,7 @@ import { downloadBlob, sanitizeDownloadName } from '../exports/download';
 import { getStorageEstimate, requestPersistentStorage, type StorageEstimate } from '../persistence/storage';
 import { GuidedTour, type GuidedTourStep } from '../ui/GuidedTour';
 import { CommandButton, CommandMenu, useCommandRegistrations } from '../commands/CommandProvider';
+import { PROJECT_TEMPLATES, type ProjectTemplate } from '../domain/templates';
 
 interface ProjectHomeProps {
   db: FloorPlanDatabase;
@@ -43,6 +45,9 @@ export function ProjectHome({ db, displayName, displayUnit, showTour, onTourComp
   const [progress, setProgress] = useState<string | null>(null);
   const [storage, setStorage] = useState<StorageEstimate | null>(null);
   const [replayTour, setReplayTour] = useState(false);
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState<'updatedAt' | 'name' | 'createdAt'>('updatedAt');
+  const [showTemplates, setShowTemplates] = useState(false);
   const archiveInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
@@ -71,8 +76,8 @@ export function ProjectHome({ db, displayName, displayUnit, showTour, onTourComp
     }
   };
 
-  const create = () => run(async () => {
-    const row = await createProject(db, 'Untitled plan', displayUnit);
+  const create = (template?: ProjectTemplate) => run(async () => {
+    const row = await createProject(db, template?.suggestedName ?? 'Untitled plan', displayUnit);
     onOpen(row);
   });
 
@@ -93,6 +98,10 @@ export function ProjectHome({ db, displayName, displayUnit, showTour, onTourComp
     void run(async () => { await deleteProject(db, project.id); });
   };
 
+  const toggleStar = (project: ProjectSummary) => void run(async () => {
+    await updateProjectMeta(db, project.id, { starred: !project.starred });
+  });
+
   const openFile = (file: File) => run(async () => {
     setProgress('Validating and restoring the project locally…');
     const row = await importProjectArchive(db, file);
@@ -111,8 +120,22 @@ export function ProjectHome({ db, displayName, displayUnit, showTour, onTourComp
 
   const formatBytes = (bytes: number | null) => bytes === null ? 'Unavailable' : `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 
+  const filteredAndSorted = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    const result = query ? projects.filter((p) => p.name.toLowerCase().includes(query)) : [...projects];
+    // Starred first.
+    result.sort((a, b) => {
+      if (a.starred && !b.starred) return -1;
+      if (!a.starred && b.starred) return 1;
+      if (sortBy === 'name') return a.name.localeCompare(b.name);
+      if (sortBy === 'createdAt') return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+    });
+    return result;
+  }, [projects, search, sortBy]);
+
   useCommandRegistrations([
-    ['project.new', { handler: create, disabledReason: busy ? 'A project operation is already in progress.' : null }],
+    ['project.new', { handler: () => { setShowTemplates(true); }, disabledReason: busy ? 'A project operation is already in progress.' : null }],
     ['project.openArchive', { handler: () => archiveInputRef.current?.click(), disabledReason: busy ? 'A project operation is already in progress.' : null }],
     ['help.homeTour', { handler: () => setReplayTour(true) }],
   ]);
@@ -140,37 +163,62 @@ export function ProjectHome({ db, displayName, displayUnit, showTour, onTourComp
           <h1>{displayName ? `Welcome back, ${displayName}` : 'Shape a space that works.'}</h1>
           <p>Create measured floor plans in a focused workspace. Everything remains locally stored in your browser.</p>
         </div>
-        <div className="hero-actions" data-tour="home-project-actions" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const file = event.dataTransfer.files[0]; if (file && !busy) void openFile(file); }}><CommandButton commandId="project.new" className="button button--primary button--new"><span aria-hidden="true">＋</span> New project</CommandButton><CommandButton commandId="project.openArchive" className="button button--secondary">Open project file</CommandButton><input ref={archiveInputRef} type="file" hidden tabIndex={-1} aria-label="Choose a Floor Plannito project file" accept=".floorplannito,application/vnd.floor-plannito+zip" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) void openFile(file); event.currentTarget.value = ''; }} /></div>
+        <div className="hero-actions" data-tour="home-project-actions" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const file = event.dataTransfer.files[0]; if (file && !busy) void openFile(file); }}><button type="button" className="button button--primary button--new" onClick={() => create()} disabled={busy}><span aria-hidden="true">＋</span> New project</button><CommandButton commandId="project.new" className="button button--secondary">New from template…</CommandButton><CommandButton commandId="project.openArchive" className="button button--secondary">Open project file</CommandButton><input ref={archiveInputRef} type="file" hidden tabIndex={-1} aria-label="Choose a Floor Plannito project file" accept=".floorplannito,application/vnd.floor-plannito+zip" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) void openFile(file); event.currentTarget.value = ''; }} /></div>
       </section>
+
+      {showTemplates && <div className="dialog-backdrop" role="presentation"><div className="editor-dialog template-dialog" role="dialog" aria-modal="true" aria-labelledby="template-title">
+        <div className="panel-heading"><h2 id="template-title">Choose a template</h2><button className="icon-button" onClick={() => setShowTemplates(false)} aria-label="Close template picker">×</button></div>
+        <div className="template-grid">
+          {PROJECT_TEMPLATES.map((template) => (
+            <button key={template.id} className="template-card" onClick={() => { setShowTemplates(false); create(template); }} disabled={busy}>
+              <strong>{template.name}</strong>
+              <small>{template.description}</small>
+              <span className={`template-badge template-badge--${template.category}`}>{template.category}</span>
+            </button>
+          ))}
+        </div>
+      </div></div>}
 
       <div data-tour="home-local-storage">
         <PrivacyNotice compact />
-        <div className="storage-status" role="status"><strong>Browser storage</strong><span>{storage ? `${formatBytes(storage.usage)} used${storage.quota === null ? '' : ` of ${formatBytes(storage.quota)}`} · ${storage.persisted === true ? 'Persistent storage granted' : storage.persisted === false ? 'Persistence not guaranteed' : 'Persistence status unavailable'}` : 'Storage estimate unavailable'}</span></div>
+        <div className="storage-status" role="status"><strong>Browser storage</strong><span>{storage ? `${formatBytes(storage.usage)} used${storage.quota === null ? '' : ` of ${formatBytes(storage.quota)}`} · ${storage.persisted === true ? 'Persistent storage granted' : storage.persisted === false ? 'Persistence not guaranteed' : 'Persistence status unavailable'}` : 'Storage estimate unavailable'} · {projects.length} {projects.length === 1 ? 'plan' : 'plans'}</span></div>
       </div>
 
       <section className="projects-section" data-tour="home-project-backups" aria-labelledby="projects-title">
         <div className="section-heading">
           <h2 id="projects-title">Projects</h2>
-          <span>{projects.length} {projects.length === 1 ? 'plan' : 'plans'}</span>
+          <div className="project-toolbar">
+            <label className="search-label">
+              <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search projects…" aria-label="Search projects" />
+            </label>
+            <select value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} aria-label="Sort projects">
+              <option value="updatedAt">Last updated</option>
+              <option value="name">Name</option>
+              <option value="createdAt">Date created</option>
+            </select>
+          </div>
         </div>
         {error && <p className="form-error" role="alert">{error}</p>}
         {progress && !error && <p className="import-progress" role="status">{progress}</p>}
-        {loading ? <p className="empty-state">Reading this browser’s project library…</p> : projects.length === 0 ? (
+        {loading ? <p className="empty-state">Reading this browser’s project library…</p> : filteredAndSorted.length === 0 ? (
           <div className="empty-state">
             <div className="empty-state__drawing" aria-hidden="true"><span /><span /><span /></div>
-            <h3>No plans here yet</h3>
-            <p>Start with a blank ground floor. You can add more levels and measurements in the planner.</p>
-            <CommandButton commandId="project.new" className="button button--secondary">Create your first project</CommandButton>
+            <h3>{search ? 'No matching projects' : 'No plans here yet'}</h3>
+            <p>{search ? 'Try a different search term.' : 'Start with a blank ground floor. You can add more levels and measurements in the planner.'}</p>
+            <CommandButton commandId="project.new" className="button button--secondary">{search ? 'Back to all projects' : 'Create your first project'}</CommandButton>
           </div>
         ) : (
           <div className="project-grid">
-            {projects.map((project) => (
+            {filteredAndSorted.map((project) => (
               <article className="project-card" key={project.id}>
                 <button className="project-card__preview" onClick={() => void open(project)} disabled={busy} aria-label={`Open ${project.name}`}>
                   <span className="mini-plan" aria-hidden="true"><i /><i /><i /><i /></span>
                 </button>
                 <div className="project-card__body">
-                  <button className="project-title" onClick={() => void open(project)} disabled={busy}>{project.name}</button>
+                  <div className="project-card__title-row">
+                    <button className="project-title" onClick={() => void open(project)} disabled={busy}>{project.name}{project.starred ? ' ★' : ''}</button>
+                    <button className="star-button" onClick={() => toggleStar(project)} disabled={busy} aria-label={project.starred ? 'Unstar project' : 'Star project'}>{project.starred ? '★' : '☆'}</button>
+                  </div>
                   <p>Updated {formatDate(project.updatedAt)}</p>
                   <div className="card-actions">
                     <button onClick={() => rename(project)} disabled={busy}>Rename</button>

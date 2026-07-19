@@ -12,6 +12,9 @@ export interface ProjectRow {
   updatedAt: string;
   persistedRevision: number;
   document: ProjectDocument;
+  starred?: boolean;
+  tags?: string[];
+  notes?: string;
 }
 
 export type ProjectSummary = Omit<ProjectRow, 'document'>;
@@ -113,7 +116,16 @@ export async function listProjects(db: FloorPlanDatabase): Promise<ProjectSummar
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     persistedRevision: row.persistedRevision,
+    starred: row.starred,
+    tags: row.tags,
+    notes: row.notes,
   }));
+}
+
+export async function updateProjectMeta(db: FloorPlanDatabase, id: string, meta: { starred?: boolean; tags?: string[]; notes?: string }): Promise<void> {
+  const row = await db.projects.get(id);
+  if (!row) throw new Error(`Project not found: ${id}`);
+  await db.projects.update(id, meta);
 }
 
 export async function loadProject(db: FloorPlanDatabase, id: string): Promise<ProjectRow | undefined> {
