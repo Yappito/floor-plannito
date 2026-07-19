@@ -3,7 +3,7 @@ roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-19
 next_package: "W6 P1.11 done. Resume at P1.12 (accessibility: keyboard-only, screen reader, contrast/reduced-motion, pinch pan/zoom)"
-p1_11_commit: pending
+p1_11_commit: bf321ec
 ---
 
 # Floor Plannito roadmap progress
