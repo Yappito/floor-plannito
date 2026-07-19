@@ -3,7 +3,7 @@ roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-19
 next_package: "W7 P2.4 done. Resume at P2.5 (named layered wall assemblies, profile/project type libraries, 2D hatching, and type-priority miter/butt join cleanup)"
-p2_4_commit: PLACEHOLDER
+p2_4_commit: 488921b
 p2_3_commit: 09db2ad
 p2_2_commit: 51c5343
 p1_11_commit: bf321ec
