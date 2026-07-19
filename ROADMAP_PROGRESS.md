@@ -4,7 +4,7 @@ baseline_commit: c325f99
 last_updated: 2026-07-19
 next_package: "W6 P1.12 done. Resume at P2.1 (Pro mode toggle: profile default + per-project override, progressive disclosure)"
 p1_11_commit: bf321ec
-p1_12_commit: pending
+p1_12_commit: db1cdcd
 ---
 
 # Floor Plannito roadmap progress
