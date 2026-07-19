@@ -23,9 +23,9 @@ const EXPECTED_COUNTS = {
 } as const;
 
 const EXPECTED_JSON = {
-  small: { bytes: 32_101, crc32: '9db81633' },
-  large: { bytes: 2_613_572, crc32: 'd18632f7' },
-  pro: { bytes: 5_233_635, crc32: 'bd4f6bea' },
+  small: { bytes: 32_121, crc32: '067777fd' },
+  large: { bytes: 2_613_592, crc32: '68486d05' },
+  pro: { bytes: 5_233_655, crc32: '1d3b6e32' },
 } as const;
 
 const fixtures = new Map<PerformanceFixtureName, PerformanceFixture>();
@@ -123,8 +123,8 @@ describe('P0.2 deterministic performance corpus', () => {
     const bytes = new TextEncoder().encode(first.svg);
     expect(second).toEqual(first);
     expect({ bytes: bytes.length, crc32: crc32(bytes).toString(16).padStart(8, '0'), width: first.width, height: first.height }).toEqual({
-      bytes: 16_266,
-      crc32: '85438578',
+      bytes: 16_350,
+      crc32: '8d5e87a8',
       width: 884,
       height: 596,
     });

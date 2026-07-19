@@ -8,6 +8,9 @@ const point = z.object({ x: finite, y: finite }).strict();
 
 export const MAX_PROJECT_ENTITIES = 25_000;
 export const CURRENT_PROJECT_SCHEMA_VERSION = 2;
+
+export const phaseSchema = z.enum(['existing', 'demolition', 'new']).optional();
+export type Phase = z.infer<typeof phaseSchema>;
 export const PROJECT_COLLECTION_LIMITS = {
   layers: 100,
   vertices: 8_000,
@@ -95,12 +98,14 @@ const doorOpeningSchema = z.object({
   hingeSide: z.enum(['start', 'end']),
   swingSide: z.enum(['positive', 'negative']),
   subtype: doorSubtypeSchema.default('hinged'),
+  phase: phaseSchema,
 }).strict();
 
 const windowOpeningSchema = z.object({
   ...openingBaseShape,
   kind: z.literal('window'),
   subtype: windowSubtypeSchema.default('fixed'),
+  phase: phaseSchema,
 }).strict();
 
 const openingSchema = z.discriminatedUnion('kind', [doorOpeningSchema, windowOpeningSchema]);
@@ -263,6 +268,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
           .strict(),
         proMode: z.boolean().optional(),
         plotPreview: z.boolean().default(false),
+        phaseFilter: z.enum(['all', 'existing', 'demolition', 'new']).default('all'),
       })
       .strict(),
     layers: z.array(
@@ -289,6 +295,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
             centerY: finite,
             sweep: z.union([z.literal(1), z.literal(-1)]),
           }).strict().optional(),
+          phase: phaseSchema,
         })
         .strict(),
     ).max(PROJECT_COLLECTION_LIMITS.walls),
@@ -308,6 +315,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
           locked: z.boolean().default(false),
           color: z.string().regex(/^#[0-9a-f]{6}$/i).nullable().default(null),
           materialTag: z.string().max(80).nullable().default(null),
+          phase: phaseSchema,
         })
         .strict()
         .refine((item) => (item.catalogItemId === null) !== (item.customItemId === null), {

@@ -40,6 +40,7 @@ type SettingsChanges = {
   snap?: Partial<ProjectDocument['settings']['snap']>;
   proMode?: boolean;
   plotPreview?: boolean;
+  phaseFilter?: 'all' | 'existing' | 'demolition' | 'new';
 };
 
 type EntityChanges<Entity> = Entity extends unknown ? Partial<Omit<Entity, 'id'>> : never;
