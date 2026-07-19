@@ -3,7 +3,7 @@ roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-19
 next_package: "W8 current. P2.6 done. Resume at P2.7 (slabs, ceilings, shafts, parametric stairs, railings with consistent 2D/3D geometry)"
-p2_6_commit: TBD
+p2_6_commit: bdb1fe4
 p2_5_commit: b66981f
 p2_4_commit: 488921b
 p2_3_commit: 09db2ad
