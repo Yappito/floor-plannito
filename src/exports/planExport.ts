@@ -170,3 +170,23 @@ export async function rasterizePlanSvg(result: PlanSvgResult, scale: number, bac
     canvas.width = 0; canvas.height = 0; return blob;
   } finally { URL.revokeObjectURL(url); }
 }
+
+/** Copy the plan to the system clipboard as a PNG image. */
+export async function copyPlanToClipboard(result: PlanSvgResult): Promise<void> {
+  const blob = await rasterizePlanSvg(result, 2, 'white');
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+  } catch {
+    // Fallback: canvas.toBlob → clipboard via the deprecated `clipboard.write()` path.
+    const canvas = document.createElement('canvas');
+    const url = URL.createObjectURL(blob); const img = new Image();
+    await new Promise<void>((resolve, reject) => { img.onload = () => resolve(); img.onerror = () => reject(new Error('Could not decode the PNG for clipboard.')); img.src = url; });
+    canvas.width = img.width; canvas.height = img.height;
+    const ctx = canvas.getContext('2d'); ctx?.drawImage(img, 0, 0);
+    canvas.toBlob(async (pngBlob) => {
+      if (pngBlob) await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+      canvas.width = 0; canvas.height = 0;
+    });
+    URL.revokeObjectURL(url);
+  }
+}
