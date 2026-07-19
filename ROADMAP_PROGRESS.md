@@ -3,7 +3,7 @@ roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-19
 next_package: "W8 current. P2.7 done. Resume at P2.8 (persist existing/demolition/new phases with standard graphics, filters, and dedicated demolition/new-work exports)"
-p2_7_commit: 9be5699
+p2_7_commit: c077648
 p2_6_commit: bdb1fe4
 p2_5_commit: b66981f
 p2_4_commit: 488921b
