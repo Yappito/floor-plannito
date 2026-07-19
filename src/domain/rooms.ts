@@ -137,6 +137,7 @@ export function reconcileRooms(
         name: `Room ${roomNumber}`,
         fill: null,
         materialTag: null,
+        ceilingHeight: null,
         labelPosition: roomCentroid(face.points),
         wallIds: face.wallIds,
       });

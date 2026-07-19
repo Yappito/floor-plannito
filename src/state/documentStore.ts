@@ -12,6 +12,9 @@ import type {
   Opening,
   PlanItem,
   ProjectDocument,
+  Railing,
+  Slab,
+  Stair,
   Vertex,
   Wall,
   WiringPolyline,
@@ -104,6 +107,15 @@ export interface DocumentState {
   addWiringPolyline: (polyline: WiringPolyline) => void;
   updateWiringPolyline: (id: string, changes: Partial<Omit<WiringPolyline, 'id'>>) => void;
   deleteWiringPolyline: (id: string) => void;
+  addSlab: (slab: Slab) => void;
+  updateSlab: (id: string, changes: Partial<Omit<Slab, 'id'>>) => void;
+  deleteSlab: (id: string) => void;
+  addStair: (stair: Stair) => void;
+  updateStair: (id: string, changes: Partial<Omit<Stair, 'id'>>) => void;
+  deleteStair: (id: string) => void;
+  addRailing: (railing: Railing) => void;
+  updateRailing: (id: string, changes: Partial<Omit<Railing, 'id'>>) => void;
+  deleteRailing: (id: string) => void;
   offsetWall: (wallId: string, distance: number) => void;
   trimWall: (wallToTrimId: string, cuttingWallId: string, trimEnd: 'start' | 'end') => void;
   extendWall: (wallToExtendId: string, targetWallId: string, extendEnd: 'start' | 'end') => void;
@@ -383,6 +395,9 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       draft.columns = draft.columns.filter((entry) => entry.layerId !== id);
       draft.beams = draft.beams.filter((entry) => entry.layerId !== id);
       draft.wiringPolylines = draft.wiringPolylines.filter((entry) => entry.layerId !== id);
+      draft.slabs = draft.slabs.filter((entry) => entry.layerId !== id);
+      draft.stairs = draft.stairs.filter((entry) => entry.layerId !== id);
+      draft.railings = draft.railings.filter((entry) => entry.layerId !== id);
     }, true),
     updateSettings: (changes) => get().execute('Update project settings', (draft) => {
       if (changes.displayUnit !== undefined) draft.settings.displayUnit = changes.displayUnit;
@@ -444,6 +459,36 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
     deleteWiringPolyline: (id) => get().execute('Delete wiring polyline', (draft) => {
       if (!draft.wiringPolylines.some((entry) => entry.id === id)) throw new Error(`Wiring polyline not found: ${id}`);
       draft.wiringPolylines = draft.wiringPolylines.filter((entry) => entry.id !== id);
+    }),
+    addSlab: (slab) => get().execute('Add slab', (draft) => { draft.slabs.push(slab); }),
+    updateSlab: (id, changes) => get().execute('Update slab', (draft) => {
+      const slab = draft.slabs.find((entry) => entry.id === id);
+      if (!slab) throw new Error(`Slab not found: ${id}`);
+      Object.assign(slab, changes);
+    }),
+    deleteSlab: (id) => get().execute('Delete slab', (draft) => {
+      if (!draft.slabs.some((entry) => entry.id === id)) throw new Error(`Slab not found: ${id}`);
+      draft.slabs = draft.slabs.filter((entry) => entry.id !== id);
+    }),
+    addStair: (stair) => get().execute('Add stair', (draft) => { draft.stairs.push(stair); }),
+    updateStair: (id, changes) => get().execute('Update stair', (draft) => {
+      const stair = draft.stairs.find((entry) => entry.id === id);
+      if (!stair) throw new Error(`Stair not found: ${id}`);
+      Object.assign(stair, changes);
+    }),
+    deleteStair: (id) => get().execute('Delete stair', (draft) => {
+      if (!draft.stairs.some((entry) => entry.id === id)) throw new Error(`Stair not found: ${id}`);
+      draft.stairs = draft.stairs.filter((entry) => entry.id !== id);
+    }),
+    addRailing: (railing) => get().execute('Add railing', (draft) => { draft.railings.push(railing); }),
+    updateRailing: (id, changes) => get().execute('Update railing', (draft) => {
+      const railing = draft.railings.find((entry) => entry.id === id);
+      if (!railing) throw new Error(`Railing not found: ${id}`);
+      Object.assign(railing, changes);
+    }),
+    deleteRailing: (id) => get().execute('Delete railing', (draft) => {
+      if (!draft.railings.some((entry) => entry.id === id)) throw new Error(`Railing not found: ${id}`);
+      draft.railings = draft.railings.filter((entry) => entry.id !== id);
     }),
     offsetWall: (wallId, distance) => {
       const current = get();

@@ -81,6 +81,7 @@ describe('room utilities', () => {
         name: 'Living Room',
         fill: '#ff0000',
         materialTag: 'wood',
+        ceilingHeight: null,
         wallIds: [w1.id, w2.id, w3.id, w4.id],
         labelPosition: { x: 2, y: 1.5 },
       };
@@ -127,6 +128,7 @@ describe('room utilities', () => {
         name: 'Orphan',
         fill: null,
         materialTag: null,
+        ceilingHeight: null,
         wallIds: ['nonexistent'],
         labelPosition: { x: 0, y: 0 },
       };
@@ -162,6 +164,7 @@ describe('room utilities', () => {
         name: 'Test',
         fill: null,
         materialTag: null,
+        ceilingHeight: null,
         wallIds: [w1.id, w2.id, w3.id, w4.id],
         labelPosition: null,
       };
@@ -181,6 +184,7 @@ describe('room utilities', () => {
         name: 'Bad',
         fill: null,
         materialTag: null,
+        ceilingHeight: null,
         wallIds: ['nonexistent'],
         labelPosition: null,
       };

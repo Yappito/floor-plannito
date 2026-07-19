@@ -140,8 +140,8 @@ export function setCanvasViewportThresholdOverride(value: number | null): void {
  * label 1; each dimension 5; each background 1 image. Exported for tests.
  */
 // eslint-disable-next-line react-refresh/only-export-components -- exported for threshold tests.
-export function estimateSvgElementCount(document: Pick<ProjectDocument, 'walls' | 'openings' | 'items' | 'labels' | 'dimensions' | 'backgrounds' | 'columns' | 'beams' | 'wiringPolylines'>): number {
-  return document.walls.length * 4 + document.openings.length * 3 + document.items.length * 2 + document.labels.length + document.dimensions.length * 5 + document.backgrounds.length + document.columns.length * 2 + document.beams.length * 2 + document.wiringPolylines.length * 2;
+export function estimateSvgElementCount(document: Pick<ProjectDocument, 'walls' | 'openings' | 'items' | 'labels' | 'dimensions' | 'backgrounds' | 'columns' | 'beams' | 'wiringPolylines' | 'slabs' | 'stairs' | 'railings'>): number {
+  return document.walls.length * 4 + document.openings.length * 3 + document.items.length * 2 + document.labels.length + document.dimensions.length * 5 + document.backgrounds.length + document.columns.length * 2 + document.beams.length * 2 + document.wiringPolylines.length * 2 + document.slabs.length * 2 + document.stairs.length * 2 + document.railings.length * 2;
 }
 
 function RailCommandButton({ commandId, icon, active, dataTour }: { commandId: CommandId; icon: string; active?: boolean; dataTour?: string }) {
@@ -190,7 +190,7 @@ function useAssetUrls(db: FloorPlanDatabase, document: ProjectDocument): { urls:
   return { urls, error };
 }
 
-function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | 'guide-line' | 'guide-point' | 'column' | 'beam' | 'wiring-polyline' | null {
+function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | 'guide-line' | 'guide-point' | 'column' | 'beam' | 'wiring-polyline' | 'slab' | 'stair' | 'railing' | null {
   if (document.rooms.some((entry) => entry.id === id)) return 'room';
   if (document.walls.some((entry) => entry.id === id)) return 'wall';
   if (document.openings.some((entry) => entry.id === id)) return 'opening';
@@ -203,6 +203,9 @@ function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' |
   if (document.columns.some((entry) => entry.id === id)) return 'column';
   if (document.beams.some((entry) => entry.id === id)) return 'beam';
   if (document.wiringPolylines.some((entry) => entry.id === id)) return 'wiring-polyline';
+  if (document.slabs.some((entry) => entry.id === id)) return 'slab';
+  if (document.stairs.some((entry) => entry.id === id)) return 'stair';
+  if (document.railings.some((entry) => entry.id === id)) return 'railing';
   return null;
 }
 
@@ -697,6 +700,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.columns = draftDocument.columns.filter((col) => !selectedIdSet.has(col.id));
         draftDocument.beams = draftDocument.beams.filter((beam) => !selectedIdSet.has(beam.id));
         draftDocument.wiringPolylines = draftDocument.wiringPolylines.filter((polyline) => !selectedIdSet.has(polyline.id));
+        draftDocument.slabs = draftDocument.slabs.filter((slab) => !selectedIdSet.has(slab.id));
+        draftDocument.stairs = draftDocument.stairs.filter((stair) => !selectedIdSet.has(stair.id));
+        draftDocument.railings = draftDocument.railings.filter((railing) => !selectedIdSet.has(railing.id));
         const usedVertices = new Set(draftDocument.walls.flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
         const endpointCandidateSet = new Set(endpointCandidates);
         draftDocument.vertices = draftDocument.vertices.filter((vertex) => !endpointCandidateSet.has(vertex.id) || usedVertices.has(vertex.id));
@@ -719,6 +725,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.columns.filter((col) => selectedIdSet.has(col.id)).forEach((col) => { col.x += delta.x; col.y += delta.y; });
         draftDocument.beams.filter((beam) => selectedIdSet.has(beam.id)).forEach((beam) => { beam.startX += delta.x; beam.startY += delta.y; beam.endX += delta.x; beam.endY += delta.y; });
         draftDocument.wiringPolylines.filter((polyline) => selectedIdSet.has(polyline.id)).forEach((polyline) => { polyline.points.forEach((p) => { p.x += delta.x; p.y += delta.y; }); });
+        draftDocument.slabs.filter((slab) => selectedIdSet.has(slab.id)).forEach((slab) => { slab.vertices.forEach((p) => { p.x += delta.x; p.y += delta.y; }); });
+        draftDocument.stairs.filter((stair) => selectedIdSet.has(stair.id)).forEach((stair) => { stair.startX += delta.x; stair.startY += delta.y; stair.endX += delta.x; stair.endY += delta.y; });
+        draftDocument.railings.filter((railing) => selectedIdSet.has(railing.id)).forEach((railing) => { railing.vertices.forEach((p) => { p.x += delta.x; p.y += delta.y; }); });
         draftDocument.dimensions.filter((dimension) => selectedIdSet.has(dimension.id)).forEach((dimension) => { dimension.start.x += delta.x; dimension.start.y += delta.y; dimension.end.x += delta.x; dimension.end.y += delta.y; });
         const vertexIds = new Set(draftDocument.walls.filter((wall) => selectedIdSet.has(wall.id)).flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
         draftDocument.vertices.filter((vertex) => vertexIds.has(vertex.id)).forEach((vertex) => { vertex.x += delta.x; vertex.y += delta.y; });
@@ -768,6 +777,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.columns.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), x: entry.x + shift, y: entry.y + shift }; draftDocument.columns.push(copy); newIds.push(copy.id); });
         draftDocument.beams.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), startX: entry.startX + shift, startY: entry.startY + shift, endX: entry.endX + shift, endY: entry.endY + shift }; draftDocument.beams.push(copy); newIds.push(copy.id); });
         draftDocument.wiringPolylines.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), points: entry.points.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.wiringPolylines.push(copy); newIds.push(copy.id); });
+        draftDocument.slabs.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), vertices: entry.vertices.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.slabs.push(copy); newIds.push(copy.id); });
+        draftDocument.stairs.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), startX: entry.startX + shift, startY: entry.startY + shift, endX: entry.endX + shift, endY: entry.endY + shift }; draftDocument.stairs.push(copy); newIds.push(copy.id); });
+        draftDocument.railings.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), vertices: entry.vertices.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.railings.push(copy); newIds.push(copy.id); });
         const selectedWallIds = new Set(draftDocument.walls.filter((entry) => selectedIdSet.has(entry.id)).map((entry) => entry.id));
         for (const opening of [...draftDocument.openings].filter((entry) => selectedIdSet.has(entry.id) && !selectedWallIds.has(entry.wallId))) {
           const wall = wallsById.get(opening.wallId);
@@ -1880,6 +1892,70 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
               const maxY = Math.max(...polyline.points.map(p => p.y));
               return <rect key={polyline.id} data-eid={polyline.id} className="entity-hit" x={minX - 0.1} y={minY - 0.1} width={Math.max(0.2, maxX - minX + 0.2)} height={Math.max(0.2, maxY - minY + 0.2)} onPointerDown={(event) => entityPointerDown(polyline.id, event)} />;
             })}
+            {/* Slabs */}
+            {!useCanvasViewport && document.slabs.filter((slab) => slab.layerId === layer.id).map((slab) => {
+              const isSelected = selectedIds.includes(slab.id);
+              const pts = slab.vertices.map(p => `${p.x},${p.y}`).join(' ');
+              return <g key={slab.id} data-eid={slab.id} className={isSelected ? 'is-selected' : ''} onPointerDown={(event) => entityPointerDown(slab.id, event)}>
+                <polygon points={pts} fill={isSelected ? 'rgba(193,94,62,0.3)' : 'rgba(200,200,200,0.5)'} stroke={isSelected ? '#c15e3e' : '#999'} strokeWidth={1 / camera.zoom} />
+              </g>;
+            })}
+            {useCanvasViewport && document.slabs.filter((slab) => slab.layerId === layer.id).map((slab) => {
+              if (slab.vertices.length < 3) return null;
+              const minX = Math.min(...slab.vertices.map(p => p.x));
+              const minY = Math.min(...slab.vertices.map(p => p.y));
+              const maxX = Math.max(...slab.vertices.map(p => p.x));
+              const maxY = Math.max(...slab.vertices.map(p => p.y));
+              return <rect key={slab.id} data-eid={slab.id} className="entity-hit" x={minX} y={minY} width={maxX - minX} height={maxY - minY} onPointerDown={(event) => entityPointerDown(slab.id, event)} />;
+            })}
+            {/* Stairs */}
+            {!useCanvasViewport && document.stairs.filter((stair) => stair.layerId === layer.id).map((stair) => {
+              const isSelected = selectedIds.includes(stair.id);
+              const dx = stair.endX - stair.startX;
+              const dy = stair.endY - stair.startY;
+              const len = Math.hypot(dx, dy);
+              const nx = -dy / len;
+              const ny = dx / len;
+              const hw = stair.width / 2;
+              return <g key={stair.id} data-eid={stair.id} className={isSelected ? 'is-selected' : ''} onPointerDown={(event) => entityPointerDown(stair.id, event)}>
+                <polygon points={`${stair.startX + nx * hw},${stair.startY + ny * hw} ${stair.startX - nx * hw},${stair.startY - ny * hw} ${stair.endX - nx * hw},${stair.endY - ny * hw} ${stair.endX + nx * hw},${stair.endY + ny * hw}`} fill={isSelected ? 'rgba(193,94,62,0.25)' : '#e8e0d0'} stroke={isSelected ? '#c15e3e' : '#8a7a60'} strokeWidth={1 / camera.zoom} />
+                {/* Tread lines */}
+                {Array.from({ length: Math.min(stair.numRisers, 20) }, (_, i) => {
+                  const t = (i + 1) / Math.min(stair.numRisers, 20);
+                  const tx = stair.startX + dx * t;
+                  const ty = stair.startY + dy * t;
+                  return <line key={i} x1={tx - nx * hw * 0.9} y1={ty - ny * hw * 0.9} x2={tx + nx * hw * 0.9} y2={ty + ny * hw * 0.9} stroke="#8a7a60" strokeWidth={0.5 / camera.zoom} />;
+                })}
+                {/* Up arrow */}
+                <line className="stair-arrow" x1={(stair.startX + stair.endX) / 2} y1={(stair.startY + stair.endY) / 2} x2={(stair.startX + stair.endX) / 2 + dx * 0.15} y2={(stair.startY + stair.endY) / 2 + dy * 0.15} stroke="#8a7a60" strokeWidth={1.5 / camera.zoom} markerEnd={isSelected ? 'none' : 'url(#arrowhead)'} />
+              </g>;
+            })}
+            {useCanvasViewport && document.stairs.filter((stair) => stair.layerId === layer.id).map((stair) => {
+              const minX = Math.min(stair.startX, stair.endX) - stair.width;
+              const minY = Math.min(stair.startY, stair.endY) - stair.width;
+              const maxX = Math.max(stair.startX, stair.endX) + stair.width;
+              const maxY = Math.max(stair.startY, stair.endY) + stair.width;
+              return <rect key={stair.id} data-eid={stair.id} className="entity-hit" x={minX} y={minY} width={maxX - minX} height={maxY - minY} onPointerDown={(event) => entityPointerDown(stair.id, event)} />;
+            })}
+            {/* Railings */}
+            {!useCanvasViewport && document.railings.filter((railing) => railing.layerId === layer.id).map((railing) => {
+              const isSelected = selectedIds.includes(railing.id);
+              const d = railing.vertices.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+              return <g key={railing.id} data-eid={railing.id} className={isSelected ? 'is-selected' : ''} onPointerDown={(event) => entityPointerDown(railing.id, event)}>
+                <path className="railing-line" d={d} fill="none" />
+                {isSelected && railing.vertices.map((p, i) => (
+                  <circle key={i} className="entity-handle" cx={p.x} cy={p.y} r={4 / camera.zoom} />
+                ))}
+              </g>;
+            })}
+            {useCanvasViewport && document.railings.filter((railing) => railing.layerId === layer.id).map((railing) => {
+              if (railing.vertices.length < 2) return null;
+              const minX = Math.min(...railing.vertices.map(p => p.x));
+              const minY = Math.min(...railing.vertices.map(p => p.y));
+              const maxX = Math.max(...railing.vertices.map(p => p.x));
+              const maxY = Math.max(...railing.vertices.map(p => p.y));
+              return <rect key={railing.id} data-eid={railing.id} className="entity-hit" x={minX - 0.1} y={minY - 0.1} width={Math.max(0.2, maxX - minX + 0.2)} height={Math.max(0.2, maxY - minY + 0.2)} onPointerDown={(event) => entityPointerDown(railing.id, event)} />;
+            })}
           </g>)}
           {/* Guide lines */}
           {!useCanvasViewport && document.guideLines.filter((gl) => gl.layerId === activeLayerId).map((gl) => {
@@ -1996,6 +2072,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         ...document.columns.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Column ${index + 1} (${entry.shape})` })),
         ...document.beams.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Beam ${index + 1}` })),
         ...document.wiringPolylines.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Wiring ${index + 1}` })),
+        ...document.slabs.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Slab ${index + 1}` })),
+        ...document.stairs.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Stair ${index + 1}` })),
+        ...document.railings.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Railing ${index + 1}` })),
       ]).map((entry) => <button key={entry.id} className={selectedIds.includes(entry.id) ? 'is-selected' : ''} aria-pressed={selectedIds.includes(entry.id)} onClick={(event) => select(event.shiftKey ? [...selectedIds.filter((id) => id !== entry.id), ...(selectedIds.includes(entry.id) ? [] : [entry.id])] : [entry.id])}>{entry.label}</button>)}</div></section>
     </aside>
     {importOpen && <ImportDialog db={db} store={store} activeLayerId={activeLayerId} onActiveLayer={setActiveLayer} onCalibrate={(backgroundId, layerId) => { setActiveLayer(layerId); select([backgroundId]); setTool('calibrate'); setCalibrationPoints([]); setMessage('Click two points with a known real-world distance'); setImportOpen(false); }} onClose={() => setImportOpen(false)} />}

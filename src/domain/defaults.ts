@@ -59,5 +59,8 @@ export function createDefaultProject(name = 'Untitled plan', displayUnit: Displa
     columns: [],
     beams: [],
     wiringPolylines: [],
+    slabs: [],
+    stairs: [],
+    railings: [],
   };
 }

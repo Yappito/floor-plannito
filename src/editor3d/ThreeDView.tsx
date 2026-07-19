@@ -215,6 +215,46 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
       mesh.receiveShadow = true;
       scene.add(mesh);
     }
+    // Slabs
+    for (const slab of document.slabs.filter((s) => s.layerId === layer.id)) {
+      if (slab.vertices.length < 3) continue;
+      const shape = new THREE.Shape();
+      shape.moveTo(slab.vertices[0].x, -slab.vertices[0].y);
+      for (let i = 1; i < slab.vertices.length; i++) {
+        shape.lineTo(slab.vertices[i].x, -slab.vertices[i].y);
+      }
+      shape.closePath();
+      const geometry = new THREE.ExtrudeGeometry(shape, { depth: slab.thickness, bevelEnabled: false });
+      const material = new THREE.MeshStandardMaterial({
+        color: selectedIds.includes(slab.id) ? '#c15e3e' : '#c8c8c8',
+        roughness: 0.7,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(0, layer.elevation + slab.elevation, 0);
+      mesh.rotation.x = 0;
+      scene.add(mesh);
+    }
+    // Stairs (simplified box representation)
+    for (const stair of document.stairs.filter((s) => s.layerId === layer.id)) {
+      const dx = stair.endX - stair.startX;
+      const dy = stair.endY - stair.startY;
+      const length = Math.hypot(dx, dy);
+      if (length < 0.001) continue;
+      const angle = Math.atan2(dy, dx);
+      const material = new THREE.MeshStandardMaterial({
+        color: selectedIds.includes(stair.id) ? '#c15e3e' : '#e8e0d0',
+        roughness: 0.6,
+      });
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(length, Math.min(stair.totalRise, 3), stair.width), material);
+      mesh.position.set(
+        (stair.startX + stair.endX) / 2,
+        layer.elevation + Math.min(stair.totalRise, 3) / 2,
+        -(stair.startY + stair.endY) / 2
+      );
+      mesh.rotation.y = -angle;
+      scene.add(mesh);
+    }
   }
   return wallGroups;
 }

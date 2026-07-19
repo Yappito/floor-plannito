@@ -37,6 +37,9 @@ export interface PerformanceCorpusCounts {
   columns: number;
   beams: number;
   wiringPolylines: number;
+  slabs: number;
+  stairs: number;
+  railings: number;
   totalEntities: number;
 }
 
@@ -93,12 +96,16 @@ function countsFor(document: ProjectDocument): PerformanceCorpusCounts {
     columns: document.columns.length,
     beams: document.beams.length,
     wiringPolylines: document.wiringPolylines.length,
+    slabs: document.slabs.length,
+    stairs: document.stairs.length,
+    railings: document.railings.length,
   };
   return {
     ...counts,
     totalEntities: counts.layers + counts.vertices + counts.walls + counts.openings + counts.items
       + counts.customFurnitureDefinitions + counts.labels + counts.dimensions + counts.backgrounds + counts.assets + counts.rooms
-      + counts.wallTypes + counts.guideLines + counts.guidePoints + counts.columns + counts.beams + counts.wiringPolylines,
+      + counts.wallTypes + counts.guideLines + counts.guidePoints + counts.columns + counts.beams + counts.wiringPolylines
+      + counts.slabs + counts.stairs + counts.railings,
   };
 }
 
@@ -141,6 +148,9 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     columns: [],
     beams: [],
     wiringPolylines: [],
+    slabs: [],
+    stairs: [],
+    railings: [],
   };
   const doorOrientations = [
     { hingeSide: 'start' as const, swingSide: 'positive' as const },

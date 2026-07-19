@@ -368,6 +368,78 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
         ctx.restore();
       }
 
+      // Slabs
+      for (const slab of document.slabs.filter((s) => s.layerId === layer.id)) {
+        const selected = selectedSet.has(slab.id);
+        ctx.save();
+        ctx.fillStyle = selected ? 'rgba(193,94,62,0.3)' : 'rgba(200,200,200,0.5)';
+        ctx.strokeStyle = selected ? '#c15e3e' : '#999';
+        ctx.lineWidth = 1 / scale;
+        ctx.beginPath();
+        ctx.moveTo(slab.vertices[0].x, slab.vertices[0].y);
+        for (let i = 1; i < slab.vertices.length; i++) {
+          ctx.lineTo(slab.vertices[i].x, slab.vertices[i].y);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Stairs
+      for (const stair of document.stairs.filter((s) => s.layerId === layer.id)) {
+        const selected = selectedSet.has(stair.id);
+        const dx = stair.endX - stair.startX;
+        const dy = stair.endY - stair.startY;
+        const len = Math.hypot(dx, dy);
+        if (len < 0.001) continue;
+        const nx = -dy / len;
+        const ny = dx / len;
+        const hw = stair.width / 2;
+        ctx.save();
+        ctx.fillStyle = selected ? 'rgba(193,94,62,0.25)' : '#e8e0d0';
+        ctx.strokeStyle = selected ? '#c15e3e' : '#8a7a60';
+        ctx.lineWidth = 1 / scale;
+        ctx.beginPath();
+        ctx.moveTo(stair.startX + nx * hw, stair.startY + ny * hw);
+        ctx.lineTo(stair.startX - nx * hw, stair.startY - ny * hw);
+        ctx.lineTo(stair.endX - nx * hw, stair.endY - ny * hw);
+        ctx.lineTo(stair.endX + nx * hw, stair.endY + ny * hw);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Tread lines
+        const treadCount = Math.min(stair.numRisers, 20);
+        ctx.strokeStyle = selected ? '#c15e3e' : '#8a7a60';
+        ctx.lineWidth = 0.5 / scale;
+        for (let i = 1; i < treadCount; i++) {
+          const t = i / treadCount;
+          const tx = stair.startX + dx * t;
+          const ty = stair.startY + dy * t;
+          ctx.beginPath();
+          ctx.moveTo(tx - nx * hw * 0.9, ty - ny * hw * 0.9);
+          ctx.lineTo(tx + nx * hw * 0.9, ty + ny * hw * 0.9);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Railings
+      for (const railing of document.railings.filter((r) => r.layerId === layer.id)) {
+        if (railing.vertices.length < 2) continue;
+        const selected = selectedSet.has(railing.id);
+        ctx.save();
+        ctx.strokeStyle = selected ? '#c15e3e' : '#8a7a60';
+        ctx.lineWidth = 0.04 / scale;
+        ctx.beginPath();
+        ctx.moveTo(railing.vertices[0].x, railing.vertices[0].y);
+        for (let i = 1; i < railing.vertices.length; i++) {
+          ctx.lineTo(railing.vertices[i].x, railing.vertices[i].y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
       // Labels.
       ctx.font = `${0.24}px Georgia, serif`;
       for (const label of document.labels.filter((l) => l.layerId === layer.id)) {

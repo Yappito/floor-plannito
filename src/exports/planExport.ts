@@ -164,6 +164,33 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
       layerMarkup.push(`<path class="wiring" d="${d}" fill="none"/>`);
       for (const p of polyline.points) points.push(p);
     }
+    /* Slabs */
+    for (const slab of document.slabs.filter((entry) => entry.layerId === layer.id)) {
+      const pts = slab.vertices.map(p => `${n(p.x)},${n(p.y)}`).join(' ');
+      layerMarkup.push(`<polygon class="slab" points="${pts}"/>`);
+      for (const p of slab.vertices) points.push(p);
+    }
+    /* Stairs */
+    for (const stair of document.stairs.filter((entry) => entry.layerId === layer.id)) {
+      const dx = stair.endX - stair.startX;
+      const dy = stair.endY - stair.startY;
+      const len = Math.hypot(dx, dy);
+      if (len > 0.001) {
+        const nx = -dy / len;
+        const ny = dx / len;
+        const hw = stair.width / 2;
+        const pts = `${n(stair.startX + nx * hw)},${n(stair.startY + ny * hw)} ${n(stair.startX - nx * hw)},${n(stair.startY - ny * hw)} ${n(stair.endX - nx * hw)},${n(stair.endY - ny * hw)} ${n(stair.endX + nx * hw)},${n(stair.endY + ny * hw)}`;
+        layerMarkup.push(`<polygon class="stair" points="${pts}"/>`);
+      }
+      points.push({ x: stair.startX, y: stair.startY }, { x: stair.endX, y: stair.endY });
+    }
+    /* Railings */
+    for (const railing of document.railings.filter((entry) => entry.layerId === layer.id)) {
+      if (railing.vertices.length < 2) continue;
+      const d = railing.vertices.map((p, i) => `${i === 0 ? 'M' : 'L'} ${n(p.x)} ${n(p.y)}`).join(' ');
+      layerMarkup.push(`<path class="railing" d="${d}" fill="none"/>`);
+      for (const p of railing.vertices) points.push(p);
+    }
     markup.push(`<g class="layer" data-layer="${escapeXml(layer.id)}">${layerMarkup.join('')}</g>`);
   }
   if (!points.length) points.push({ x: -1, y: -1 }, { x: 1, y: 1 });
@@ -172,7 +199,7 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
   if (![minX, minY, maxX, maxY].every(Number.isFinite) || maxX - minX > MAX_EXPORT_EXTENT || maxY - minY > MAX_EXPORT_EXTENT) throw new Error('The plan bounds are too large to export safely.');
   const margin = Math.max(.25, Math.max(maxX - minX, maxY - minY) * .04); const viewBox: [number, number, number, number] = [minX - margin, minY - margin, Math.max(.5, maxX - minX + margin * 2), Math.max(.5, maxY - minY + margin * 2)];
   const width = Math.ceil(viewBox[2] * 100); const height = Math.ceil(viewBox[3] * 100);
-  const style = '.wall{stroke:#263d34;stroke-linecap:square}.opening{fill:none;stroke:#375449;stroke-width:.025}.door path{stroke-dasharray:.08 .05}.furniture rect,.furniture circle{fill:#e1e7e2;stroke:#557064;stroke-width:.02}.furniture line{stroke:#71887d;stroke-width:.018}.label{fill:#24312c;font-family:serif}.dimension{fill:none;stroke:#46715e;stroke-width:.015}.dimension text{fill:#345245;stroke:none;font-family:sans-serif;font-size:.16px;text-anchor:middle}.column{fill:#b8c4bc;stroke:#6b7d73;stroke-width:.02}.beam{stroke:#8a9a90;fill:none;stroke-linecap:square}.beam-overhead{stroke:#6b7d73;fill:none;stroke-dasharray:.1 .1}.wiring{stroke:#a07050;stroke-width:.04}';
+  const style = '.wall{stroke:#263d34;stroke-linecap:square}.opening{fill:none;stroke:#375449;stroke-width:.025}.door path{stroke-dasharray:.08 .05}.furniture rect,.furniture circle{fill:#e1e7e2;stroke:#557064;stroke-width:.02}.furniture line{stroke:#71887d;stroke-width:.018}.label{fill:#24312c;font-family:serif}.dimension{fill:none;stroke:#46715e;stroke-width:.015}.dimension text{fill:#345245;stroke:none;font-family:sans-serif;font-size:.16px;text-anchor:middle}.column{fill:#b8c4bc;stroke:#6b7d73;stroke-width:.02}.beam{stroke:#8a9a90;fill:none;stroke-linecap:square}.beam-overhead{stroke:#6b7d73;fill:none;stroke-dasharray:.1 .1}.wiring{stroke:#a07050;stroke-width:.04}.slab{fill:rgba(200,200,200,0.5);stroke:#999;stroke-width:.02}.stair{fill:#e8e0d0;stroke:#8a7a60;stroke-width:.02}.railing{stroke:#8a7a60;stroke-width:.06;fill:none}';
   const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewBox.map(n).join(' ')}"><title>${escapeXml(document.metadata.name)}</title><style>${style}</style>${markup.join('')}</svg>`;
   return { svg, width, height, viewBox };
 }

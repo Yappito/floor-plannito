@@ -637,3 +637,19 @@ image.is-selected { filter: drop-shadow(0 0 4px #b95f43); }
   fill: #f1d8ce;
   stroke: #b85237;
 }
+
+/* P2.7 - Slabs, Stairs, Railings */
+.stair-arrow {
+  stroke: #8a7a60;
+  stroke-width: 0.04;
+  fill: none;
+}
+.railing-line {
+  stroke: #8a7a60;
+  stroke-width: 0.08;
+  fill: none;
+  stroke-linecap: round;
+}
+.railing-line.is-selected {
+  stroke: #c15e3e;
+}

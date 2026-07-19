@@ -119,6 +119,7 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
       name: 'Living / Bedroom',
       fill: '#b4c8aa' as const,
       materialTag: null,
+    ceilingHeight: null,
       wallIds: [w1.id, w2.id, w3.id, w4.id, w5.id],
       labelPosition: { x: 5, y: 4 },
     },
@@ -127,6 +128,7 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
       name: 'Bathroom',
       fill: '#c8d2dc' as const,
       materialTag: null,
+    ceilingHeight: null,
       wallIds: [w6.id, w7.id],
       labelPosition: { x: 0.8, y: 1.2 },
     },
@@ -161,6 +163,7 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     transform: { x, y, rotation, elevation: 0 },
     width: w, depth: d, height: h,
     locked: false, color: null, materialTag: null,
+    ceilingHeight: null,
   });
   const items = [
     item('bed-double', 'bed', 6, 4.5, 0, 2.0, 1.6, 0.5),
@@ -208,5 +211,8 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     columns: [],
     beams: [],
     wiringPolylines: [],
+    slabs: [],
+    stairs: [],
+    railings: [],
   };
 }
