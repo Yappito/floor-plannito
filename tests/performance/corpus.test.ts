@@ -17,15 +17,15 @@ import {
 } from '../../src/performance/corpus';
 
 const EXPECTED_COUNTS = {
-  small: { layers: 1, vertices: 48, walls: 48, openings: 24, doors: 12, windows: 12, items: 12, customFurnitureDefinitions: 0, labels: 12, dimensions: 12, backgrounds: 0, assets: 0, rooms: 0, guideLines: 0, guidePoints: 0, totalEntities: 157 },
-  large: { layers: 1, vertices: 4_000, walls: 4_000, openings: 2_000, doors: 1_000, windows: 1_000, items: 1_000, customFurnitureDefinitions: 0, labels: 1_000, dimensions: 1_000, backgrounds: 0, assets: 0, rooms: 0, guideLines: 0, guidePoints: 0, totalEntities: 13_001 },
-  pro: { layers: 1, vertices: 8_016, walls: 8_016, openings: 4_008, doors: 2_004, windows: 2_004, items: 2_004, customFurnitureDefinitions: 0, labels: 2_004, dimensions: 2_004, backgrounds: 0, assets: 0, rooms: 0, guideLines: 0, guidePoints: 0, totalEntities: 26_053 },
+  small: { layers: 1, vertices: 48, walls: 48, openings: 24, doors: 12, windows: 12, items: 12, customFurnitureDefinitions: 0, labels: 12, dimensions: 12, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, totalEntities: 157 },
+  large: { layers: 1, vertices: 4_000, walls: 4_000, openings: 2_000, doors: 1_000, windows: 1_000, items: 1_000, customFurnitureDefinitions: 0, labels: 1_000, dimensions: 1_000, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, totalEntities: 13_001 },
+  pro: { layers: 1, vertices: 8_016, walls: 8_016, openings: 4_008, doors: 2_004, windows: 2_004, items: 2_004, customFurnitureDefinitions: 0, labels: 2_004, dimensions: 2_004, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, totalEntities: 26_053 },
 } as const;
 
 const EXPECTED_JSON = {
-  small: { bytes: 32_004, crc32: 'f902a79b' },
-  large: { bytes: 2_613_475, crc32: '25469dae' },
-  pro: { bytes: 5_233_538, crc32: '5d3368f1' },
+  small: { bytes: 32_019, crc32: '1a8ecde9' },
+  large: { bytes: 2_613_490, crc32: 'b8cdcfcc' },
+  pro: { bytes: 5_233_553, crc32: '0afee234' },
 } as const;
 
 const fixtures = new Map<PerformanceFixtureName, PerformanceFixture>();

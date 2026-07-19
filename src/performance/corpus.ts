@@ -31,6 +31,7 @@ export interface PerformanceCorpusCounts {
   backgrounds: number;
   assets: number;
   rooms: number;
+  wallTypes: number;
   guideLines: number;
   guidePoints: number;
   totalEntities: number;
@@ -83,6 +84,7 @@ function countsFor(document: ProjectDocument): PerformanceCorpusCounts {
     backgrounds: document.backgrounds.length,
     assets: document.assets.length,
     rooms: document.rooms.length,
+    wallTypes: document.wallTypes.length,
     guideLines: document.guideLines.length,
     guidePoints: document.guidePoints.length,
   };
@@ -90,7 +92,7 @@ function countsFor(document: ProjectDocument): PerformanceCorpusCounts {
     ...counts,
     totalEntities: counts.layers + counts.vertices + counts.walls + counts.openings + counts.items
       + counts.customFurnitureDefinitions + counts.labels + counts.dimensions + counts.backgrounds + counts.assets + counts.rooms
-      + counts.guideLines + counts.guidePoints,
+      + counts.wallTypes + counts.guideLines + counts.guidePoints,
   };
 }
 
@@ -127,6 +129,7 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     backgrounds: [],
     assets: [],
     rooms: [],
+    wallTypes: [],
     guideLines: [],
     guidePoints: [],
   };

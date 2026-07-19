@@ -22,6 +22,7 @@ export const PROJECT_COLLECTION_LIMITS = {
   rooms: 200,
   guideLines: 500,
   guidePoints: 500,
+  wallTypes: 100,
 } as const;
 
 export const displayUnitSchema = z.enum(['metric', 'imperial']);
@@ -105,6 +106,20 @@ const roomSchema = z.object({
   labelPosition: point.nullable(),
 }).strict();
 
+export const wallTypeLayerSchema = z.object({
+  thickness: positive,
+  material: z.string().max(60).nullable(),
+  hatchPattern: z.enum(['none', 'solid', 'crosshatch', 'diagonal', 'dots', 'brick']).default('none'),
+  hatchScale: positive.default(1),
+}).strict();
+
+export const wallTypeSchema = z.object({
+  id,
+  name: z.string().trim().min(1).max(80),
+  layers: z.array(wallTypeLayerSchema).min(1).max(10),
+  priority: z.number().int().nonnegative().default(0),
+}).strict();
+
 export const guideLineSchema = z.object({
   id,
   layerId: id,
@@ -181,6 +196,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       z
         .object({
           id, layerId: id, startVertexId: id, endVertexId: id, thickness: positive, height: positive,
+          typeId: z.string().uuid().optional(),
           curve: z.object({
             centerX: finite,
             centerY: finite,
@@ -257,6 +273,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
     ).max(PROJECT_COLLECTION_LIMITS.backgrounds),
     assets: z.array(assetMetadataSchema).max(PROJECT_COLLECTION_LIMITS.assets),
     rooms: z.array(roomSchema).max(PROJECT_COLLECTION_LIMITS.rooms).default([]),
+    wallTypes: z.array(wallTypeSchema).max(PROJECT_COLLECTION_LIMITS.wallTypes).default([]),
     guideLines: z.array(guideLineSchema).max(PROJECT_COLLECTION_LIMITS.guideLines).default([]),
     guidePoints: z.array(guidePointSchema).max(PROJECT_COLLECTION_LIMITS.guidePoints).default([]),
   })
@@ -264,7 +281,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
   .superRefine((document, context) => {
     const totalEntities = document.layers.length + document.vertices.length + document.walls.length + document.openings.length + document.items.length
       + document.customFurnitureDefinitions.length + document.labels.length + document.dimensions.length + document.backgrounds.length + document.assets.length + document.rooms.length
-      + document.guideLines.length + document.guidePoints.length;
+      + document.guideLines.length + document.guidePoints.length + document.wallTypes.length;
     if (totalEntities > MAX_PROJECT_ENTITIES) {
       context.addIssue({ code: 'custom', message: `Project exceeds the ${MAX_PROJECT_ENTITIES.toLocaleString('en-US')} total entity limit` });
       return;
@@ -283,6 +300,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       ['asset', document.assets],
       ['guide line', document.guideLines],
       ['guide point', document.guidePoints],
+      ['wall type', document.wallTypes],
     ] as const;
 
     const idOwners = new Map<string, string>();
@@ -419,13 +437,15 @@ export type Background = ProjectDocument['backgrounds'][number];
 export type AssetMetadata = ProjectDocument['assets'][number];
 export type GuideLine = z.infer<typeof guideLineSchema>;
 export type GuidePoint = z.infer<typeof guidePointSchema>;
+export type WallType = z.infer<typeof wallTypeSchema>;
+export type WallTypeLayer = z.infer<typeof wallTypeLayerSchema>;
 
 export function assertProjectCollectionLimits(input: unknown): void {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Project document collections are invalid.');
   const candidate = input as Record<string, unknown>;
   // Collections added in schema v3 may be absent in v1/v2 documents before migration.
   // guideLines and guidePoints were added as optional (default []) collections in schema v2.
-  const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints']);
+  const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints', 'wallTypes']);
   let totalEntities = 0;
   for (const [name, limit] of Object.entries(PROJECT_COLLECTION_LIMITS)) {
     const collection = candidate[name];

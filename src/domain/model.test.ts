@@ -274,4 +274,99 @@ describe('project V2 model', () => {
       expect(validateProjectDocument(JSON.parse(JSON.stringify(document))).settings.plotPreview).toBe(true);
     });
   });
+
+  describe('P2.5 wall type collection in document', () => {
+    it('validates a document with wallTypes', () => {
+      const document = createDefaultProject();
+      expect(document.wallTypes).toHaveLength(2);
+      expect(validateProjectDocument(JSON.parse(JSON.stringify(document)))).toEqual(document);
+    });
+
+    it('defaults wallTypes to empty array when absent (backward compat)', () => {
+      const document = createDefaultProject();
+      const raw = JSON.parse(JSON.stringify(document)) as Record<string, unknown>;
+      delete raw.wallTypes;
+      const validated = projectDocumentSchema.parse(raw);
+      expect(validated.wallTypes).toEqual([]);
+    });
+
+    it('defaults wallTypes to empty array via assertProjectCollectionLimits', () => {
+      const document = createDefaultProject();
+      const raw = JSON.parse(JSON.stringify(document)) as Record<string, unknown>;
+      delete raw.wallTypes;
+      expect(assertProjectCollectionLimits(raw)).toBeUndefined();
+      const validated = projectDocumentSchema.parse(raw);
+      expect(validated.wallTypes).toEqual([]);
+    });
+
+    it('enforces the wallTypes collection limit', () => {
+      const document = createDefaultProject();
+      document.wallTypes = Array.from({ length: PROJECT_COLLECTION_LIMITS.wallTypes + 1 }, (_, i) => ({
+        id: createId(),
+        name: `WT ${i}`,
+        layers: [{ thickness: 0.1, material: null, hatchPattern: 'none', hatchScale: 1 }],
+        priority: 0,
+      }));
+      expect(() => validateProjectDocument(document)).toThrow(/wallTypes limit/);
+    });
+
+    it('detects duplicate wall type IDs across collections', () => {
+      const document = createDefaultProject();
+      const dupId = document.wallTypes[0].id;
+      document.labels.push({ id: dupId, layerId: document.layers[0].id, text: 'collision', position: { x: 0, y: 0 }, rotation: 0, fontSize: .2 });
+      expect(() => validateProjectDocument(document)).toThrow(/Duplicate global ID/);
+    });
+
+    it('includes wallTypes in the aggregate entity limit', () => {
+      const document = createDefaultProject();
+      document.vertices = Array.from({ length: PROJECT_COLLECTION_LIMITS.vertices }, () => ({ id: createId(), layerId: document.layers[0].id, x: 0, y: 0 }));
+      document.walls = Array.from({ length: PROJECT_COLLECTION_LIMITS.walls }, () => ({ id: createId(), layerId: document.layers[0].id, startVertexId: document.vertices[0].id, endVertexId: document.vertices[1].id, thickness: 0.2, height: 2.7 }));
+      document.openings = Array.from({ length: PROJECT_COLLECTION_LIMITS.openings }, () => ({ id: createId(), layerId: document.layers[0].id, wallId: document.walls[0].id, kind: 'door', offset: 0, width: 0.5, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive', subtype: 'hinged' as const }));
+      document.items = Array.from({ length: PROJECT_COLLECTION_LIMITS.items }, () => ({ id: createId(), layerId: document.layers[0].id, category: 'chair', catalogItemId: 'chair-1', customItemId: null, transform: { x: 0, y: 0, elevation: 0, rotation: 0 }, width: 0.6, depth: 0.6, height: 0.9, locked: false, color: null, materialTag: null }));
+      document.customFurnitureDefinitions = Array.from({ length: PROJECT_COLLECTION_LIMITS.customFurnitureDefinitions }, () => ({ id: createId(), name: 'test', category: 'chair', width: 0.6, depth: 0.6, height: 0.9, color: null }));
+      document.labels = Array.from({ length: PROJECT_COLLECTION_LIMITS.labels }, () => ({ id: createId(), layerId: document.layers[0].id, text: 'test', position: { x: 0, y: 0 }, rotation: 0, fontSize: 0.2 }));
+      document.dimensions = Array.from({ length: PROJECT_COLLECTION_LIMITS.dimensions }, () => ({ id: createId(), layerId: document.layers[0].id, start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, offset: 0.5, labelOverride: null }));
+      // Add wall type pushing total over limit
+      document.wallTypes.push({ id: createId(), name: 'Extra', layers: [{ thickness: 0.1, material: null, hatchPattern: 'none', hatchScale: 1 }], priority: 0 });
+      expect(() => validateProjectDocument(document)).toThrow(/total entity limit/);
+    });
+
+    it('accepts walls without a typeId', () => {
+      const document = createDefaultProject();
+      const layerId = document.layers[0].id;
+      const v0 = { id: createId(), layerId, x: 0, y: 0 };
+      const v1 = { id: createId(), layerId, x: 4, y: 0 };
+      document.vertices.push(v0, v1);
+      document.walls.push({ id: createId(), layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7 });
+      expect(validateProjectDocument(JSON.parse(JSON.stringify(document))).walls[0]).not.toHaveProperty('typeId');
+    });
+
+    it('accepts walls with a valid typeId (UUID)', () => {
+      const document = createDefaultProject();
+      const layerId = document.layers[0].id;
+      const v0 = { id: createId(), layerId, x: 0, y: 0 };
+      const v1 = { id: createId(), layerId, x: 4, y: 0 };
+      document.vertices.push(v0, v1);
+      document.walls.push({
+        id: createId(), layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7,
+        typeId: '00000000-0000-4000-8000-000000000001',
+      });
+      const validated = validateProjectDocument(JSON.parse(JSON.stringify(document)));
+      expect(validated.walls[0].typeId).toBe('00000000-0000-4000-8000-000000000001');
+    });
+
+    it('rejects walls with an invalid typeId (non-UUID string)', () => {
+      const document = createDefaultProject();
+      const layerId = document.layers[0].id;
+      const v0 = { id: createId(), layerId, x: 0, y: 0 };
+      const v1 = { id: createId(), layerId, x: 4, y: 0 };
+      document.vertices.push(v0, v1);
+      document.walls.push({
+        id: createId(), layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7,
+        typeId: 'not-a-uuid',
+      });
+      const result = projectDocumentSchema.safeParse(document);
+      expect(result.success).toBe(false);
+    });
+  });
 });

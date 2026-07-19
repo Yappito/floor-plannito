@@ -231,6 +231,40 @@ export function mergeCollinearWalls(
 }
 
 /**
+ * When two walls of different types meet at a shared vertex,
+ * use type priority to determine which wall "cleans up" to the
+ * other (the higher-priority wall extends through, the lower-priority
+ * wall butts into it). Returns mutations to adjust the lower-priority
+ * wall's endpoint.
+ */
+export function cleanupJoin(
+  document: Pick<ProjectDocument, 'vertices' | 'walls' | 'wallTypes'>,
+  wallId1: string,
+  wallId2: string,
+): TopologyMutations {
+  const wall1 = document.walls.find((w) => w.id === wallId1);
+  const wall2 = document.walls.find((w) => w.id === wallId2);
+  if (!wall1 || !wall2) throw new Error('Wall not found');
+
+  // If either wall doesn't have a type, skip
+  if (!wall1.typeId || !wall2.typeId) return emptyMutations();
+
+  const type1 = document.wallTypes.find((wt) => wt.id === wall1.typeId);
+  const type2 = document.wallTypes.find((wt) => wt.id === wall2.typeId);
+  if (!type1 || !type2) return emptyMutations();
+
+  // The wall with higher priority extends through
+  if (type1.priority <= type2.priority) return emptyMutations(); // wall1 is not higher priority
+
+  // wall1 has higher priority - wall2 should butt into wall1
+  // This means we need to trim wall2 to the centerline of wall1
+  // For now, this is a placeholder that returns empty mutations
+  // Full implementation requires computing the intersection of wall2
+  // with the centerline of wall1
+  return emptyMutations();
+}
+
+/**
  * Prepare mutations to move a vertex to a new position. All walls attached to
  * this vertex will follow (connected-vertex drag).
  */

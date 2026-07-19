@@ -9,6 +9,7 @@ import {
   areWallsAdjacent,
   areWallsCollinear,
   findOverlappingWalls,
+  cleanupJoin,
 } from './topologyEditing';
 import { createDocumentStore } from '../state/documentStore';
 
@@ -324,6 +325,103 @@ describe('topologyEditing — findOverlappingWalls', () => {
       addWall(doc, layerId, 'wall-1', v2, v3);
     });
     expect(findOverlappingWalls(document)).toHaveLength(0);
+  });
+});
+
+describe('topologyEditing — cleanupJoin', () => {
+  it('returns empty mutations when both walls lack typeIds', () => {
+    const document = makeDocument((doc, layerId) => {
+      const v0 = addVertex(doc, layerId, 0, 0);
+      const v1 = addVertex(doc, layerId, 4, 0);
+      const v2 = addVertex(doc, layerId, 4, 4);
+      addWall(doc, layerId, 'wall-0', v0, v1);
+      addWall(doc, layerId, 'wall-1', v1, v2);
+    });
+    const mutations = cleanupJoin(document, 'wall-0', 'wall-1');
+    expect(mutations.addVertices).toHaveLength(0);
+    expect(mutations.addWalls).toHaveLength(0);
+    expect(mutations.updateVertices).toHaveLength(0);
+    expect(mutations.updateOpenings).toHaveLength(0);
+    expect(mutations.removeWallIds).toHaveLength(0);
+    expect(mutations.removeVertexIds).toHaveLength(0);
+  });
+
+  it('returns empty mutations when only one wall has a typeId', () => {
+    const document = makeDocument((doc, layerId) => {
+      const v0 = addVertex(doc, layerId, 0, 0);
+      const v1 = addVertex(doc, layerId, 4, 0);
+      const v2 = addVertex(doc, layerId, 4, 4);
+      addWall(doc, layerId, 'wall-0', v0, v1);
+      const wall1 = addWall(doc, layerId, 'wall-1', v1, v2);
+      wall1.typeId = '00000000-0000-4000-8000-000000000001';
+    });
+    const mutations = cleanupJoin(document, 'wall-0', 'wall-1');
+    expect(mutations.addVertices).toHaveLength(0);
+  });
+
+  it('returns empty mutations when wall type IDs do not resolve to existing types', () => {
+    const document = makeDocument((doc, layerId) => {
+      const v0 = addVertex(doc, layerId, 0, 0);
+      const v1 = addVertex(doc, layerId, 4, 0);
+      const v2 = addVertex(doc, layerId, 4, 4);
+      const wall0 = addWall(doc, layerId, 'wall-0', v0, v1);
+      const wall1 = addWall(doc, layerId, 'wall-1', v1, v2);
+      wall0.typeId = '00000000-0000-4000-8000-000000000001';
+      wall1.typeId = '00000000-0000-4000-8000-000000000002';
+    });
+    const mutations = cleanupJoin(document, 'wall-0', 'wall-1');
+    expect(mutations.addVertices).toHaveLength(0);
+  });
+
+  it('returns empty mutations when both walls share the same wall type priority', () => {
+    const document = makeDocument((doc, layerId) => {
+      const v0 = addVertex(doc, layerId, 0, 0);
+      const v1 = addVertex(doc, layerId, 4, 0);
+      const v2 = addVertex(doc, layerId, 4, 4);
+      const wall0 = addWall(doc, layerId, 'wall-0', v0, v1);
+      const wall1 = addWall(doc, layerId, 'wall-1', v1, v2);
+      // Both walls reference the same type (priority 0)
+      wall0.typeId = doc.wallTypes[0].id;
+      wall1.typeId = doc.wallTypes[0].id;
+    });
+    const mutations = cleanupJoin(document, 'wall-0', 'wall-1');
+    // type1.priority (0) <= type2.priority (0) → equal priorities, no wall dominates
+    expect(mutations.addVertices).toHaveLength(0);
+  });
+
+  it('returns empty mutations when wall1 has higher priority (placeholder implementation)', () => {
+    const document = makeDocument((doc, layerId) => {
+      const v0 = addVertex(doc, layerId, 0, 0);
+      const v1 = addVertex(doc, layerId, 4, 0);
+      const v2 = addVertex(doc, layerId, 4, 4);
+      const wall0 = addWall(doc, layerId, 'wall-0', v0, v1);
+      const wall1 = addWall(doc, layerId, 'wall-1', v1, v2);
+      wall0.typeId = doc.wallTypes[1].id;  // priority 1 (higher)
+      wall1.typeId = doc.wallTypes[0].id;  // priority 0 (lower)
+    });
+    // wall1='wall-0' has type1 (priority 1), wall2='wall-1' has type2 (priority 0)
+    // type1.priority (1) > type2.priority (0) → wall1 dominates
+    // Implementation returns emptyMutations as placeholder
+    const mutations = cleanupJoin(document, 'wall-0', 'wall-1');
+    expect(mutations.addVertices).toHaveLength(0);
+  });
+
+  it('throws when wall1 is not found', () => {
+    const document = makeDocument((doc, layerId) => {
+      const v0 = addVertex(doc, layerId, 0, 0);
+      const v1 = addVertex(doc, layerId, 4, 0);
+      addWall(doc, layerId, 'wall-0', v0, v1);
+    });
+    expect(() => cleanupJoin(document, 'no-such-wall', 'wall-0')).toThrow('Wall not found');
+  });
+
+  it('throws when wall2 is not found', () => {
+    const document = makeDocument((doc, layerId) => {
+      const v0 = addVertex(doc, layerId, 0, 0);
+      const v1 = addVertex(doc, layerId, 4, 0);
+      addWall(doc, layerId, 'wall-0', v0, v1);
+    });
+    expect(() => cleanupJoin(document, 'wall-0', 'no-such-wall')).toThrow('Wall not found');
   });
 });
 

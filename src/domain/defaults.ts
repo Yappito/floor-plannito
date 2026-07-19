@@ -1,6 +1,29 @@
-import { CURRENT_PROJECT_SCHEMA_VERSION, type DisplayUnit, type ProjectDocument } from './model';
+import { CURRENT_PROJECT_SCHEMA_VERSION, type DisplayUnit, type ProjectDocument, type WallType } from './model';
 
 export const createId = (): string => crypto.randomUUID();
+
+export function createDefaultWallTypes(): WallType[] {
+  return [
+    {
+      id: createId(),
+      name: 'Standard stud wall',
+      layers: [
+        { thickness: 0.013, material: 'Plasterboard', hatchPattern: 'none', hatchScale: 1 },
+        { thickness: 0.09, material: 'Timber stud', hatchPattern: 'diagonal', hatchScale: 1 },
+        { thickness: 0.013, material: 'Plasterboard', hatchPattern: 'none', hatchScale: 1 },
+      ],
+      priority: 0,
+    },
+    {
+      id: createId(),
+      name: 'Solid brick wall',
+      layers: [
+        { thickness: 0.215, material: 'Brick', hatchPattern: 'brick', hatchScale: 1 },
+      ],
+      priority: 1,
+    },
+  ];
+}
 
 export function createDefaultProject(name = 'Untitled plan', displayUnit: DisplayUnit = 'metric'): ProjectDocument {
   const now = new Date().toISOString();
@@ -30,6 +53,7 @@ export function createDefaultProject(name = 'Untitled plan', displayUnit: Displa
     backgrounds: [],
     assets: [],
     rooms: [],
+    wallTypes: createDefaultWallTypes(),
     guideLines: [],
     guidePoints: [],
   };
