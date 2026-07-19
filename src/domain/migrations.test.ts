@@ -34,8 +34,8 @@ describe('project document migrations', () => {
     (expected.metadata as Record<string, unknown>).name = 'Preserve spacing';
     (expected.assets as Record<string, unknown>[])[0].fileName = 'background.png';
     expected.openings = (expected.openings as Record<string, unknown>[]).map((opening) => opening.kind === 'door'
-      ? { ...opening, hingeSide: 'start', swingSide: 'positive' }
-      : opening);
+      ? { ...opening, hingeSide: 'start', swingSide: 'positive', subtype: 'hinged' }
+      : { ...opening, subtype: 'fixed' });
     expect(migrated).toEqual(expected);
     expect(migrateProjectDocument(migrated)).toEqual(migrated);
   });

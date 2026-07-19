@@ -32,7 +32,7 @@ describe('project V2 model', () => {
     const startVertexId = createId(); const endVertexId = createId(); const wallId = createId();
     document.vertices.push({ id: startVertexId, layerId, x: 0, y: 0 }, { id: endVertexId, layerId, x: 4, y: 0 });
     document.walls.push({ id: wallId, layerId, startVertexId, endVertexId, thickness: .2, height: 2.7 });
-    const door = { id: createId(), layerId, wallId, kind: 'door' as const, offset: 1, width: .9, sillHeight: 0, height: 2.1, hingeSide: 'start' as const, swingSide: 'positive' as const };
+    const door = { id: createId(), layerId, wallId, kind: 'door' as const, offset: 1, width: .9, sillHeight: 0, height: 2.1, hingeSide: 'start' as const, swingSide: 'positive' as const, subtype: 'hinged' as const };
     document.openings.push(door);
     expect(validateProjectDocument(document)).toEqual(document);
 
@@ -40,6 +40,7 @@ describe('project V2 model', () => {
     legacy.schemaVersion = 1;
     delete (legacy.openings as Record<string, unknown>[])[0].hingeSide;
     delete (legacy.openings as Record<string, unknown>[])[0].swingSide;
+    delete (legacy.openings as Record<string, unknown>[])[0].subtype;
     expect(validateProjectDocumentV1(legacy)).toEqual(legacy);
     (legacy.openings as Record<string, unknown>[])[0].hingeSide = 'start';
     expect(() => validateProjectDocumentV1(legacy)).toThrow();
@@ -126,10 +127,10 @@ describe('project V2 model', () => {
       const startVertexId = createId(); const endVertexId = createId(); const wallId = createId();
       document.vertices.push({ id: startVertexId, layerId, x: 0, y: index }, { id: endVertexId, layerId, x: 10, y: index });
       document.walls.push({ id: wallId, layerId, startVertexId, endVertexId, thickness: .2, height: 2.7 });
-      document.openings.push({ id: createId(), layerId, wallId, kind: 'window', offset: 2, width: 1, sillHeight: 1, height: 1 });
+      document.openings.push({ id: createId(), layerId, wallId, kind: 'window', offset: 2, width: 1, sillHeight: 1, height: 1, subtype: 'fixed' as const });
     }
     expect(projectDocumentSchema.safeParse(document).success).toBe(true);
-    document.openings.push({ id: createId(), layerId, wallId: document.walls.at(-1)!.id, kind: 'door', offset: 2.5, width: 1, sillHeight: 0, height: 2, hingeSide: 'start', swingSide: 'positive' });
+    document.openings.push({ id: createId(), layerId, wallId: document.walls.at(-1)!.id, kind: 'door', offset: 2.5, width: 1, sillHeight: 0, height: 2, hingeSide: 'start', swingSide: 'positive', subtype: 'hinged' as const });
     const result = projectDocumentSchema.safeParse(document);
     expect(result.success).toBe(false);
     expect(result.error?.issues.some((issue) => issue.message.includes('overlap'))).toBe(true);

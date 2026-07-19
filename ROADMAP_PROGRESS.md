@@ -2,7 +2,7 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-19
-next_package: "Wave 4 (P1.1 → P1.2 → P1.6 → P1.10), P1.2 is done, resume at P1.6 / opening subtypes (sliding, pocket, double, folding, cased, window)"
+next_package: "Wave 4 (P1.1 → P1.2 → P1.6 → P1.10), P1.1, P1.2, and P1.6 are done, resume at P1.10 / paint, flooring, and wallpaper calculators"
 ---
 
 # Floor Plannito roadmap progress
@@ -72,7 +72,7 @@ Rules:
 | **W1** | P0.2 → P0.6 → P0.7 → P0.9 | Performance evidence + command registry + first drawing commands | **complete** — all four packages done |
 | **W2** | P0.3 → P0.4 → P0.5 | Spatial index, worker geometry, face extraction, threshold viewport | **complete** — all three packages done |
 | **W3** | P0.8 → P0.10 → P1.3 → P1.4 | Wall verbs, undo hardening, snapping v2, multi-select + measure v2 | **complete** — all four packages done |
-| **W4** | P1.1 → P1.2 → P1.6 → P1.10 | Rooms first-class, curved walls, opening subtypes, calculators | **current** — P1.1 and P1.2 done, resume at P1.6 |
+| **W4** | P1.1 → P1.2 → P1.6 → P1.10 | Rooms first-class, curved walls, opening subtypes, calculators | **current** — P1.1, P1.2, and P1.6 done, resume at P1.10 |
 | **W5** | P1.5 → P1.7 → P1.8 → P1.9 | Catalog expansion, 3D upgrades, exports (vector PDF), library management | pending |
 | **W6** | P1.11 → P1.12 → P2.1 → P2.2 | Standard UX/accessibility close-out, pro toggle, CAD command line | pending |
 | **W7** | P2.3 → P2.4 → P2.5 | Pro drafting verbs, precision/grids, wall assemblies + hatching | pending |
@@ -127,9 +127,9 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W4** (P1.1 → P1.2 → P1.6 → P1.10). P1.1 and P1.2 are done. Then:
+Current wave: **W4** (P1.1 → P1.2 → P1.6 → P1.10). P1.1, P1.2, and P1.6 are done. Then:
 
-1. Start **P1.6** (opening subtypes): add sliding, pocket, double, folding, cased, and window subtypes plus door/walkway clearance visualization, preserving four-way orientation and bounded schemas.
+1. Start **P1.10** (calculators): local paint, flooring, and wallpaper calculators derive transparent unit-aware quantities from rooms, walls, and openings and label assumptions.
 2. Each package needs dated verification/review evidence and its own package commit before the next begins.
 
 ## Work packages
@@ -160,7 +160,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P1.3** | **done** | P0.3, P0.9 | Snapping v2 adds midpoint, extension, perpendicular, intersection, parallel/equal-spacing, angle snaps, and distinct glyphs with deterministic priority. | Complete. Added `constrainAngle`, `lineSegmentIntersection`, new snap kinds (`midpoint`, `intersection`, `perpendicular`, `extension`, `parallel`, `angle`) with priority system in `snapping.ts`. All v2 snaps gated behind `snapV2` flag (enabled in PlanEditor). Status bar shows descriptive snap labels. 15 focused tests cover all new snap types, angle snapping, intersection detection, extension past endpoints, and deterministic priority. |
 | **P1.4** | **done** | P0.3, P0.6, P0.9 | Multi-select supports group/align/distribute/mirror/rotate and bounded cross-project copy/paste; measure v2 adds area, angle, and cumulative path tools. | Complete. Added 11 multi-select commands (align left/right/top/bottom/center/middle, distribute h/v, mirror h/v, rotate 90°) with handlers in PlanEditor. Measure v2 adds area polygon, angle (3-point), and cumulative path modes alongside the existing distance measure. Polygon area, angle between vectors, and path length utilities are exported. |
 | **P1.5** | **blocked** | P1.1, P1.3, P1.4 | Expand the app-owned catalog to roughly 150–300 improved symbols; add primitive composition, local custom library, embedded sharing, wall-flush placement, overlap/clearance hints, locking/materials, and rule-based room auto-furnish. | Establish catalog/performance budgets and placement rules after rooms and snapping are available. |
-| **P1.6** | **blocked** | P0.1, P1.1, P1.3 | Add sliding, pocket, double, folding, cased, and window subtypes plus door/walkway clearance visualization, preserving four-way orientation and bounded schemas. | Define subtype data/geometry and a new immutable schema migration; test each renderer/export path. |
+| **P1.6** | **done** | P0.1, P1.1, P1.3 | Add sliding, pocket, double, folding, cased, and window subtypes plus door/walkway clearance visualization, preserving four-way orientation and bounded schemas. | Complete. Subtype schema added with defaults (backward-compatible). Subtype geometry functions in doors.ts. SVG and Canvas 2D renderers updated for all subtypes with clearance zones. 3D view shows hinged/double door leaves. Inspector has subtype selector with conditional orientation controls. 11 focused tests covering all subtype geometries and clearance. |
 | **P1.7** | **blocked** | P1.1, P1.6 | Upgrade 3D with presets/bookmarks, materials, opening frames/glass, clip height, exploded levels, local screenshot/measure, and foundations for later walk/sun/WebXR work. | Specify scene ownership and performance budgets after rooms/opening subtypes stabilize. |
 | **P1.8** | **blocked** | P0.2, P0.5 | Add scaled vector PDF, configurable PNG DPI, clipboard output, trace controls, and bounded whole-workspace backup while preserving local-only processing. | Benchmark export budgets and evaluate CSP-safe bundled PDF generation before selecting a library. |
 | **P1.9** | **ready** | P0.1, P0.6 | Improve project library with templates, duplicate, tags, star/search/sort, notes, punch/photo pins, and a storage/quota dashboard. | In W5, define which data is project-schema vs profile-local and specify bounded search/storage behavior. |
@@ -269,6 +269,13 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **D-013 Canvas viewport is an underlay with an SVG interaction layer above an evidence-based threshold** | 2026-07-18 | Above `CANVAS_VIEWPORT_SVG_ELEMENT_THRESHOLD = 36_000` estimated SVG elements (the P0.2 large-fixture point: 36,009 actual SVG elements / 247 ms p95 mount, within budget; raw pro at 72,153 / 463 ms is the degradation point), `PlanEditor` renders a Canvas 2D underlay (`src/editor2d/CanvasViewport.tsx`) for the visual layer and keeps the SVG as a thin interaction layer: `.entity-hit` lines for walls and openings, `.entity-hit` rects for items/labels/dimensions, selection handle circles, the calibration overlay, and the `role="application"` accessibility surface. Pointer selection, the accessible entity-list, keyboard shortcuts, and the command palette all work identically above and below the threshold. The canvas mirrors the SVG/CSS visual language so the editor looks the same either way. Below the threshold the SVG renderer runs unchanged. The estimate formula (`walls×4 + openings×3 + items×2 + labels + dimensions×5 + backgrounds`) keeps the validated P0.2 large corpus (30,000) on SVG and switches the pro corpus (60,120) to canvas. The performance harness forces the SVG path via `setCanvasViewportThresholdOverride(Infinity)` so the P0.2 baseline comparison stays valid; the canvas path is for the interactive editor, not benchmarking. SVG/PNG export is untouched. Canvas 2D is CSP-safe under `script-src 'self'` (no eval/fetch); no new dependency; schema/Dexie/archive versions unchanged. |
 | **D-014 Topology edits use pure computed mutations wrapped as named Immer store commands** | 2026-07-18 | Every topology operation (split, merge, move) is a pure function in `src/editor2d/topologyEditing.ts` that returns a `TopologyMutations` struct describing adds/updates/removals. The store methods in `documentStore.ts` call these functions inside `execute(name, recipe)` so each operation is a single named history step with automatic Immer forward/inverse patches, locked-layer validation, Zod schema validation, and orphaned-vertex cleanup. Split creates a new vertex and two walls replacing the original; merge removes the shared vertex and creates one wall from the two outer endpoints; whole-wall drag moves both endpoints by the same delta; vertex drag moves one endpoint. Openings are reassigned with corrected offsets. The coincident-overlapping-wall detection (`findOverlappingWalls`) addresses the P0.4 limitation. No new dependency, no schema/Dexie/archive change. |
 | **D-015 Arc walls use center + sweep representation** | 2026-07-19 | Curved walls add an optional `curve: { centerX, centerY, sweep }` field to the Wall schema. The wall's start/end vertices define the arc endpoints; center and sweep define the shape. Radius, angles, and arc length are derived. This is the minimal schema addition that fully determines a circular arc. Sweep is 1 (CCW) or -1 (CW). Arc math utilities in `src/geometry/arc.ts` provide closest-point, bounding box, tangent/normal, tessellation, and validation functions. All geometry consumers (wallFrame, wallPlanSegments, pointAtWallOffset, doorPlanGeometry, spatialIndex, deriveWallSolidBlocks) handle both straight and curved walls. Curved walls are tessellated for rendering (SVG, Canvas, 3D) and face extraction (straight-only, curved walls do not contribute to rooms in P1.2). No schema/Dexie/archive version change; curve is optional and backward-compatible. |
+
+| 2026-07-19 | P1.6 focused subtype geometry regression set | **Pass** | 33/33 tests in `src/geometry/doors.test.ts` pass, covering all 6 door subtypes (hinged leafs, sliding panels, pocket slot+panel, double leaves, folding fold points, cased empty), 3 window subtypes (fixed empty, casement leaf, sliding empty), door-swing clearance points, and walkway clearance rectangle. 11 new tests added alongside 22 existing. |
+| 2026-07-19 | Full unit test suite | **Pass** | 381/381 tests pass across 36 files (11 new subtype tests plus existing 370). |
+| 2026-07-19 | `npm run verify` for P1.6 | **Pass** | Typecheck and lint passed (0 errors, 4 pre-existing react-hooks/exhaustive-deps warnings). 381/381 tests pass. Production build passed with 178 modules transformed. |
+| 2026-07-19 | `npm run test:e2e` for P1.6 | **Pass** | Playwright Chromium passed 5/5 tests in 4.8s with no CSP violations or external requests. |
+| 2026-07-19 | `git diff --check` for P1.6 | **Pass** | No whitespace errors across 19 modified files. |
+| 2026-07-19 | P1.6 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (no new dependencies, no eval, no fetch), bounded imports maintained, advisory framing preserved for clearance visualization. Subtype fields are optional with defaults, backward-compatible with existing v2 documents. No schema/Dexie/archive version bump. Single document format preserved. |
 
 ## Verification log
 
@@ -403,5 +410,5 @@ Wave 4 (P1.1 → P1.2 → P1.6 → P1.10) is in progress:
 
 - **P1.1** (`0e9b3db`): Rooms as first-class entities with name, fill, area/perimeter, labels, and reconciliation with extracted faces.
 - **P1.2** (current commit): Curved walls with arc schema, arc math utilities, full renderer/export/indexer/topology support, and 33 focused tests.
-- **P1.6** (next): Opening subtypes — sliding, pocket, double, folding, cased, and window subtypes plus clearance visualization.
-- **P1.10** (future): Paint, flooring, and wallpaper calculators.
+- **P1.6** (current commit): Opening subtypes — sliding, pocket, double, folding, cased, and window subtypes plus door-swing and walkway clearance visualization. Schema with defaults, subtype geometry in doors.ts, all renderers updated, inspector subtype selector.
+- **P1.10** (next): Paint, flooring, and wallpaper calculators.

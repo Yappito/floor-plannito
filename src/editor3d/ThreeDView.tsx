@@ -3,7 +3,7 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { PlanItem, ProjectDocument } from '../domain/model';
+import type { DoorSubtype, PlanItem, ProjectDocument } from '../domain/model';
 import { indexProjectDocument } from '../domain/documentIndexes';
 import { doorLocalGeometry } from '../geometry/doors';
 import type { DerivedRoom } from '../geometry/rooms';
@@ -125,14 +125,25 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
             const t = arcLen > 0 ? Math.max(0, Math.min(1, doorTOffset / arcLen)) : 0;
             const doorPos = pointAtArcT(wall.curve!, start, end, t);
             const doorTangent = arcTangentAtT(wall.curve!, start, end, t);
-            const doorGroup = new THREE.Group();
-            const geometry = doorLocalGeometry(opening);
-            const closedDirection = Math.sign(geometry.closedLeafEnd.x - geometry.hinge.x);
-            const door = addBox(doorGroup, [opening.width * .92, opening.height, .035], [geometry.hinge.x + closedDirection * opening.width * .46, opening.height / 2, -geometry.normalSign * wall.thickness * .55], '#987151', selected.has(opening.id));
-            door.name = `door:${opening.id}`;
-            doorGroup.position.set(doorPos.x, layer.elevation, -doorPos.y);
-            doorGroup.rotation.y = Math.atan2(doorTangent.y, doorTangent.x);
-            scene.add(doorGroup);
+            const subtype = (opening as { subtype?: DoorSubtype }).subtype ?? 'hinged';
+            if (subtype === 'hinged' || subtype === 'double') {
+              const geometry = doorLocalGeometry(opening);
+              const doorGroup = new THREE.Group();
+              const closedDirection = Math.sign(geometry.closedLeafEnd.x - geometry.hinge.x);
+              if (subtype === 'double') {
+                // Double doors: two leaves.
+                const halfWidth = opening.width / 2;
+                addBox(doorGroup, [halfWidth * .92, opening.height, .035], [halfWidth * .46, opening.height / 2, -geometry.normalSign * wall.thickness * .55], '#987151', selected.has(opening.id));
+                addBox(doorGroup, [halfWidth * .92, opening.height, .035], [opening.width - halfWidth * .46, opening.height / 2, -geometry.normalSign * wall.thickness * .55], '#987151', selected.has(opening.id));
+              } else {
+                const door = addBox(doorGroup, [opening.width * .92, opening.height, .035], [geometry.hinge.x + closedDirection * opening.width * .46, opening.height / 2, -geometry.normalSign * wall.thickness * .55], '#987151', selected.has(opening.id));
+                door.name = `door:${opening.id}`;
+              }
+              doorGroup.position.set(doorPos.x, layer.elevation, -doorPos.y);
+              doorGroup.rotation.y = Math.atan2(doorTangent.y, doorTangent.x);
+              scene.add(doorGroup);
+            }
+            // sliding/pocket/folding/cased: no 3D leaf representation in P1.6.
           }
         }
         group.position.set(start.x, layer.elevation, -start.y);
@@ -143,12 +154,23 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
         const length = Math.hypot(end.x - start.x, end.y - start.y); const group = new THREE.Group(); group.name = `wall:${wall.id}`;
         for (const block of deriveWallSolidBlocks(wall, length, openings)) addBox(group, [block.width, block.height, block.depth], [block.x + block.width / 2, block.z + block.height / 2, 0], '#d9d2c5', selected.has(wall.id));
         for (const opening of openings) {
-          if (opening.kind === 'window') addBox(group, [opening.width * .94, opening.height * .94, .025], [opening.offset + opening.width / 2, opening.sillHeight + opening.height / 2, 0], '#9bc8cf', selected.has(opening.id));
-          else {
-            const geometry = doorLocalGeometry(opening);
-            const closedDirection = Math.sign(geometry.closedLeafEnd.x - geometry.hinge.x);
-            const door = addBox(group, [opening.width * .92, opening.height, .035], [geometry.hinge.x + closedDirection * opening.width * .46, opening.height / 2, -geometry.normalSign * wall.thickness * .55], '#987151', selected.has(opening.id));
-            door.name = `door:${opening.id}`;
+          if (opening.kind === 'window') {
+            addBox(group, [opening.width * .94, opening.height * .94, .025], [opening.offset + opening.width / 2, opening.sillHeight + opening.height / 2, 0], '#9bc8cf', selected.has(opening.id));
+          } else {
+            const subtype = (opening as { subtype?: DoorSubtype }).subtype ?? 'hinged';
+            if (subtype === 'hinged' || subtype === 'double') {
+              const geometry = doorLocalGeometry(opening);
+              const closedDirection = Math.sign(geometry.closedLeafEnd.x - geometry.hinge.x);
+              if (subtype === 'double') {
+                const halfWidth = opening.width / 2;
+                addBox(group, [halfWidth * .92, opening.height, .035], [halfWidth * .46, opening.height / 2, -geometry.normalSign * wall.thickness * .55], '#987151', selected.has(opening.id));
+                addBox(group, [halfWidth * .92, opening.height, .035], [opening.width - halfWidth * .46, opening.height / 2, -geometry.normalSign * wall.thickness * .55], '#987151', selected.has(opening.id));
+              } else {
+                const door = addBox(group, [opening.width * .92, opening.height, .035], [geometry.hinge.x + closedDirection * opening.width * .46, opening.height / 2, -geometry.normalSign * wall.thickness * .55], '#987151', selected.has(opening.id));
+                door.name = `door:${opening.id}`;
+              }
+            }
+            // sliding/pocket/folding/cased: no 3D leaf representation in P1.6.
           }
         }
         group.position.set(start.x, layer.elevation, -start.y); group.rotation.y = Math.atan2(end.y - start.y, end.x - start.x); scene.add(group); wallGroups.set(wall.id, group);

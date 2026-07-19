@@ -11,7 +11,7 @@ function wallFixture() {
     { id: createId(), layerId, x: 4, y: 0 },
   ];
   const wall: Wall = { id: createId(), layerId, startVertexId: vertices[0].id, endVertexId: vertices[1].id, thickness: 0.2, height: 2.7 };
-  const opening: Opening = { id: createId(), layerId, wallId: wall.id, kind: 'door', offset: 1, width: 0.9, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive' };
+  const opening: Opening = { id: createId(), layerId, wallId: wall.id, kind: 'door', offset: 1, width: 0.9, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive', subtype: 'hinged' as const };
   return { document, vertices, wall, opening };
 }
 
@@ -189,7 +189,7 @@ describe('document command store', () => {
     const { document, vertices, wall, opening } = wallFixture();
     document.vertices.push(...vertices);
     document.walls.push(wall);
-    document.openings.push({ id: opening.id, layerId: opening.layerId, wallId: opening.wallId, kind: 'window', offset: opening.offset, width: opening.width, sillHeight: .9, height: 1.2 });
+    document.openings.push({ id: opening.id, layerId: opening.layerId, wallId: opening.wallId, kind: 'window', offset: opening.offset, width: opening.width, sillHeight: .9, height: 1.2, subtype: 'fixed' as const });
     const store = createDocumentStore(document);
 
     expect(() => store.getState().updateOpening(opening.id, { hingeSide: 'end' })).toThrow();
@@ -272,7 +272,7 @@ describe('document command store', () => {
     expect(store.getState().document.vertices).toHaveLength(2);
 
     // Add an opening on the wall
-    const opening: Opening = { id: createId(), layerId, wallId: wall.id, kind: 'door', offset: 1, width: 0.9, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive' };
+  const opening: Opening = { id: createId(), layerId, wallId: wall.id, kind: 'door', offset: 1, width: 0.9, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive', subtype: 'hinged' as const };
     store.getState().addOpening(opening);
     expect(store.getState().document.openings).toHaveLength(1);
 

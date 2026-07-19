@@ -16,7 +16,7 @@ function sceneWithDoor(orientation: Orientation) {
   const doorId = createId();
   document.vertices.push(start, end);
   document.walls.push({ id: wallId, layerId, startVertexId: start.id, endVertexId: end.id, thickness: .2, height: 2.7 });
-  document.openings.push({ id: doorId, layerId, wallId, kind: 'door', offset: 1, width: .9, sillHeight: 0, height: 2.1, ...orientation });
+  document.openings.push({ id: doorId, layerId, wallId, kind: 'door', offset: 1, width: .9, sillHeight: 0, height: 2.1, ...orientation, subtype: 'hinged' as const });
   const scene = new THREE.Scene();
   addDocumentScene(scene, document, new Set([layerId]), []);
   const mesh = scene.getObjectByName(`door:${doorId}`);

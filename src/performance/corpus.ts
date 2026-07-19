@@ -151,11 +151,11 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     document.walls.push(...walls);
     document.openings.push({
       id: nextId(), layerId, wallId: walls[0].id, kind: 'door', offset: .25, width: .7,
-      sillHeight: 0, height: 2.1, ...doorOrientations[moduleIndex % doorOrientations.length],
+      sillHeight: 0, height: 2.1, subtype: 'hinged' as const, ...doorOrientations[moduleIndex % doorOrientations.length],
     });
     document.openings.push({
       id: nextId(), layerId, wallId: walls[1].id, kind: 'window', offset: .4, width: .7,
-      sillHeight: .9, height: 1.2,
+      sillHeight: .9, height: 1.2, subtype: 'fixed' as const,
     });
     document.items.push({
       id: nextId(), layerId, category: 'table', catalogItemId: 'table-dining-4', customItemId: null,

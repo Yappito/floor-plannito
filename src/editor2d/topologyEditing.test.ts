@@ -35,8 +35,8 @@ function addWall(document: ProjectDocument, layerId: string, id: string, start: 
 
 function addOpening(document: ProjectDocument, id: string, wallId: string, offset: number, width: number, kind: 'door' | 'window' = 'door'): Opening {
   const opening: Opening = kind === 'door'
-    ? { id, layerId: document.layers[0].id, wallId, kind, offset, width, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive' }
-    : { id, layerId: document.layers[0].id, wallId, kind, offset, width, sillHeight: 0.9, height: 1.2 };
+    ? { id, layerId: document.layers[0].id, wallId, kind, offset, width, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive', subtype: 'hinged' as const }
+    : { id, layerId: document.layers[0].id, wallId, kind, offset, width, sillHeight: 0.9, height: 1.2, subtype: 'fixed' as const };
   document.openings.push(opening);
   return opening;
 }

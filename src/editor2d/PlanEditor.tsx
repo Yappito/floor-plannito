@@ -6,8 +6,8 @@ import { ORIGINAL_CATALOG, type CatalogItem } from '../domain/catalog';
 import { areEntitiesEditable, isEntityEditable } from '../domain/entityEditability';
 import { furnitureName } from '../domain/furniture';
 import { indexProjectDocument } from '../domain/documentIndexes';
-import type { CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Vertex, Wall } from '../domain/model';
-import { doorPlanGeometry } from '../geometry/doors';
+import type { CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Vertex, Wall, WindowOpening } from '../domain/model';
+import { doorSubtypeGeometry, doorSwingClearance, doorWalkwayClearance, windowSubtypeGeometry } from '../geometry/doors';
 import { deriveRectangleRoom, MAX_RECTANGLE_ROOM_SIDE_METRES } from '../geometry/rectangleRoom';
 import { roomCentroid } from '../domain/rooms';
 import { buildSpatialIndex } from '../geometry/spatialIndex';
@@ -193,7 +193,6 @@ function LengthField({ label, value, unit, disabled, onCommit }: { label: string
 
 function OpeningSymbol({ opening, wall, start, end, selected, onPointerDown }: { opening: Opening; wall: Wall; start: Vertex; end: Vertex; selected: boolean; onPointerDown: (event: ReactPointerEvent<SVGGElement>) => void }) {
   const wallIsCurved = isCurvedWall(wall);
-  // Compute direction at the opening's mid-point (important for curved walls).
   let direction: Vec2;
   if (wallIsCurved) {
     const arcLen = signedArcLength(wall.curve!, start, end);
@@ -206,13 +205,49 @@ function OpeningSymbol({ opening, wall, start, end, selected, onPointerDown }: {
   const begin = pointAtWallOffset(start, end, opening.offset, wall);
   const finish = pointAtWallOffset(start, end, opening.offset + opening.width, wall);
   const angle = Math.atan2(direction.y, direction.x) * 180 / Math.PI;
-  const doorGeometry = opening.kind === 'door' ? doorPlanGeometry(opening, start, end, wall) : null;
+
+  if (opening.kind === 'door') {
+    const subtypeElements = doorSubtypeGeometry(opening, start, end, wall);
+    const clearancePoints = opening.subtype === 'hinged' || opening.subtype === 'double'
+      ? doorSwingClearance(opening, start, end, wall) : null;
+    const walkwayPoints = doorWalkwayClearance(opening, start, end, wall);
+    const clearancePath = clearancePoints ? clearancePoints.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ') + ' Z' : null;
+
+    return <g className={`opening-symbol ${selected ? 'is-selected' : ''}`} onPointerDown={onPointerDown}>
+      <line className="entity-hit" x1={begin.x} y1={begin.y} x2={finish.x} y2={finish.y} />
+      {/* Walkway clearance zone (dashed) */}
+      {walkwayPoints.length === 4 && <polygon className="clearance-walkway" points={`${walkwayPoints[0].x},${walkwayPoints[0].y} ${walkwayPoints[1].x},${walkwayPoints[1].y} ${walkwayPoints[2].x},${walkwayPoints[2].y} ${walkwayPoints[3].x},${walkwayPoints[3].y}`} />}
+      {/* Door-swing clearance zone (translucent fill) */}
+      {clearancePath && <path className="clearance-swing" d={clearancePath} />}
+      {/* Subtype-specific door rendering */}
+      {subtypeElements.leafs?.map((leaf, i) => <g key={i}>
+        <line className="opening-line" x1={leaf.hinge.x} y1={leaf.hinge.y} x2={leaf.leafEnd.x} y2={leaf.leafEnd.y} />
+        <path className="door-swing" d={`M ${leaf.arcEnd.x} ${leaf.arcEnd.y} A ${opening.width} ${opening.width} 0 0 ${leaf.arcSweepFlag} ${leaf.leafEnd.x} ${leaf.leafEnd.y}`} />
+      </g>)}
+      {subtypeElements.panels?.map((panel, i) =>
+        <line key={i} className="door-panel" x1={panel.start.x} y1={panel.start.y} x2={panel.end.x} y2={panel.end.y} strokeWidth={panel.sideOffset * 2} />
+      )}
+      {subtypeElements.dashedSlot && <line className="pocket-slot" x1={subtypeElements.dashedSlot.start.x} y1={subtypeElements.dashedSlot.start.y} x2={subtypeElements.dashedSlot.end.x} y2={subtypeElements.dashedSlot.end.y} />}
+      {subtypeElements.foldPoints && subtypeElements.foldPoints.length > 1 && <polyline className="folding-lines" fill="none" points={subtypeElements.foldPoints.map((p) => `${p.x},${p.y}`).join(' ')} />}
+    </g>;
+  }
+
+  // Window subtypes
+  const windowSubtype = 'subtype' in opening ? (opening as WindowOpening).subtype ?? 'fixed' : 'fixed';
   return <g className={`opening-symbol ${selected ? 'is-selected' : ''}`} onPointerDown={onPointerDown}>
     <line className="entity-hit" x1={begin.x} y1={begin.y} x2={finish.x} y2={finish.y} />
-    {opening.kind === 'door' && doorGeometry ? <>
-      <line className="opening-line" x1={doorGeometry.hinge.x} y1={doorGeometry.hinge.y} x2={doorGeometry.openLeafEnd.x} y2={doorGeometry.openLeafEnd.y} />
-      <path className="door-swing" d={`M ${doorGeometry.closedLeafEnd.x} ${doorGeometry.closedLeafEnd.y} A ${opening.width} ${opening.width} 0 0 ${doorGeometry.arcSweepFlag} ${doorGeometry.openLeafEnd.x} ${doorGeometry.openLeafEnd.y}`} />
-    </> : <g transform={`translate(${begin.x} ${begin.y}) rotate(${angle})`}>
+    {windowSubtype === 'casement' ? (() => {
+      const winGeo = windowSubtypeGeometry(opening as WindowOpening, start, end, wall);
+      return winGeo.leafs?.map((leaf, i) => <g key={i}>
+        <line className="opening-line" x1={leaf.hinge.x} y1={leaf.hinge.y} x2={leaf.leafEnd.x} y2={leaf.leafEnd.y} />
+        <path className="door-swing" d={`M ${leaf.arcEnd.x} ${leaf.arcEnd.y} A ${opening.width} ${opening.width} 0 0 ${leaf.arcSweepFlag} ${leaf.leafEnd.x} ${leaf.leafEnd.y}`} />
+      </g>);
+    })() : windowSubtype === 'sliding' ? <g transform={`translate(${begin.x} ${begin.y}) rotate(${angle})`}>
+      <line className="opening-line" x1="0.02" y1={-wall.thickness * 0.32} x2={opening.width * 0.98} y2={-wall.thickness * 0.32} />
+      <line className="opening-line" x1="0" y1={-wall.thickness * 0.2} x2={opening.width} y2={-wall.thickness * 0.2} />
+      <line className="opening-line" x1="0.02" y1={wall.thickness * 0.2} x2={opening.width * 0.98} y2={wall.thickness * 0.2} />
+      <line className="opening-line" x1="0" y1={wall.thickness * 0.32} x2={opening.width} y2={wall.thickness * 0.32} />
+    </g> : <g transform={`translate(${begin.x} ${begin.y}) rotate(${angle})`}>
       <line className="opening-line" x1="0" y1={-wall.thickness * 0.28} x2={opening.width} y2={-wall.thickness * 0.28} />
       <line className="opening-line" x1="0" y1={wall.thickness * 0.28} x2={opening.width} y2={wall.thickness * 0.28} />
     </g>}
@@ -497,8 +532,8 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
       sillHeight: kind === 'door' ? 0 : 0.9, height: kind === 'door' ? 2.1 : 1.2,
     };
     const opening: Opening = kind === 'door'
-      ? { ...openingBase, kind: 'door', hingeSide: 'start', swingSide: 'positive' }
-      : { ...openingBase, kind: 'window' };
+      ? { ...openingBase, kind: 'door', hingeSide: 'start', swingSide: 'positive', subtype: 'hinged' }
+      : { ...openingBase, kind: 'window', subtype: 'fixed' };
     const validation = validateOpeningIntervals([...(indexes.openingsByWallId.get(wall.id) ?? []), opening], wallLength, wall.height);
     if (!validation.valid) { setMessage(validation.errors.join(' · ')); return; }
     try { store.getState().addOpening(opening); select([opening.id]); setTool('select'); setMessage(`${kind === 'door' ? 'Door' : 'Window'} added.`); } catch (error) { reportError(error); }
@@ -1275,7 +1310,7 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
         {!selected && selectedIds.length === 0 && <p className="panel-empty">Select an entity in the plan or from the accessible list below.</p>}
         {selectedIds.length > 1 && <p>{selectedIds.length} entities selected</p>}
         {selectedWall && (() => { const start = indexes.verticesById.get(selectedWall.startVertexId)!; const end = indexes.verticesById.get(selectedWall.endVertexId)!; return <div className="property-grid"><strong>Wall · {formatLength(distance(start, end), document.settings.displayUnit)}</strong><PropertyField disabled={!selectedEditable} label="Thickness" value={selectedWall.thickness} suffix="m" onCommit={(value) => { try { store.getState().updateWall(selectedWall.id, { thickness: value }); } catch (error) { reportError(error); } }} /><PropertyField disabled={!selectedEditable} label="Height" value={selectedWall.height} suffix="m" onCommit={(value) => { try { store.getState().updateWall(selectedWall.id, { height: value }); } catch (error) { reportError(error); } }} /><h3>Start point</h3><PropertyField disabled={!selectedEditable} label="X" value={start.x} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(start.id, 'x', value)} /><PropertyField disabled={!selectedEditable} label="Y" value={start.y} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(start.id, 'y', value)} /><h3>End point</h3><PropertyField disabled={!selectedEditable} label="X" value={end.x} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(end.id, 'x', value)} /><PropertyField disabled={!selectedEditable} label="Y" value={end.y} suffix="m" onCommit={(value) => updateSelectedWallEndpoint(end.id, 'y', value)} /></div>; })()}
-        {selectedOpening && <div className="property-grid"><strong>{selectedOpening.kind === 'door' ? 'Door' : 'Window'}</strong>{(['offset', 'width', 'height', 'sillHeight'] as const).map((key) => <PropertyField key={key} disabled={!selectedEditable} label={key === 'sillHeight' ? 'Sill' : key[0].toUpperCase() + key.slice(1)} value={selectedOpening[key]} suffix="m" onCommit={(value) => { if (!Number.isFinite(value)) return; try { store.getState().updateOpening(selectedOpening.id, { [key]: value }); } catch (error) { reportError(error); } }} />)}{selectedOpening.kind === 'door' && <><label className="property-field"><span>Door hinge side</span><select disabled={!selectedEditable} value={selectedOpening.hingeSide} onChange={(event) => { try { store.getState().updateOpening(selectedOpening.id, { hingeSide: event.target.value === 'start' ? 'start' : 'end' }); } catch (error) { reportError(error); } }}><option value="start">Start jamb</option><option value="end">End jamb</option></select></label><label className="property-field"><span>Door swing side</span><select disabled={!selectedEditable} value={selectedOpening.swingSide} onChange={(event) => { try { store.getState().updateOpening(selectedOpening.id, { swingSide: event.target.value === 'positive' ? 'positive' : 'negative' }); } catch (error) { reportError(error); } }}><option value="positive">Positive wall normal</option><option value="negative">Negative wall normal</option></select></label></>}</div>}
+        {selectedOpening && <div className="property-grid"><strong>{selectedOpening.kind === 'door' ? 'Door' : 'Window'}</strong>{(['offset', 'width', 'height', 'sillHeight'] as const).map((key) => <PropertyField key={key} disabled={!selectedEditable} label={key === 'sillHeight' ? 'Sill' : key[0].toUpperCase() + key.slice(1)} value={selectedOpening[key]} suffix="m" onCommit={(value) => { if (!Number.isFinite(value)) return; try { store.getState().updateOpening(selectedOpening.id, { [key]: value }); } catch (error) { reportError(error); } }} />)}{selectedOpening.kind === 'door' ? <><label className="property-field"><span>Door subtype</span><select disabled={!selectedEditable} value={(selectedOpening as import('../domain/model').DoorOpening).subtype ?? 'hinged'} onChange={(event) => { try { store.getState().updateOpening(selectedOpening.id, { subtype: event.target.value as import('../domain/model').DoorSubtype }); } catch (error) { reportError(error); } }}><option value="hinged">Hinged (swing)</option><option value="sliding">Sliding</option><option value="pocket">Pocket</option><option value="double">Double</option><option value="folding">Folding</option><option value="cased">Cased opening</option></select></label>{((selectedOpening as import('../domain/model').DoorOpening).subtype ?? 'hinged') !== 'cased' && <><label className="property-field"><span>Door hinge side</span><select disabled={!selectedEditable} value={selectedOpening.hingeSide} onChange={(event) => { try { store.getState().updateOpening(selectedOpening.id, { hingeSide: event.target.value === 'start' ? 'start' : 'end' }); } catch (error) { reportError(error); } }}><option value="start">Start jamb</option><option value="end">End jamb</option></select></label><label className="property-field"><span>Door swing side</span><select disabled={!selectedEditable} value={selectedOpening.swingSide} onChange={(event) => { try { store.getState().updateOpening(selectedOpening.id, { swingSide: event.target.value === 'positive' ? 'positive' : 'negative' }); } catch (error) { reportError(error); } }}><option value="positive">Positive wall normal</option><option value="negative">Negative wall normal</option></select></label></>}</> : <label className="property-field"><span>Window subtype</span><select disabled={!selectedEditable} value={(selectedOpening as import('../domain/model').WindowOpening).subtype ?? 'fixed'} onChange={(event) => { try { store.getState().updateOpening(selectedOpening.id, { subtype: event.target.value as import('../domain/model').WindowSubtype }); } catch (error) { reportError(error); } }}><option value="fixed">Fixed</option><option value="casement">Casement (hinged)</option><option value="sliding">Sliding</option></select></label>}</div>}
         {selectedBackground && <div className="property-grid"><strong>{document.assets.find((asset) => asset.id === selectedBackground.assetId)?.fileName ?? 'Background'}</strong><span className={`calibration-badge ${selectedBackground.calibrated ? 'is-calibrated' : ''}`}>{selectedBackground.calibrated ? `Calibrated · ${selectedBackground.metresPerPixel.toPrecision(4)} m/px` : 'Uncalibrated · measurements are provisional'}</span><PropertyField disabled={!selectedEditable} label="Opacity" value={selectedBackground.opacity * 100} suffix="%" onCommit={(value) => { try { store.getState().updateBackground(selectedBackground.id, { opacity: Math.max(0, Math.min(1, value / 100)) }); } catch (error) { reportError(error); } }} /><CommandButton commandId="background.calibrate" className="button button--secondary" /></div>}
         {selectedItem && <div className="property-grid"><strong>{furnitureName(selectedItem, document.customFurnitureDefinitions, ORIGINAL_CATALOG)}</strong><small>Type · {selectedItem.category}</small><PropertyField disabled={!selectedEditable} label="X" value={selectedItem.transform.x} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, x: value } }); }} /><PropertyField disabled={!selectedEditable} label="Y" value={selectedItem.transform.y} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, y: value } }); }} />{(['width', 'depth', 'height'] as const).map((key) => <LengthField key={key} disabled={!selectedEditable} label={key[0].toUpperCase() + key.slice(1)} value={selectedItem[key]} unit={document.settings.displayUnit} onCommit={(value) => { try { store.getState().updateItem(selectedItem.id, { [key]: value }); } catch (error) { reportError(error); } }} />)}<PropertyField disabled={!selectedEditable} label="Elevation" value={selectedItem.transform.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, elevation: value } }); }} /><PropertyField disabled={!selectedEditable} label="Rotation" value={selectedItem.transform.rotation * 180 / Math.PI} suffix="°" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, rotation: value * Math.PI / 180 } }); }} /><CommandButton commandId="selection.duplicate" className="button button--secondary" /></div>}
         {selectedLabel && <div className="property-grid"><strong>Label</strong><label className="property-field"><span>Text</span><input disabled={!selectedEditable} defaultValue={selectedLabel.text} onBlur={(event) => store.getState().updateAnnotation('label', selectedLabel.id, { text: event.target.value })} /></label></div>}

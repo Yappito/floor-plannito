@@ -6,7 +6,7 @@ function plan() {
   const document = createDefaultProject('A & <plan>'); const layer = document.layers[0];
   const start = { id: createId(), layerId: layer.id, x: 0, y: 0 }; const end = { id: createId(), layerId: layer.id, x: 4, y: 0 }; const wallId = createId();
   document.vertices.push(start, end); document.walls.push({ id: wallId, layerId: layer.id, startVertexId: start.id, endVertexId: end.id, thickness: .2, height: 2.7 });
-  document.openings.push({ id: createId(), layerId: layer.id, wallId, kind: 'door', offset: 1, width: .9, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive' });
+  document.openings.push({ id: createId(), layerId: layer.id, wallId, kind: 'door', offset: 1, width: .9, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive', subtype: 'hinged' as const });
   document.labels.push({ id: createId(), layerId: layer.id, text: '<script>& room', position: { x: 1, y: 1 }, rotation: 0, fontSize: .2 });
   return document;
 }
@@ -77,7 +77,7 @@ describe('clean plan SVG export', () => {
     const document = createDefaultProject(); const layerId = document.layers[0].id;
     const start = { id: createId(), layerId, x: 0, y: 0 }; const end = { id: createId(), layerId, x: Math.sqrt(50), y: Math.sqrt(50) }; const wallId = createId();
     document.vertices.push(start, end); document.walls.push({ id: wallId, layerId, startVertexId: start.id, endVertexId: end.id, thickness: .2, height: 2.7 });
-    document.openings.push({ id: createId(), layerId, wallId, kind: 'door', offset: 1, width: 9, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive' });
+    document.openings.push({ id: createId(), layerId, wallId, kind: 'door', offset: 1, width: 9, sillHeight: 0, height: 2.1, hingeSide: 'start', swingSide: 'positive', subtype: 'hinged' as const });
     const result = await generatePlanSvg(document, { layerMode: 'active', activeLayerId: layerId, includeBackground: false });
     const rawMinX = Math.SQRT1_2 - 9 * Math.SQRT1_2;
     const rawMaxX = Math.sqrt(50) + .1;

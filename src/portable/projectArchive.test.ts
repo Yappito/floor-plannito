@@ -38,7 +38,7 @@ async function fixture() {
   const layerId = row.document.layers[0].id; const startVertexId = createId(); const endVertexId = createId(); const wallId = createId();
   row.document.vertices.push({ id: startVertexId, layerId, x: 0, y: 0 }, { id: endVertexId, layerId, x: 4, y: 0 });
   row.document.walls.push({ id: wallId, layerId, startVertexId, endVertexId, thickness: .2, height: 2.7 });
-  row.document.openings.push({ id: createId(), layerId, wallId, kind: 'door', offset: 1, width: .9, sillHeight: 0, height: 2.1, hingeSide: 'end', swingSide: 'negative' });
+  row.document.openings.push({ id: createId(), layerId, wallId, kind: 'door', offset: 1, width: .9, sillHeight: 0, height: 2.1, hingeSide: 'end', swingSide: 'negative', subtype: 'hinged' as const });
   await saveProject(db, row.document, 0); await putAsset(db, row.id, metadata, blob);
   return { db, row, archive: await createProjectArchive(db, row.document) };
 }
@@ -123,7 +123,7 @@ describe('portable project archives', () => {
     const legacy = await rewrite(archive, (entries) => {
       const manifest = JSON.parse(strFromU8(entries['manifest.json'])); const project = JSON.parse(strFromU8(entries['project.json']));
       manifest.projectSchemaVersion = 1; project.schemaVersion = 1;
-      delete project.openings[0].hingeSide; delete project.openings[0].swingSide;
+      delete project.openings[0].hingeSide; delete project.openings[0].swingSide; delete project.openings[0].subtype;
       entries['manifest.json'] = strToU8(JSON.stringify(manifest)); entries['project.json'] = strToU8(JSON.stringify(project));
     });
 

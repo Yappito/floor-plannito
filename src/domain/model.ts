@@ -66,16 +66,24 @@ const projectOpeningV1Schema = z.object({
   kind: z.enum(['door', 'window']),
 }).strict();
 
+export const doorSubtypeSchema = z.enum(['hinged', 'sliding', 'pocket', 'double', 'folding', 'cased']);
+export type DoorSubtype = z.infer<typeof doorSubtypeSchema>;
+
+export const windowSubtypeSchema = z.enum(['fixed', 'casement', 'sliding']);
+export type WindowSubtype = z.infer<typeof windowSubtypeSchema>;
+
 const doorOpeningSchema = z.object({
   ...openingBaseShape,
   kind: z.literal('door'),
   hingeSide: z.enum(['start', 'end']),
   swingSide: z.enum(['positive', 'negative']),
+  subtype: doorSubtypeSchema.default('hinged'),
 }).strict();
 
 const windowOpeningSchema = z.object({
   ...openingBaseShape,
   kind: z.literal('window'),
+  subtype: windowSubtypeSchema.default('fixed'),
 }).strict();
 
 const openingSchema = z.discriminatedUnion('kind', [doorOpeningSchema, windowOpeningSchema]);

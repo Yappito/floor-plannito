@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { ProjectDocument } from '../domain/model';
 import type { ProjectDocumentIndexes } from '../domain/documentIndexes';
-import { doorPlanGeometry } from '../geometry/doors';
+import { doorSubtypeGeometry, doorSwingClearance, doorWalkwayClearance, windowSubtypeGeometry } from '../geometry/doors';
 import { formatArea, formatLength } from '../geometry/units';
 import { distance, normalize, type Vec2 } from '../geometry/vector';
 import { pointAtWallOffset, wallPlanSegments } from './wallGeometry';
@@ -140,37 +140,140 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
           }
           const wallNormal: Vec2 = { x: -wallTangent.y, y: wallTangent.x };
           if (opening.kind === 'door') {
-            const geo = doorPlanGeometry(opening, start, end, wall);
-            // Door leaf line + swing arc.
-            ctx.strokeStyle = isOpeningSelected ? '#c15e3e' : '#375449';
-            ctx.lineWidth = 1.5 / scale;
+            const subtypeElements = doorSubtypeGeometry(opening, start, end, wall);
+            // Walkway clearance zone.
+            const walkwayPts = doorWalkwayClearance(opening, start, end, wall);
+            ctx.fillStyle = 'rgba(140, 170, 150, 0.06)';
+            ctx.strokeStyle = '#8caa96';
+            ctx.lineWidth = 0.5 / scale;
+            ctx.setLineDash([4 / scale, 3 / scale]);
             ctx.beginPath();
-            ctx.moveTo(geo.hinge.x, geo.hinge.y);
-            ctx.lineTo(geo.openLeafEnd.x, geo.openLeafEnd.y);
-            ctx.stroke();
-            // Swing arc (dashed).
-            ctx.strokeStyle = '#668076';
-            ctx.lineWidth = 1 / scale;
-            ctx.setLineDash([3 / scale, 2 / scale]);
-            const radius = opening.width;
-            const startAngle = Math.atan2(geo.closedLeafEnd.y - geo.hinge.y, geo.closedLeafEnd.x - geo.hinge.x);
-            const endAngle = Math.atan2(geo.openLeafEnd.y - geo.hinge.y, geo.openLeafEnd.x - geo.hinge.x);
-            ctx.beginPath();
-            if (geo.arcSweepFlag === 1) ctx.arc(geo.hinge.x, geo.hinge.y, radius, startAngle, endAngle, false);
-            else ctx.arc(geo.hinge.x, geo.hinge.y, radius, startAngle, endAngle, true);
+            ctx.moveTo(walkwayPts[0].x, walkwayPts[0].y);
+            for (let i = 1; i < walkwayPts.length; i += 1) ctx.lineTo(walkwayPts[i].x, walkwayPts[i].y);
+            ctx.closePath();
+            ctx.fill();
             ctx.stroke();
             ctx.setLineDash([]);
-          } else {
-            // Window: two parallel lines offset by wall.thickness * 0.28.
-            const off = wall.thickness * 0.28;
+            // Door-swing clearance zone for hinged/double.
+            if (opening.subtype === 'hinged' || opening.subtype === 'double') {
+              const clearance = doorSwingClearance(opening, start, end, wall);
+              ctx.fillStyle = 'rgba(198, 128, 82, 0.08)';
+              ctx.strokeStyle = '#c68052';
+              ctx.lineWidth = 0.5 / scale;
+              ctx.setLineDash([2 / scale, 3 / scale]);
+              ctx.beginPath();
+              ctx.moveTo(clearance[0].x, clearance[0].y);
+              for (let i = 1; i < clearance.length; i += 1) ctx.lineTo(clearance[i].x, clearance[i].y);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+            // Subtype-specific door rendering.
             ctx.strokeStyle = isOpeningSelected ? '#c15e3e' : '#375449';
             ctx.lineWidth = 1.5 / scale;
-            ctx.beginPath();
-            ctx.moveTo(begin.x + wallNormal.x * off, begin.y + wallNormal.y * off);
-            ctx.lineTo(finish.x + wallNormal.x * off, finish.y + wallNormal.y * off);
-            ctx.moveTo(begin.x - wallNormal.x * off, begin.y - wallNormal.y * off);
-            ctx.lineTo(finish.x - wallNormal.x * off, finish.y - wallNormal.y * off);
-            ctx.stroke();
+            // Leafs (hinged, double).
+            if (subtypeElements.leafs) {
+              for (const leaf of subtypeElements.leafs) {
+                ctx.beginPath();
+                ctx.moveTo(leaf.hinge.x, leaf.hinge.y);
+                ctx.lineTo(leaf.leafEnd.x, leaf.leafEnd.y);
+                ctx.stroke();
+                // Swing arc.
+                ctx.strokeStyle = '#668076';
+                ctx.lineWidth = 1 / scale;
+                ctx.setLineDash([3 / scale, 2 / scale]);
+                const sAngle = Math.atan2(leaf.arcEnd.y - leaf.hinge.y, leaf.arcEnd.x - leaf.hinge.x);
+                const eAngle = Math.atan2(leaf.leafEnd.y - leaf.hinge.y, leaf.leafEnd.x - leaf.hinge.x);
+                ctx.beginPath();
+                if (leaf.arcSweepFlag === 1) ctx.arc(leaf.hinge.x, leaf.hinge.y, opening.width, sAngle, eAngle, false);
+                else ctx.arc(leaf.hinge.x, leaf.hinge.y, opening.width, sAngle, eAngle, true);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.strokeStyle = isOpeningSelected ? '#c15e3e' : '#375449';
+                ctx.lineWidth = 1.5 / scale;
+              }
+            }
+            // Panels (sliding, pocket, folding).
+            if (subtypeElements.panels) {
+              for (const panel of subtypeElements.panels) {
+                ctx.strokeStyle = '#557064';
+                ctx.lineWidth = panel.sideOffset * 2 / scale;
+                ctx.beginPath();
+                ctx.moveTo(panel.start.x, panel.start.y);
+                ctx.lineTo(panel.end.x, panel.end.y);
+                ctx.stroke();
+              }
+            }
+            // Pocket dashed slot.
+            if (subtypeElements.dashedSlot) {
+              ctx.strokeStyle = '#8c9a92';
+              ctx.lineWidth = 1.5 / scale;
+              ctx.setLineDash([3 / scale, 3 / scale]);
+              ctx.beginPath();
+              ctx.moveTo(subtypeElements.dashedSlot.start.x, subtypeElements.dashedSlot.start.y);
+              ctx.lineTo(subtypeElements.dashedSlot.end.x, subtypeElements.dashedSlot.end.y);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+            // Folding fold points.
+            if (subtypeElements.foldPoints && subtypeElements.foldPoints.length > 1) {
+              ctx.strokeStyle = '#557064';
+              ctx.lineWidth = 1.2 / scale;
+              ctx.setLineDash([2 / scale, 2 / scale]);
+              ctx.beginPath();
+              ctx.moveTo(subtypeElements.foldPoints[0].x, subtypeElements.foldPoints[0].y);
+              for (let i = 1; i < subtypeElements.foldPoints.length; i += 1) ctx.lineTo(subtypeElements.foldPoints[i].x, subtypeElements.foldPoints[i].y);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
+          } else {
+            // Window subtypes.
+            const winSubtype = 'subtype' in opening ? (opening as import('../domain/model').WindowOpening).subtype ?? 'fixed' : 'fixed';
+            ctx.strokeStyle = isOpeningSelected ? '#c15e3e' : '#375449';
+            ctx.lineWidth = 1.5 / scale;
+            if (winSubtype === 'casement') {
+              const winGeo = windowSubtypeGeometry(opening as import('../domain/model').WindowOpening, start, end, wall);
+              if (winGeo.leafs) {
+                for (const leaf of winGeo.leafs) {
+                  ctx.beginPath();
+                  ctx.moveTo(leaf.hinge.x, leaf.hinge.y);
+                  ctx.lineTo(leaf.leafEnd.x, leaf.leafEnd.y);
+                  ctx.stroke();
+                  ctx.strokeStyle = '#668076';
+                  ctx.setLineDash([3 / scale, 2 / scale]);
+                  const sAngle = Math.atan2(leaf.arcEnd.y - leaf.hinge.y, leaf.arcEnd.x - leaf.hinge.x);
+                  const eAngle = Math.atan2(leaf.leafEnd.y - leaf.hinge.y, leaf.leafEnd.x - leaf.hinge.x);
+                  ctx.beginPath();
+                  if (leaf.arcSweepFlag === 1) ctx.arc(leaf.hinge.x, leaf.hinge.y, opening.width, sAngle, eAngle, false);
+                  else ctx.arc(leaf.hinge.x, leaf.hinge.y, opening.width, sAngle, eAngle, true);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+                }
+              }
+            } else if (winSubtype === 'sliding') {
+              // Sliding window: 4 parallel lines (two sashes with slight overlap).
+              const off = wall.thickness * 0.28;
+              ctx.beginPath();
+              ctx.moveTo(begin.x + wallNormal.x * (off + 0.01), begin.y + wallNormal.y * (off + 0.01));
+              ctx.lineTo(finish.x + wallNormal.x * (off + 0.01), finish.y + wallNormal.y * (off + 0.01));
+              ctx.moveTo(begin.x + wallNormal.x * (off * 0.4), begin.y + wallNormal.y * (off * 0.4));
+              ctx.lineTo(finish.x + wallNormal.x * (off * 0.4), finish.y + wallNormal.y * (off * 0.4));
+              ctx.moveTo(begin.x - wallNormal.x * (off * 0.4), begin.y - wallNormal.y * (off * 0.4));
+              ctx.lineTo(finish.x - wallNormal.x * (off * 0.4), finish.y - wallNormal.y * (off * 0.4));
+              ctx.moveTo(begin.x - wallNormal.x * (off + 0.01), begin.y - wallNormal.y * (off + 0.01));
+              ctx.lineTo(finish.x - wallNormal.x * (off + 0.01), finish.y - wallNormal.y * (off + 0.01));
+              ctx.stroke();
+            } else {
+              // Fixed window: two parallel lines.
+              const off = wall.thickness * 0.28;
+              ctx.beginPath();
+              ctx.moveTo(begin.x + wallNormal.x * off, begin.y + wallNormal.y * off);
+              ctx.lineTo(finish.x + wallNormal.x * off, finish.y + wallNormal.y * off);
+              ctx.moveTo(begin.x - wallNormal.x * off, begin.y - wallNormal.y * off);
+              ctx.lineTo(finish.x - wallNormal.x * off, finish.y - wallNormal.y * off);
+              ctx.stroke();
+            }
           }
         }
       }

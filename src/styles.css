@@ -188,6 +188,11 @@ kbd { border: 1px solid #cbc7bc; border-bottom-width: 2px; border-radius: 3px; p
 .entity-handle { fill: #fff; stroke: #bd5d40; stroke-width: 2px; vector-effect: non-scaling-stroke; }
 .opening-line { fill: none; stroke: #375449; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
 .door-swing { fill: none; stroke: #668076; stroke-width: 1px; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
+.clearance-swing { fill: rgba(198, 128, 82, 0.08); stroke: #c68052; stroke-width: 0.5px; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }
+.clearance-walkway { fill: rgba(140, 170, 150, 0.06); stroke: #8caa96; stroke-width: 0.5px; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.door-panel { stroke: #557064; fill: none; vector-effect: non-scaling-stroke; }
+.pocket-slot { stroke: #8c9a92; stroke-width: 1.5px; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.folding-lines { stroke: #557064; stroke-width: 1.2px; stroke-dasharray: 2 2; vector-effect: non-scaling-stroke; }
 .plan-item { cursor: move; }
 .furniture-symbol > rect, .furniture-symbol > circle, .furniture-symbol > ellipse { fill: #d6ded8; stroke: #557064; stroke-width: 1.4px; vector-effect: non-scaling-stroke; }
 .furniture-symbol line, .furniture-symbol path { fill: none; stroke: #71887d; stroke-width: 1.1px; vector-effect: non-scaling-stroke; }

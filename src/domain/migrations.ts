@@ -18,8 +18,8 @@ export function migrateProjectDocument(input: unknown): ProjectDocument {
     ...source,
     schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
     openings: source.openings.map((opening) => opening.kind === 'door'
-      ? { ...opening, kind: 'door' as const, hingeSide: 'start' as const, swingSide: 'positive' as const }
-      : { ...opening, kind: 'window' as const }),
+      ? { ...opening, kind: 'door' as const, hingeSide: 'start' as const, swingSide: 'positive' as const, subtype: 'hinged' as const }
+      : { ...opening, kind: 'window' as const, subtype: 'fixed' as const }),
   };
   return validateProjectDocument(migrated);
 }
