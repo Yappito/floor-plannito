@@ -38,6 +38,11 @@ export const furnitureCategorySchema = z.enum([
   'bath',
   'plant',
   'stairs',
+  'electronics',
+  'lighting',
+  'office',
+  'kids',
+  'outdoor',
   'custom',
 ]);
 
@@ -164,6 +169,9 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
           width: positive,
           depth: positive,
           height: positive,
+          locked: z.boolean().default(false),
+          color: z.string().regex(/^#[0-9a-f]{6}$/i).nullable().default(null),
+          materialTag: z.string().max(80).nullable().default(null),
         })
         .strict()
         .refine((item) => (item.catalogItemId === null) !== (item.customItemId === null), {

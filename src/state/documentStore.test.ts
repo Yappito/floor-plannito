@@ -277,7 +277,7 @@ describe('document command store', () => {
     expect(store.getState().document.openings).toHaveLength(1);
 
     // Add an item
-    const item: PlanItem = { id: createId(), layerId, category: 'chair', catalogItemId: 'chair-1', customItemId: null, transform: { x: 2, y: 2, elevation: 0, rotation: 0 }, width: 0.6, depth: 0.6, height: 0.9 };
+    const item: PlanItem = { id: createId(), layerId, category: 'chair', catalogItemId: 'chair-1', customItemId: null, transform: { x: 2, y: 2, elevation: 0, rotation: 0 }, width: 0.6, depth: 0.6, height: 0.9, locked: false, color: null, materialTag: null };
     store.getState().addItem(item);
     expect(store.getState().document.items).toHaveLength(1);
 

@@ -35,6 +35,7 @@ describe('editor viewport', () => {
     document.items.push({
       id: createId(), layerId, category: 'desk', catalogItemId: 'desk-writing', customItemId: null,
       transform: { x: 0, y: 0, elevation: 0, rotation: Math.PI / 4 }, width: 4, depth: 2, height: 1,
+      locked: false, color: null, materialTag: null,
     });
     document.backgrounds.push({
       id: createId(), layerId, assetId: createId(), kind: 'image', pageNumber: null, pixelWidth: 4, pixelHeight: 2,

@@ -506,6 +506,32 @@ function drawFurnitureGlyph(ctx: CanvasRenderingContext2D, w: number, d: number,
     for (let i = 0; i < 4; i += 1) { ctx.beginPath(); ctx.moveTo(-w / 2, -d / 2 + d * i / 3); ctx.lineTo(w / 2, -d / 2 + d * i / 3); ctx.stroke(); }
   } else if (category === 'appliance') {
     ctx.beginPath(); ctx.arc(w * .25, -d * .22, Math.min(w, d) * .08, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeRect(-w * .3, d * .15, w * .6, d * .1);
+  } else if (category === 'kitchen') {
+    ctx.beginPath(); ctx.moveTo(-w * .4, -d * .3); ctx.lineTo(w * .4, -d * .3); ctx.stroke();
+    ctx.beginPath(); ctx.arc(w * .25, d * .25, Math.min(w, d) * .06, 0, Math.PI * 2); ctx.stroke();
+  } else if (category === 'storage') {
+    ctx.beginPath(); ctx.moveTo(-w * .35, -d * .3); ctx.lineTo(-w * .35, d * .3); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(w * .35, -d * .3); ctx.lineTo(w * .35, d * .3); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-w * .35, 0); ctx.lineTo(w * .35, 0); ctx.stroke();
+  } else if (category === 'electronics') {
+    ctx.strokeRect(-w * .35, -d * .15, w * .7, d * .3);
+    ctx.beginPath(); ctx.arc(0, 0, Math.min(w, d) * .04, 0, Math.PI * 2); ctx.stroke();
+  } else if (category === 'lighting') {
+    ctx.strokeStyle = lineStroke; ctx.lineWidth = 1.1 / scale;
+    ctx.beginPath(); ctx.arc(0, 0, Math.min(w, d) * .2, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -d * .3); ctx.lineTo(0, d * .3); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-w * .25, 0); ctx.lineTo(w * .25, 0); ctx.stroke();
+  } else if (category === 'office') {
+    ctx.strokeRect(-w * .2, -d * .35, w * .4, d * .2);
+    ctx.strokeRect(-w * .35, d * .1, w * .7, d * .25);
+  } else if (category === 'kids') {
+    ctx.strokeRect(-w * .25, -d * .3, w * .5, d * .2);
+    ctx.beginPath(); ctx.arc(-w * .2, d * .2, Math.min(w, d) * .06, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(w * .2, d * .2, Math.min(w, d) * .06, 0, Math.PI * 2); ctx.stroke();
+  } else if (category === 'outdoor') {
+    ctx.strokeStyle = lineStroke; ctx.lineWidth = 1.1 / scale;
+    ctx.beginPath(); ctx.moveTo(-w * .35, -d * .3); ctx.lineTo(0, d * .3); ctx.lineTo(w * .35, -d * .3); ctx.stroke();
   }
 }
 

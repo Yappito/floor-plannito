@@ -24,6 +24,7 @@ import { ImportDialog } from '../ui/ImportDialog';
 import { calibrateBackground } from './calibration';
 import { CanvasViewport } from './CanvasViewport';
 import { constrainOrthogonal, snapPoint, type SnapResult } from './snapping';
+import { snapToWall, findItemOverlaps } from './placementAids';
 import { cameraViewBox, clientToWorld, fitCamera, zoomAroundClient, type ViewportCamera } from './viewport';
 import { pointAtWallOffset, wallPlanSegments } from './wallGeometry';
 import { FurnitureDialog } from './FurnitureDialog';
@@ -545,9 +546,26 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     if (tool === 'item') {
       if (!furnitureChoice) { setFurnitureOpen(true); return; }
       const id = createId();
-      store.getState().addItem({ id, layerId: activeLayerId, ...furnitureChoice, transform: { ...point, elevation: 0, rotation: 0 } });
+      // Attempt wall-flush placement.
+      const activeWallSegments = document.walls
+        .filter((w) => w.layerId === activeLayerId && !isCurvedWall(w))
+        .map((w) => {
+          const start = document.vertices.find((v) => v.id === w.startVertexId);
+          const end = document.vertices.find((v) => v.id === w.endVertexId);
+          return start && end ? { id: w.id, start: { x: start.x, y: start.y } as Vec2, end: { x: end.x, y: end.y } as Vec2, thickness: w.thickness } : null;
+        })
+        .filter((w): w is { id: string; start: Vec2; end: Vec2; thickness: number } => w !== null);
+      const wallSnap = snapToWall(point, furnitureChoice.width, furnitureChoice.depth, activeWallSegments, document.settings.snap.tolerance * 4);
+      const finalPoint = wallSnap ? wallSnap.point : point;
+      const finalRotation = wallSnap ? wallSnap.rotation : 0;
+      store.getState().addItem({ id, layerId: activeLayerId, category: furnitureChoice.category, catalogItemId: furnitureChoice.catalogItemId, customItemId: furnitureChoice.customItemId, width: furnitureChoice.width, depth: furnitureChoice.depth, height: furnitureChoice.height, locked: false, color: null, materialTag: null, transform: { x: finalPoint.x, y: finalPoint.y, elevation: 0, rotation: finalRotation } });
+      // Check for overlaps.
+      const overlapping = findItemOverlaps(id, finalPoint, furnitureChoice.width, furnitureChoice.depth, finalRotation, document.items);
+      let message = `${furnitureName(furnitureChoice, document.customFurnitureDefinitions, ORIGINAL_CATALOG)} added. Drag it to position it.`;
+      if (wallSnap) message += ' Snapped to wall.';
+      if (overlapping.length > 0) message += ' ⚠ Overlaps existing furniture.';
       select([id]); setTool('select'); setPlacementPoint(null);
-      setMessage(`${furnitureName(furnitureChoice, document.customFurnitureDefinitions, ORIGINAL_CATALOG)} added. Drag it to position it.`);
+      setMessage(message);
     } else if (tool === 'label') {
       setLabelPoint(point); setLabelText('');
     } else if (tool === 'dimension') {

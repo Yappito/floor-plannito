@@ -63,6 +63,7 @@ export interface DocumentState {
   deleteOpening: (id: string) => void;
   addItem: (item: PlanItem) => void;
   updateItem: (id: string, changes: Partial<Omit<PlanItem, 'id'>>) => void;
+  toggleItemLock: (id: string) => void;
   deleteItem: (id: string) => void;
   addAnnotation: (annotation: Annotation) => void;
   updateAnnotation: (kind: Annotation['kind'], id: string, changes: Partial<Omit<Label, 'id'>> | Partial<Omit<Dimension, 'id'>>) => void;
@@ -294,6 +295,11 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       const item = draft.items.find((entry) => entry.id === id);
       if (!item) throw new Error(`Item not found: ${id}`);
       Object.assign(item, changes);
+    }),
+    toggleItemLock: (id) => get().execute('Toggle item lock', (draft) => {
+      const item = draft.items.find((entry) => entry.id === id);
+      if (!item) throw new Error(`Item not found: ${id}`);
+      item.locked = !item.locked;
     }),
     deleteItem: (id) => get().execute('Delete item', (draft) => {
       if (!draft.items.some((entry) => entry.id === id)) throw new Error(`Item not found: ${id}`);

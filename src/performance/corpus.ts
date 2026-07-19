@@ -160,7 +160,7 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     document.items.push({
       id: nextId(), layerId, category: 'table', catalogItemId: 'table-dining-4', customItemId: null,
       transform: { x: x + 1, y: y + .8, elevation: 0, rotation: moduleIndex % 4 * Math.PI / 2 },
-      width: .6, depth: .45, height: .75,
+      width: .6, depth: .45, height: .75, locked: false, color: null, materialTag: null,
     });
     document.labels.push({
       id: nextId(), layerId, text: `Room ${String(moduleIndex + 1).padStart(4, '0')}`,

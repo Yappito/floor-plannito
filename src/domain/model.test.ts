@@ -71,6 +71,7 @@ describe('project V2 model', () => {
     document.items.push({
       id: createId(), layerId: document.layers[0].id, category: 'custom', catalogItemId: null, customItemId: createId(),
       transform: { x: 0, y: 0, elevation: 0, rotation: 0 }, width: 1, depth: 1, height: 1,
+      locked: false, color: null, materialTag: null,
     });
     const result = projectDocumentSchema.safeParse(document);
     expect(result.success).toBe(false);
@@ -138,7 +139,7 @@ describe('project V2 model', () => {
 
   it('ships the required original catalog categories without treating openings as furniture', () => {
     const categories = new Set(ORIGINAL_CATALOG.map((item) => item.category));
-    for (const category of ['desk', 'chair', 'table', 'sofa', 'bed', 'storage', 'shelf', 'kitchen', 'appliance', 'bath', 'plant', 'stairs']) {
+    for (const category of ['desk', 'chair', 'table', 'sofa', 'bed', 'storage', 'shelf', 'kitchen', 'appliance', 'bath', 'plant', 'stairs', 'electronics', 'lighting', 'office', 'kids', 'outdoor']) {
       expect(categories.has(category as never)).toBe(true);
     }
     expect(categories.has('custom')).toBe(false);
