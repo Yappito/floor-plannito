@@ -184,8 +184,10 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     },
     settings: {
       displayUnit,
-      grid: { enabled: true, spacing: 1, subdivisions: 5 },
+      displayPrecision: { metricDecimals: 2, imperialDenominator: 16 },
+      grid: { enabled: true, spacing: 1, subdivisions: 5, rotation: 0, originX: 0, originY: 0, showAxes: false, axesLabels: true },
       snap: { enabled: true, grid: true, vertices: true, walls: true, tolerance: 0.12 },
+      plotPreview: false,
     },
     layers: [
       { id: layerId, levelId, name: 'Ground floor', elevation: 0, height: 2.7, visible: true, locked: false },

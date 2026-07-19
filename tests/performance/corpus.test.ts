@@ -23,9 +23,9 @@ const EXPECTED_COUNTS = {
 } as const;
 
 const EXPECTED_JSON = {
-  small: { bytes: 31_847, crc32: 'a9fe81f4' },
-  large: { bytes: 2_613_318, crc32: '0e70efed' },
-  pro: { bytes: 5_233_381, crc32: '3ab3b86a' },
+  small: { bytes: 32_004, crc32: 'f902a79b' },
+  large: { bytes: 2_613_475, crc32: '25469dae' },
+  pro: { bytes: 5_233_538, crc32: '5d3368f1' },
 } as const;
 
 const fixtures = new Map<PerformanceFixtureName, PerformanceFixture>();

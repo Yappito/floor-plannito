@@ -40,6 +40,12 @@ interface SnapOptions {
   snapV2?: boolean;
   /** Maintained spatial index. When present, vertex and wall queries iterate only the cells overlapping the tolerance box. */
   index?: SpatialIndex;
+  /** Grid rotation in radians (for rotated grid support). */
+  gridRotation?: number;
+  /** Grid origin X coordinate. */
+  gridOriginX?: number;
+  /** Grid origin Y coordinate. */
+  gridOriginY?: number;
 }
 
 export function constrainOrthogonal(start: Vec2, point: Vec2): Vec2 {
@@ -278,12 +284,34 @@ export function snapPoint(options: SnapOptions): SnapResult {
     }
   }
 
-  // 8. Grid snap
+  // 8. Grid snap (with optional rotation and origin)
   if (options.grid !== false && options.gridSpacing > 0) {
-    const gridPoint: Vec2 = {
-      x: Math.round(point.x / options.gridSpacing) * options.gridSpacing,
-      y: Math.round(point.y / options.gridSpacing) * options.gridSpacing,
-    };
+    let gridPoint: Vec2;
+    const rot = options.gridRotation ?? 0;
+    const ox = options.gridOriginX ?? 0;
+    const oy = options.gridOriginY ?? 0;
+    if (rot === 0 && ox === 0 && oy === 0) {
+      gridPoint = {
+        x: Math.round(point.x / options.gridSpacing) * options.gridSpacing,
+        y: Math.round(point.y / options.gridSpacing) * options.gridSpacing,
+      };
+    } else {
+      // Translate to origin, rotate to grid alignment, snap, rotate back, translate back
+      const dx = point.x - ox;
+      const dy = point.y - oy;
+      const cosA = Math.cos(-rot);
+      const sinA = Math.sin(-rot);
+      const rx = dx * cosA - dy * sinA;
+      const ry = dx * sinA + dy * cosA;
+      const sx = Math.round(rx / options.gridSpacing) * options.gridSpacing;
+      const sy = Math.round(ry / options.gridSpacing) * options.gridSpacing;
+      const cosB = Math.cos(rot);
+      const sinB = Math.sin(rot);
+      gridPoint = {
+        x: sx * cosB - sy * sinB + ox,
+        y: sx * sinB + sy * cosB + oy,
+      };
+    }
     const gridDist = distance(point, gridPoint);
     if (gridDist <= tolerance) {
       candidates.push({ result: { point: gridPoint, kind: 'grid' }, priority: SNAP_PRIORITY.grid - gridDist });

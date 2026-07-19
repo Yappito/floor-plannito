@@ -215,4 +215,63 @@ describe('project V2 model', () => {
     }
     expect(categories.has('custom')).toBe(false);
   });
+
+  describe('P2.4 precision/rounding — displayPrecision defaults', () => {
+    it('has displayPrecision default to metricDecimals 2 and imperialDenominator 16', () => {
+      const document = createDefaultProject();
+      expect(document.settings.displayPrecision).toEqual({ metricDecimals: 2, imperialDenominator: 16 });
+    });
+
+    it('validates displayPrecision overrides', () => {
+      const document = createDefaultProject();
+      document.settings.displayPrecision = { metricDecimals: 3, imperialDenominator: 32 };
+      expect(validateProjectDocument(JSON.parse(JSON.stringify(document))).settings.displayPrecision).toEqual({ metricDecimals: 3, imperialDenominator: 32 });
+    });
+  });
+
+  describe('P2.4 rotatable grid — grid rotation and origin defaults', () => {
+    it('has grid.rotation, grid.originX, and grid.originY default to 0', () => {
+      const document = createDefaultProject();
+      expect(document.settings.grid.rotation).toBe(0);
+      expect(document.settings.grid.originX).toBe(0);
+      expect(document.settings.grid.originY).toBe(0);
+    });
+
+    it('validates grid rotation, originX, and originY overrides', () => {
+      const document = createDefaultProject();
+      document.settings.grid.rotation = 0.785398; // ~45°
+      document.settings.grid.originX = 5;
+      document.settings.grid.originY = -3;
+      const validated = validateProjectDocument(JSON.parse(JSON.stringify(document)));
+      expect(validated.settings.grid.rotation).toBeCloseTo(0.785398);
+      expect(validated.settings.grid.originX).toBe(5);
+      expect(validated.settings.grid.originY).toBe(-3);
+    });
+  });
+
+  describe('P2.4 structural axes — showAxes defaults', () => {
+    it('has grid.showAxes default to false', () => {
+      const document = createDefaultProject();
+      expect(document.settings.grid.showAxes).toBe(false);
+    });
+
+    it('validates showAxes override to true', () => {
+      const document = createDefaultProject();
+      document.settings.grid.showAxes = true;
+      expect(validateProjectDocument(JSON.parse(JSON.stringify(document))).settings.grid.showAxes).toBe(true);
+    });
+  });
+
+  describe('P2.4 plot preview — plotPreview defaults', () => {
+    it('has plotPreview default to false', () => {
+      const document = createDefaultProject();
+      expect(document.settings.plotPreview).toBe(false);
+    });
+
+    it('validates plotPreview override to true', () => {
+      const document = createDefaultProject();
+      document.settings.plotPreview = true;
+      expect(validateProjectDocument(JSON.parse(JSON.stringify(document))).settings.plotPreview).toBe(true);
+    });
+  });
 });

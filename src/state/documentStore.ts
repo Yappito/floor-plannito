@@ -29,9 +29,11 @@ export type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error' | 'conflict';
 
 type SettingsChanges = {
   displayUnit?: ProjectDocument['settings']['displayUnit'];
+  displayPrecision?: Partial<ProjectDocument['settings']['displayPrecision']>;
   grid?: Partial<ProjectDocument['settings']['grid']>;
   snap?: Partial<ProjectDocument['settings']['snap']>;
   proMode?: boolean;
+  plotPreview?: boolean;
 };
 
 type EntityChanges<Entity> = Entity extends unknown ? Partial<Omit<Entity, 'id'>> : never;
@@ -369,9 +371,11 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
     }, true),
     updateSettings: (changes) => get().execute('Update project settings', (draft) => {
       if (changes.displayUnit !== undefined) draft.settings.displayUnit = changes.displayUnit;
+      if (changes.displayPrecision !== undefined) Object.assign(draft.settings.displayPrecision, changes.displayPrecision);
       if (changes.grid) Object.assign(draft.settings.grid, changes.grid);
       if (changes.snap) Object.assign(draft.settings.snap, changes.snap);
       if (changes.proMode !== undefined) draft.settings.proMode = changes.proMode;
+      if (changes.plotPreview !== undefined) draft.settings.plotPreview = changes.plotPreview;
     }),
     reconcileRooms: () => get().execute('Reconcile rooms', (draft) => {
       draft.rooms = reconcileRooms(draft.rooms, draft);

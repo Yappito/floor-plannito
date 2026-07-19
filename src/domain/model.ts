@@ -142,13 +142,25 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
     settings: z
       .object({
         displayUnit: displayUnitSchema,
+        displayPrecision: z
+          .object({
+            metricDecimals: z.number().int().min(0).max(6).default(2),
+            imperialDenominator: z.number().int().min(2).max(128).default(16),
+          })
+          .strict()
+          .default({ metricDecimals: 2, imperialDenominator: 16 }),
         grid: z
-          .object({ enabled: z.boolean(), spacing: positive, subdivisions: z.number().int().min(1).max(20) })
+          .object({
+            enabled: z.boolean(), spacing: positive, subdivisions: z.number().int().min(1).max(20),
+            rotation: finite.default(0), originX: finite.default(0), originY: finite.default(0),
+            showAxes: z.boolean().default(false), axesLabels: z.boolean().default(true),
+          })
           .strict(),
         snap: z
           .object({ enabled: z.boolean(), grid: z.boolean(), vertices: z.boolean(), walls: z.boolean(), tolerance: positive })
           .strict(),
         proMode: z.boolean().optional(),
+        plotPreview: z.boolean().default(false),
       })
       .strict(),
     layers: z.array(

@@ -538,6 +538,18 @@ image.is-selected { filter: drop-shadow(0 0 4px #b95f43); }
   .shortcut-row__default { grid-column: 1; }
 }
 
+/* Plot preview mode (P2.4) · black line work for print-style output */
+.plan-svg.plot-preview .wall-line { stroke: #000; }
+.plan-svg.plot-preview .opening-line { stroke: #000; }
+.plan-svg.plot-preview .dimension line { stroke: #000; }
+.plan-svg.plot-preview .dimension circle { stroke: #000; }
+
+/* Structural grid axes overlay (P2.4) */
+.grid-axes { pointer-events: none; }
+.grid-axis-line { stroke: #aaa; stroke-width: 0.5; stroke-dasharray: 2 3; }
+.grid-axis-label { fill: #777; font-family: Georgia, serif; }
+.grid-origin { fill: #c05d3e; stroke: none; }
+
 /* Guide lines and guide points (P2.3 pro drafting) */
 .guide-line { stroke: #ff6b35; stroke-width: 1; stroke-dasharray: 6 3; pointer-events: stroke; cursor: pointer; }
 .guide-line.is-selected { stroke: #c15e3e; stroke-width: 1.5; }

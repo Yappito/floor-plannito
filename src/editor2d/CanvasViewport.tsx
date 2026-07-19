@@ -67,16 +67,26 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
     ctx.fillStyle = '#f3f2ed';
     ctx.fillRect(vbMinX - 1, vbMinY - 1, vbWidth + 2, vbHeight + 2);
 
-    // Grid.
+    // Grid (with optional rotation and origin).
     if (document.settings.grid.enabled) {
       const spacing = document.settings.grid.spacing;
       const minor = spacing / document.settings.grid.subdivisions;
+      const rot = document.settings.grid.rotation;
+      const ox = document.settings.grid.originX;
+      const oy = document.settings.grid.originY;
+      ctx.save();
+      if (rot !== 0 || ox !== 0 || oy !== 0) {
+        ctx.translate(ox, oy);
+        ctx.rotate(rot);
+        ctx.translate(-ox, -oy);
+      }
       ctx.lineWidth = 0.5 / scale;
       ctx.strokeStyle = '#d9d8d2';
       drawGridLines(ctx, vbMinX, vbMinY, vbWidth, vbHeight, minor);
       ctx.lineWidth = 0.8 / scale;
       ctx.strokeStyle = '#c3c5bd';
       drawGridLines(ctx, vbMinX, vbMinY, vbWidth, vbHeight, spacing);
+      ctx.restore();
     }
 
     // Layers: visible only; active full opacity, others 0.25.

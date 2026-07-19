@@ -111,8 +111,10 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     },
     settings: {
       displayUnit: 'metric',
-      grid: { enabled: true, spacing: .5, subdivisions: 5 },
+      displayPrecision: { metricDecimals: 2, imperialDenominator: 16 },
+      grid: { enabled: true, spacing: .5, subdivisions: 5, rotation: 0, originX: 0, originY: 0, showAxes: false, axesLabels: true },
       snap: { enabled: true, grid: true, vertices: true, walls: true, tolerance: .12 },
+      plotPreview: false,
     },
     layers: [{ id: layerId, levelId, name: 'Benchmark active layer', elevation: 0, height: 2.7, visible: true, locked: false }],
     vertices: [],

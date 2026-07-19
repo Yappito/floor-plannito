@@ -152,3 +152,76 @@ describe('snapping v2 — snapPoint v2 types', () => {
     expect(result.point.y).toBeCloseTo(0.3, 5);
   });
 });
+
+describe('P2.4 grid snap with rotation and origin', () => {
+  it('snaps to grid rotated by 45°', () => {
+    // With 45° rotation, grid point (√2/2, √2/2) ≈ (0.7071, 0.7071) is the first
+    // intersection on the diagonal. Test a point near it.
+    const result = snapPoint({
+      point: { x: 0.7, y: 0.7 },
+      gridSpacing: 1,
+      tolerance: 0.15,
+      vertices: [],
+      grid: true,
+      snapWalls: false,
+      gridRotation: Math.PI / 4,
+      gridOriginX: 0,
+      gridOriginY: 0,
+    });
+    expect(result.kind).toBe('grid');
+    expect(result.point.x).toBeCloseTo(Math.SQRT1_2, 4);
+    expect(result.point.y).toBeCloseTo(Math.SQRT1_2, 4);
+  });
+
+  it('snaps to grid with origin offset (no rotation)', () => {
+    // Origin at (2, 3), grid point (3, 4) is the nearest intersection
+    // Test a point near (3, 4)
+    const result = snapPoint({
+      point: { x: 2.9, y: 3.9 },
+      gridSpacing: 1,
+      tolerance: 0.15,
+      vertices: [],
+      grid: true,
+      snapWalls: false,
+      gridOriginX: 2,
+      gridOriginY: 3,
+    });
+    expect(result.kind).toBe('grid');
+    expect(result.point.x).toBe(3);
+    expect(result.point.y).toBe(4);
+  });
+
+  it('snaps to grid with both rotation and origin offset', () => {
+    // Origin at (1, 1), 45° rotation. Grid intersection at (1+√2/2, 1+√2/2) ≈ (1.7071, 1.7071)
+    const result = snapPoint({
+      point: { x: 1.7, y: 1.7 },
+      gridSpacing: 1,
+      tolerance: 0.15,
+      vertices: [],
+      grid: true,
+      snapWalls: false,
+      gridRotation: Math.PI / 4,
+      gridOriginX: 1,
+      gridOriginY: 1,
+    });
+    expect(result.kind).toBe('grid');
+    expect(result.point.x).toBeCloseTo(1 + Math.SQRT1_2, 4);
+    expect(result.point.y).toBeCloseTo(1 + Math.SQRT1_2, 4);
+  });
+
+  it('returns "none" when rotated grid snap is outside tolerance', () => {
+    // Point (0.5, 0.3) with 45° rotated grid has no grid intersection within tolerance 0.05
+    const result = snapPoint({
+      point: { x: 0.5, y: 0.3 },
+      gridSpacing: 1,
+      tolerance: 0.05,
+      vertices: [],
+      grid: true,
+      snapWalls: false,
+      gridRotation: Math.PI / 4,
+      gridOriginX: 0,
+      gridOriginY: 0,
+    });
+    expect(result.kind).toBe('none');
+  });
+});

@@ -565,4 +565,65 @@ describe('document command store', () => {
     store.getState().undo();
     expect(store.getState().document.walls).toHaveLength(0);
   });
+
+  describe('P2.4 updateSettings — displayPrecision, plotPreview, grid rotation/origin', () => {
+    it('updates displayPrecision with partial object preserving other fields', () => {
+      const store = createDocumentStore(createDefaultProject());
+      expect(store.getState().document.settings.displayPrecision).toEqual({ metricDecimals: 2, imperialDenominator: 16 });
+      store.getState().updateSettings({ displayPrecision: { metricDecimals: 3 } });
+      expect(store.getState().document.settings.displayPrecision).toEqual({ metricDecimals: 3, imperialDenominator: 16 });
+      store.getState().updateSettings({ displayPrecision: { imperialDenominator: 32 } });
+      expect(store.getState().document.settings.displayPrecision).toEqual({ metricDecimals: 3, imperialDenominator: 32 });
+    });
+
+    it('toggles plotPreview via updateSettings', () => {
+      const store = createDocumentStore(createDefaultProject());
+      expect(store.getState().document.settings.plotPreview).toBe(false);
+      store.getState().updateSettings({ plotPreview: true });
+      expect(store.getState().document.settings.plotPreview).toBe(true);
+      store.getState().updateSettings({ plotPreview: false });
+      expect(store.getState().document.settings.plotPreview).toBe(false);
+    });
+
+    it('updates grid rotation, originX, and originY via updateSettings', () => {
+      const store = createDocumentStore(createDefaultProject());
+      store.getState().updateSettings({ grid: { rotation: 1.5708, originX: 10, originY: -5 } });
+      expect(store.getState().document.settings.grid.rotation).toBe(1.5708);
+      expect(store.getState().document.settings.grid.originX).toBe(10);
+      expect(store.getState().document.settings.grid.originY).toBe(-5);
+    });
+
+    it('supports undo/redo for displayPrecision, grid rotation/origin, and plotPreview changes', () => {
+      const store = createDocumentStore(createDefaultProject());
+      const initial = structuredClone(store.getState().document.settings);
+
+      store.getState().updateSettings({
+        displayPrecision: { metricDecimals: 3, imperialDenominator: 32 },
+        grid: { rotation: 45, originX: 2, originY: 3 },
+        plotPreview: true,
+      });
+
+      const middle = store.getState().document.settings;
+      expect(middle.displayPrecision).toEqual({ metricDecimals: 3, imperialDenominator: 32 });
+      expect(middle.grid.rotation).toBe(45);
+      expect(middle.grid.originX).toBe(2);
+      expect(middle.grid.originY).toBe(3);
+      expect(middle.plotPreview).toBe(true);
+      expect(store.getState().undoStack).toHaveLength(1);
+
+      store.getState().undo();
+      const undone = store.getState().document.settings;
+      expect(undone.displayPrecision).toEqual(initial.displayPrecision);
+      expect(undone.grid.rotation).toBe(initial.grid.rotation);
+      expect(undone.grid.originX).toBe(initial.grid.originX);
+      expect(undone.grid.originY).toBe(initial.grid.originY);
+      expect(undone.plotPreview).toBe(initial.plotPreview);
+
+      store.getState().redo();
+      const redone = store.getState().document.settings;
+      expect(redone.displayPrecision).toEqual({ metricDecimals: 3, imperialDenominator: 32 });
+      expect(redone.grid.rotation).toBe(45);
+      expect(redone.plotPreview).toBe(true);
+    });
+  });
 });

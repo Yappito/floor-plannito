@@ -473,6 +473,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     snapWalls: document.settings.snap.enabled && document.settings.snap.walls,
     snapV2: true,
     index: spatialIndex,
+    gridRotation: document.settings.grid.rotation,
+    gridOriginX: document.settings.grid.originX,
+    gridOriginY: document.settings.grid.originY,
   }), [activeVertices, camera.zoom, document.settings, spatialIndex, wallSnapEntries]);
   const drawingMaxMetres = tool === 'rectangle-room' ? MAX_TYPED_RECTANGLE_DIAGONAL_METRES : MAX_TYPED_WALL_LENGTH_METRES;
   const drawingLengthStatus = useMemo(
@@ -1671,13 +1674,54 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         placementPreview={tool === 'item' && furnitureChoice && placementPoint ? { point: placementPoint, category: furnitureChoice.category, width: furnitureChoice.width, depth: furnitureChoice.depth } : null}
         displayUnit={document.settings.displayUnit}
       />}
-      <svg ref={svgRef} className={`plan-svg ${pan || spaceDown ? 'is-panning' : ''}`} viewBox={viewBox.join(' ')} preserveAspectRatio="none" aria-label="2D floor plan editor" role="application" onPointerDown={svgPointerDown} onPointerMove={svgPointerMove} onPointerUp={svgPointerUp} onPointerCancel={svgPointerCancel} onWheel={onWheel} onContextMenu={onSvgContextMenu} onKeyDown={onSvgKeyDown} onDoubleClick={() => { if (tool === 'wall') { setDraft(null); resetDrawingInput(); setTool('select'); } }}>
+      <svg ref={svgRef} className={`plan-svg ${pan || spaceDown ? 'is-panning' : ''}${document.settings.plotPreview ? ' plot-preview' : ''}`} viewBox={viewBox.join(' ')} preserveAspectRatio="none" aria-label="2D floor plan editor" role="application" onPointerDown={svgPointerDown} onPointerMove={svgPointerMove} onPointerUp={svgPointerUp} onPointerCancel={svgPointerCancel} onWheel={onWheel} onContextMenu={onSvgContextMenu} onKeyDown={onSvgKeyDown} onDoubleClick={() => { if (tool === 'wall') { setDraft(null); resetDrawingInput(); setTool('select'); } }}>
         {!useCanvasViewport && <defs>
-          <pattern id="minorGrid" width={gridMinor} height={gridMinor} patternUnits="userSpaceOnUse"><path d={`M ${gridMinor} 0 L 0 0 0 ${gridMinor}`} fill="none" stroke="#d9d8d2" strokeWidth={0.5 / camera.zoom} /></pattern>
-          <pattern id="majorGrid" width={document.settings.grid.spacing} height={document.settings.grid.spacing} patternUnits="userSpaceOnUse"><rect width={document.settings.grid.spacing} height={document.settings.grid.spacing} fill="url(#minorGrid)" /><path d={`M ${document.settings.grid.spacing} 0 L 0 0 0 ${document.settings.grid.spacing}`} fill="none" stroke="#c3c5bd" strokeWidth={0.8 / camera.zoom} /></pattern>
+          {(() => {
+            const rot = document.settings.grid.rotation;
+            const ox = document.settings.grid.originX;
+            const oy = document.settings.grid.originY;
+            const pt = rot !== 0 || ox !== 0 || oy !== 0
+              ? `translate(${ox},${oy}) rotate(${rot * 180 / Math.PI}) translate(${-ox},${-oy})`
+              : undefined;
+            return <>
+              <pattern id="minorGrid" width={gridMinor} height={gridMinor} patternUnits="userSpaceOnUse" patternTransform={pt}><path d={`M ${gridMinor} 0 L 0 0 0 ${gridMinor}`} fill="none" stroke="#d9d8d2" strokeWidth={0.5 / camera.zoom} /></pattern>
+              <pattern id="majorGrid" width={document.settings.grid.spacing} height={document.settings.grid.spacing} patternUnits="userSpaceOnUse" patternTransform={pt}><rect width={document.settings.grid.spacing} height={document.settings.grid.spacing} fill="url(#minorGrid)" /><path d={`M ${document.settings.grid.spacing} 0 L 0 0 0 ${document.settings.grid.spacing}`} fill="none" stroke="#c3c5bd" strokeWidth={0.8 / camera.zoom} /></pattern>
+            </>;
+          })()}
         </defs>}
         <g>
           {!useCanvasViewport && <rect x={-10000} y={-10000} width={20000} height={20000} fill={document.settings.grid.enabled ? 'url(#majorGrid)' : '#f3f2ed'} />}
+          {/* Structural axes overlay */}
+          {!useCanvasViewport && document.settings.grid.showAxes && (() => {
+            const spacing = document.settings.grid.spacing;
+            const ox = document.settings.grid.originX;
+            const oy = document.settings.grid.originY;
+            const rot = document.settings.grid.rotation;
+            const range = 60;
+            const colLetters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+            const lines: React.JSX.Element[] = [];
+            const labels: React.JSX.Element[] = [];
+            for (let i = -range; i <= range; i++) {
+              const x = ox + i * spacing;
+              lines.push(<line key={`av${i}`} className="grid-axis-line" x1={x} y1={oy - range * spacing} x2={x} y2={oy + range * spacing} />);
+              const numLabel = i === 0 ? '0' : String(i);
+              labels.push(<text key={`avn${i}`} className="grid-axis-label" x={x} y={oy - range * spacing - 0.25} textAnchor="middle" fontSize={0.16}>{numLabel}</text>);
+            }
+            for (let i = -range; i <= range; i++) {
+              if (i === 0) continue;
+              const y = oy + i * spacing;
+              lines.push(<line key={`ah${i}`} className="grid-axis-line" x1={ox - range * spacing} y1={y} x2={ox + range * spacing} y2={y} />);
+              const letterIndex = i > 0 ? (i - 1) % 26 : (26 - ((-i - 1) % 26)) % 26;
+              const col = colLetters[letterIndex];
+              labels.push(<text key={`ahn${i}`} className="grid-axis-label" x={ox - range * spacing - 0.25} y={y + 0.06} textAnchor="end" fontSize={0.16}>{col}</text>);
+            }
+            const g = <g key="axis-group" className="grid-axes" pointerEvents="none" aria-hidden="true"
+              transform={rot !== 0 ? `rotate(${rot * 180 / Math.PI} ${ox} ${oy})` : undefined}>
+              {lines}{labels}
+              <circle cx={ox} cy={oy} r={0.12} className="grid-origin" />
+            </g>;
+            return g;
+          })()}
           {document.layers.filter((layer) => layer.visible).map((layer) => <g key={layer.id} opacity={layer.id === activeLayerId ? 1 : 0.25} pointerEvents={layer.id === activeLayerId && !layer.locked ? 'auto' : 'none'}>
             {!useCanvasViewport && document.backgrounds.filter((background) => background.layerId === layer.id).map((background) => {
               const url = urls.get(background.assetId); const selectedBackgroundNow = selectedIds.includes(background.id); const dragging = drag?.ids.includes(background.id);
@@ -1776,7 +1820,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
          <div className="layers-list">{document.layers.map((layer) => <div key={layer.id} className={`inspector-layer ${layer.id === activeLayerId ? 'is-active' : ''}`}><button className="layer-name" onClick={() => setActiveLayer(layer.id)}><strong>{layer.name}</strong><small>{layer.elevation} m · {layer.height} m</small></button><button aria-label={`${layer.visible ? 'Hide' : 'Show'} ${layer.name}`} onClick={() => store.getState().updateLayer(layer.id, { visible: !layer.visible })}>{layer.visible ? '◉' : '○'}</button><button aria-label={`${layer.locked ? 'Unlock' : 'Lock'} ${layer.name}`} onClick={() => store.getState().updateLayer(layer.id, { locked: !layer.locked })}>{layer.locked ? '▣' : '▢'}</button></div>)}</div>
          <div className="layer-controls"><CommandButton commandId="layer.rename" /><CommandButton commandId="layer.delete" className="danger-link" /><PropertyField label="Elevation" value={activeLayer.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) { try { store.getState().updateLayer(activeLayer.id, { elevation: value }); } catch (error) { reportError(error); } } }} /><PropertyField label="Height" value={activeLayer.height} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0) { try { store.getState().updateLayer(activeLayer.id, { height: value }); } catch (error) { reportError(error); } } }} /></div>
        </section>
-        <section className="settings-section"><span className="eyebrow">Project</span><h2>Settings</h2><label className="property-field"><span>Units</span><select value={document.settings.displayUnit} onChange={(event) => store.getState().updateSettings({ displayUnit: event.target.value as ProjectDocument['settings']['displayUnit'] })}><option value="metric">Metric</option><option value="imperial">Imperial</option></select></label><label className="check-row"><input type="checkbox" checked={document.settings.grid.enabled} onChange={(event) => store.getState().updateSettings({ grid: { enabled: event.target.checked } })} /> Show grid</label><PropertyField label="Grid spacing" value={document.settings.grid.spacing} suffix="m" onCommit={(value) => { if (value > 0) store.getState().updateSettings({ grid: { spacing: value } }); }} /><label className="check-row"><input type="checkbox" checked={document.settings.snap.enabled} onChange={(event) => store.getState().updateSettings({ snap: { enabled: event.target.checked } })} /> Enable snapping</label></section>
+        <section className="settings-section"><span className="eyebrow">Project</span><h2>Settings</h2><label className="property-field"><span>Units</span><select value={document.settings.displayUnit} onChange={(event) => store.getState().updateSettings({ displayUnit: event.target.value as ProjectDocument['settings']['displayUnit'] })}><option value="metric">Metric</option><option value="imperial">Imperial</option></select></label><label className="check-row"><input type="checkbox" checked={document.settings.grid.enabled} onChange={(event) => store.getState().updateSettings({ grid: { enabled: event.target.checked } })} /> Show grid</label><PropertyField label="Grid spacing" value={document.settings.grid.spacing} suffix="m" onCommit={(value) => { if (value > 0) store.getState().updateSettings({ grid: { spacing: value } }); }} /><label className="check-row"><input type="checkbox" checked={document.settings.snap.enabled} onChange={(event) => store.getState().updateSettings({ snap: { enabled: event.target.checked } })} /> Enable snapping</label>{effectiveProMode && <><label className="property-field"><span>Precision (metric)</span><select value={document.settings.displayPrecision.metricDecimals} onChange={(event) => store.getState().updateSettings({ displayPrecision: { ...document.settings.displayPrecision, metricDecimals: Number(event.target.value) } })}><option value={0}>0 decimals</option><option value={1}>1 decimal</option><option value={2}>2 decimals</option><option value={3}>3 decimals</option><option value={4}>4 decimals</option><option value={5}>5 decimals</option><option value={6}>6 decimals</option></select></label><label className="property-field"><span>Precision (imperial)</span><select value={document.settings.displayPrecision.imperialDenominator} onChange={(event) => store.getState().updateSettings({ displayPrecision: { ...document.settings.displayPrecision, imperialDenominator: Number(event.target.value) } })}><option value={2}>1/2"</option><option value={4}>1/4"</option><option value={8}>1/8"</option><option value={16}>1/16"</option><option value={32}>1/32"</option><option value={64}>1/64"</option><option value={128}>1/128"</option></select></label><PropertyField label="Grid rotation" value={document.settings.grid.rotation * 180 / Math.PI} suffix="°" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateSettings({ grid: { rotation: value * Math.PI / 180 } }); }} /><PropertyField label="Grid origin X" value={document.settings.grid.originX} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateSettings({ grid: { originX: value } }); }} /><PropertyField label="Grid origin Y" value={document.settings.grid.originY} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateSettings({ grid: { originY: value } }); }} /><label className="check-row"><input type="checkbox" checked={document.settings.grid.showAxes} onChange={(event) => store.getState().updateSettings({ grid: { showAxes: event.target.checked } })} /> Show structural axes</label><label className="check-row"><input type="checkbox" checked={document.settings.plotPreview} onChange={(event) => store.getState().updateSettings({ plotPreview: event.target.checked })} /> Plot preview (line weights)</label></>}</section>
        <section className="history-section"><span className="eyebrow">Undo history</span><h2>History</h2><div className="history-list">{[...undoStack].reverse().map((item, index) => <button key={undoStack.length - 1 - index} className="history-item" onClick={() => { const count = undoStack.length - (undoStack.length - 1 - index); for (let i = 0; i < count; i++) store.getState().undo(); }}><small>#{undoStack.length - index}</small><span>{item.name}</span></button>)}</div><div className="history-controls"><CommandButton commandId="edit.undo" /><CommandButton commandId="edit.redo" /></div></section>
       {document.rooms.length > 0 && <section className="rooms-section"><span className="eyebrow">Areas</span><h2>Rooms</h2><div className="rooms-list">{activeRooms.map((room) => {
         const geo = roomGeometries.get(room.id);
