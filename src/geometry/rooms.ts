@@ -6,6 +6,8 @@ export interface DerivedRoom {
   layerId: string;
   wallIds: string[];
   points: Vec2[];
+  /** Stable identifier for matching against persisted Room entities (nullable for auto-derived-only). */
+  roomId?: string;
 }
 
 /**

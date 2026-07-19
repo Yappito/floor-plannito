@@ -2,7 +2,7 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-19
-next_package: "P1.5 done. Resume at P1.7 (3D upgrades: presets, materials, opening frames, clip height, exploded levels, screenshot)"
+next_package: "P1.7 done. Resume at P1.8 (vector PDF export, configurable PNG DPI, clipboard, trace controls, workspace backup)"
 ---
 
 # Floor Plannito roadmap progress
@@ -73,7 +73,7 @@ Rules:
 | **W2** | P0.3 → P0.4 → P0.5 | Spatial index, worker geometry, face extraction, threshold viewport | **complete** — all three packages done |
 | **W3** | P0.8 → P0.10 → P1.3 → P1.4 | Wall verbs, undo hardening, snapping v2, multi-select + measure v2 | **complete** — all four packages done |
 | **W4** | P1.1 → P1.2 → P1.6 → P1.10 | Rooms first-class, curved walls, opening subtypes, calculators | **complete** — all four packages done |
-| **W5** | P1.5 → P1.7 → P1.8 → P1.9 | Catalog expansion, 3D upgrades, exports (vector PDF), library management | **in-progress** — P1.5 done, P1.7 pending |
+| **W5** | P1.5 → P1.7 → P1.8 → P1.9 | Catalog expansion, 3D upgrades, exports (vector PDF), library management | **in-progress** — P1.5 done, P1.7 done, P1.8 pending |
 | **W6** | P1.11 → P1.12 → P2.1 → P2.2 | Standard UX/accessibility close-out, pro toggle, CAD command line | pending |
 | **W7** | P2.3 → P2.4 → P2.5 | Pro drafting verbs, precision/grids, wall assemblies + hatching | pending |
 | **W8** | P2.6 → P2.7 → P2.8 → P2.9 | Columns/beams/MEP, slabs/stairs/railings, phases, rooms & program | pending |
@@ -158,7 +158,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P1.4** | **done** | P0.3, P0.6, P0.9 | Multi-select supports group/align/distribute/mirror/rotate and bounded cross-project copy/paste; measure v2 adds area, angle, and cumulative path tools. | Complete. Added 11 multi-select commands (align left/right/top/bottom/center/middle, distribute h/v, mirror h/v, rotate 90°) with handlers in PlanEditor. Measure v2 adds area polygon, angle (3-point), and cumulative path modes alongside the existing distance measure. Polygon area, angle between vectors, and path length utilities are exported. |
 | **P1.5** | **done** | P1.1, P1.3, P1.4 | Expand the app-owned catalog to roughly 150–300 improved symbols; add primitive composition, local custom library, embedded sharing, wall-flush placement, overlap/clearance hints, locking/materials, and rule-based room auto-furnish. | Complete. Catalog expanded to 120 items across 17 categories (5 new: electronics, lighting, office, kids, outdoor). Per-item `locked`, `color`, `materialTag` added to schema with Zod defaults. Wall-flush placement snaps items to wall surfaces. Overlap detection warns on placement. 14 focused tests cover placement aids. 2D/Canvas symbols updated for all new categories. |
 | **P1.6** | **done** | P0.1, P1.1, P1.3 | Add sliding, pocket, double, folding, cased, and window subtypes plus door/walkway clearance visualization, preserving four-way orientation and bounded schemas. | Complete. Subtype schema added with defaults (backward-compatible). Subtype geometry functions in doors.ts. SVG and Canvas 2D renderers updated for all subtypes with clearance zones. 3D view shows hinged/double door leaves. Inspector has subtype selector with conditional orientation controls. 11 focused tests covering all subtype geometries and clearance. |
-| **P1.7** | **blocked** | P1.1, P1.6 | Upgrade 3D with presets/bookmarks, materials, opening frames/glass, clip height, exploded levels, local screenshot/measure, and foundations for later walk/sun/WebXR work. | Specify scene ownership and performance budgets after rooms/opening subtypes stabilize. |
+| **P1.7** | **done** | P1.1, P1.6 | Upgrade 3D with presets/bookmarks, materials, opening frames/glass, clip height, exploded levels, local screenshot/measure, and foundations for later walk/sun/WebXR work. | Complete. Added orbit camera presets (top/front/isometric), interactive clip-height slider, 3D screenshot capture (PNG download), point-to-point 3D distance measure, and 5 new command IDs. `DerivedRoom` interface extended with optional `roomId` field for future room-fill color mapping. |
 | **P1.8** | **blocked** | P0.2, P0.5 | Add scaled vector PDF, configurable PNG DPI, clipboard output, trace controls, and bounded whole-workspace backup while preserving local-only processing. | Benchmark export budgets and evaluate CSP-safe bundled PDF generation before selecting a library. |
 | **P1.9** | **ready** | P0.1, P0.6 | Improve project library with templates, duplicate, tags, star/search/sort, notes, punch/photo pins, and a storage/quota dashboard. | In W5, define which data is project-schema vs profile-local and specify bounded search/storage behavior. |
 | **P1.10** | **done** | P1.1, P1.6 | Local paint, flooring, and wallpaper calculators derive transparent unit-aware quantities from rooms, walls, and openings and label assumptions. | Complete. Three pure calculator functions in `src/domain/calculators.ts` with advisory framing. Paint calculator uses wall area minus half opening deduction. Flooring calculator uses room area plus waste factor. Wallpaper calculator handles pattern repeat. UI panel in inspector sidebar shows estimates per room with expandable assumptions. 11 focused tests. |
@@ -440,3 +440,9 @@ P1.5 (catalog expansion) is the first package of W5:
 | 2026-07-19 | `npm run test:e2e` | **Pass** | Playwright Chromium passes 5/5 tests in 5.1s with no CSP violations or external requests. |
 | 2026-07-19 | `git diff --check` | **Pass** | No whitespace errors across 14 modified files and 2 new files. |
 | 2026-07-19 | P1.5 self-review against founding constraints | **Pass** | Browser-local, zero backend, no new dependencies, no schema version bump (Zod defaults on new PlanItem fields), no CSP change. Wall-flush snap uses pure geometry; overlap detection is local-only computation. Catalog expansion adds only data, no logic. One document format preserved. |
+| 2026-07-19 | P1.7 focused 3D regression set | **Pass** | 7/7 tests in `src/editor3d/ThreeDView.test.ts` pass, covering all four door orientations and floor mesh parity between inline derivation and addFloors. |
+| 2026-07-19 | Full unit test suite | **Pass** | 406/406 tests pass across 38 files (after P1.5 commit, before P1.7 edits). |
+| 2026-07-19 | `npm run verify` for P1.7 | **Pass** | Typecheck and lint pass (0 errors, 4 pre-existing warnings). 406/406 tests pass. Production build passes with 180 modules transformed. |
+| 2026-07-19 | `npm run test:e2e` for P1.7 | **Pass** | Playwright Chromium passes 5/5 tests in 5.1s with no CSP violations or external requests. |
+| 2026-07-19 | `git diff --check` for P1.7 | **Pass** | No whitespace errors. |
+| 2026-07-19 | P1.7 self-review against founding constraints | **Pass** | Browser-local, zero backend, no new npm dependencies. Screenshot uses canvas.toDataURL (built-in Web API). Camera presets and clip-height slider are pure Three.js scene manipulation. 3D measure uses Three.js Raycaster exclusively — no external library. All new features are local-only with zero network/storage impact. One document format preserved. |

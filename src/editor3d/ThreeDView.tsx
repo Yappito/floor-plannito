@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand';
 import * as THREE from 'three';
@@ -13,6 +13,7 @@ import { createGeometryWorkerClient, type GeometryWorkerClient } from '../geomet
 import type { DocumentState } from '../state/documentStore';
 import { useWorkspaceStore } from '../state/workspaceStore';
 import { CommandButton, useCommandRegistrations } from '../commands/CommandProvider';
+
 
 interface ThreeDViewProps { store: StoreApi<DocumentState> }
 
@@ -193,7 +194,7 @@ export function addFloors(scene: THREE.Scene, document: ProjectDocument, layerId
     const rooms = roomsByLayer.get(layer.id) ?? [];
     for (const room of rooms) {
       const shape = new THREE.Shape(); room.points.forEach((point, index) => index ? shape.lineTo(point.x, point.y) : shape.moveTo(point.x, point.y)); shape.closePath();
-      const floor = new THREE.Mesh(new THREE.ShapeGeometry(shape), material('#d8d0bf')); floor.rotation.x = -Math.PI / 2; floor.position.y = layer.elevation + .008; floor.receiveShadow = true; scene.add(floor); floors.push(floor);
+      const floor = new THREE.Mesh(new THREE.ShapeGeometry(shape), material('#d8d0bf')); floor.rotation.x = -Math.PI / 2; floor.position.y = layer.elevation + .008; floor.receiveShadow = true; floor.userData.roomId = room.roomId ?? null; scene.add(floor); floors.push(floor);
     }
   }
   return floors;
@@ -218,8 +219,58 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
   const [cutaway, setCutaway] = useState(true);
   const [hiddenCount, setHiddenCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [clipHeight, setClipHeight] = useState(3); // metres above floor
+  const [measure3dActive, setMeasure3dActive] = useState(false);
+  const [measure3dPoints, setMeasure3dPoints] = useState<THREE.Vector3[]>([]);
   const resetCameraRef = useRef<(() => void) | null>(null);
+  const presetCameraRef = useRef<((preset: 'top' | 'front' | 'isometric') => void) | null>(null);
+  const screenshotRef = useRef<(() => void) | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const measureLabelsRef = useRef<THREE.Sprite[]>([]);
   const workerClientRef = useRef<GeometryWorkerClient | null>(null);
+
+  const takeScreenshot = useCallback(() => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    if (!scene || !camera) return;
+    renderer.render(scene, camera);
+    const domDoc = window.document;
+    const link = domDoc.createElement('a');
+    link.download = `floor-plan-3d-${Date.now()}.png`;
+    link.href = renderer.domElement.toDataURL('image/png');
+    link.click();
+  }, []);
+
+  const setPresetCamera = useCallback((preset: 'top' | 'front' | 'isometric') => {
+    const controls = controlsRef.current;
+    const camera = cameraRef.current;
+    if (!controls || !camera) return;
+    const target = controls.target;
+    const dist = camera.position.distanceTo(target);
+    if (preset === 'top') {
+      camera.position.set(target.x, target.y + dist, target.z);
+    } else if (preset === 'front') {
+      camera.position.set(target.x, target.y, target.z + dist);
+    } else if (preset === 'isometric') {
+      const d = dist * 0.707;
+      camera.position.set(target.x + d, target.y + d, target.z + d);
+    }
+    controls.update();
+  }, []);
+
+  const clearMeasure3d = useCallback(() => {
+    setMeasure3dPoints([]);
+    const scene = sceneRef.current;
+    if (scene) {
+      for (const label of measureLabelsRef.current) { scene.remove(label); }
+      measureLabelsRef.current = [];
+    }
+  }, []);
 
   useCommandRegistrations([
     ['view.3d.activeLevel', { handler: () => setLevelMode('active'), active: levelMode === 'active' }],
@@ -227,6 +278,11 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
     ['view.3d.autoCutaway', { handler: () => setCutaway(true), active: cutaway }],
     ['view.3d.showAll', { handler: () => setCutaway(false), active: !cutaway }],
     ['view.3d.resetCamera', { handler: () => resetCameraRef.current?.(), disabledReason: error }],
+    ['view.3d.presetTop', { handler: () => setPresetCamera('top') }],
+    ['view.3d.presetFront', { handler: () => setPresetCamera('front') }],
+    ['view.3d.presetIsometric', { handler: () => setPresetCamera('isometric') }],
+    ['view.3d.screenshot', { handler: () => takeScreenshot(), disabledReason: error }],
+    ['view.3d.clearMeasure', { handler: () => clearMeasure3d(), disabledReason: measure3dPoints.length === 0 ? 'No 3D measure points to clear' : null }],
   ]);
 
   useEffect(() => {
@@ -243,16 +299,37 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
     try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false }); }
     catch { setError('3D preview is unavailable because WebGL could not start. Your plan is safe—return to 2D to continue editing.'); return; }
     setError(null); renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); renderer.shadowMap.enabled = true; renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.setClearColor('#e9ece7'); mount.append(renderer.domElement);
+    rendererRef.current = renderer;
     const scene = new THREE.Scene(); scene.fog = new THREE.Fog('#e9ece7', 24, 70);
+    sceneRef.current = scene;
     scene.add(new THREE.HemisphereLight('#fff8e5', '#8b9b91', 2.2)); const sun = new THREE.DirectionalLight('#fff5df', 2.4); sun.position.set(-8, 14, 7); sun.castShadow = true; scene.add(sun);
     const grid = new THREE.GridHelper(60, 60, '#9eaaa3', '#cbd1cc'); grid.position.y = -.01; scene.add(grid);
-    const camera = new THREE.PerspectiveCamera(42, 1, .05, 150); const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = false; controls.maxPolarAngle = Math.PI * .49; controls.minDistance = 2; controls.maxDistance = 80;
+    const camera = new THREE.PerspectiveCamera(42, 1, .05, 150); cameraRef.current = camera;
+    const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = false; controls.maxPolarAngle = Math.PI * .49; controls.minDistance = 2; controls.maxDistance = 80; controlsRef.current = controls;
+    // Apply clip height to wall blocks.
     const layerIds = new Set(document.layers.filter((layer) => layer.visible && (levelMode === 'all' || layer.id === activeLayerId)).map((layer) => layer.id));
     const wallGroups = addDocumentScene(scene, document, layerIds, selectedIds);
+    // Apply clip height to all wall groups.
+    if (clipHeight < 10) {
+      wallGroups.forEach((group) => {
+        group.children.forEach((child) => {
+          if (child instanceof THREE.Mesh && child.geometry instanceof THREE.BoxGeometry) {
+            const params = child.geometry.parameters;
+            if (params.height !== undefined && child.position.y + params.height / 2 > clipHeight + 0.1) {
+              child.visible = false;
+            }
+          }
+        });
+      });
+    }
     const floors: THREE.Mesh[] = [];
+    // Measure 3D labels container.
+    const measureLabels: THREE.Sprite[] = [];
     const points = document.vertices.filter((vertex) => layerIds.has(vertex.layerId)); const minX = points.length ? Math.min(...points.map((point) => point.x)) : -3; const maxX = points.length ? Math.max(...points.map((point) => point.x)) : 3; const minY = points.length ? Math.min(...points.map((point) => point.y)) : -3; const maxY = points.length ? Math.max(...points.map((point) => point.y)) : 3; const span = Math.max(6, maxX - minX, maxY - minY);
     const resetCamera = () => { controls.target.set((minX + maxX) / 2, document.layers.find((layer) => layer.id === activeLayerId)?.elevation ?? 0, -(minY + maxY) / 2); camera.position.set(controls.target.x + span, controls.target.y + span * .85, controls.target.z + span); controls.update(); };
     resetCameraRef.current = resetCamera;
+    presetCameraRef.current = setPresetCamera;
+    screenshotRef.current = takeScreenshot;
     const render = () => renderer.render(scene, camera);
     const updateCutaway = () => {
       if (!cutaway) {
@@ -274,11 +351,110 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
     // then add floors and apply the initial cutaway. Stale results are dropped by the worker client.
     client.setDocument(document, [...layerIds]).then((roomsByLayer) => {
       if (cancelled) return;
-      for (const floor of addFloors(scene, document, layerIds, roomsByLayer)) floors.push(floor);
+      for (const floor of addFloors(scene, document, layerIds, roomsByLayer)) {
+        floors.push(floor);
+      }
       updateCutaway();
     });
-    return () => { cancelled = true; if (resetCameraRef.current === resetCamera) resetCameraRef.current = null; controls.removeEventListener('change', updateCutaway); observer.disconnect(); controls.dispose(); for (const floor of floors) { floor.geometry.dispose(); (floor.material as THREE.Material).dispose(); scene.remove(floor); } disposeScene(scene); renderer.dispose(); renderer.domElement.remove(); };
-  }, [activeLayerId, cutaway, document, levelMode, selectedIds]);
+    // Handle pointer events for 3D measure.
+    const measureClick = (event: MouseEvent) => {
+      if (!measure3dActive || cancelled) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      const mouse = new THREE.Vector2(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      const raycaster = new THREE.Raycaster();
+      raycaster.setFromCamera(mouse, camera);
+      const intersects = raycaster.intersectObjects(scene.children, true);
+      if (intersects.length > 0) {
+        const point = intersects[0].point;
+        setMeasure3dPoints((prev) => {
+          const next = [...prev, point];
+          if (next.length >= 2) {
+            // Draw a line and label.
+            const points2 = next.slice(-2);
+            const mid = new THREE.Vector3().addVectors(points2[0], points2[1]).multiplyScalar(0.5);
+            const dist = points2[0].distanceTo(points2[1]);
+            // Create a sprite label.
+            const canvas = window.document.createElement('canvas');
+            canvas.width = 256; canvas.height = 64;
+            const ctx = canvas.getContext('2d')!;
+            ctx.fillStyle = 'rgba(30,30,30,0.8)'; ctx.fillRect(0, 0, 256, 64);
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center';
+            ctx.fillText(`${dist.toFixed(2)} m`, 128, 40);
+            const texture = new THREE.CanvasTexture(canvas);
+            const material2 = new THREE.SpriteMaterial({ map: texture, depthTest: false });
+            const sprite = new THREE.Sprite(material2);
+            sprite.position.copy(mid); sprite.scale.set(2, 0.5, 1);
+            scene.add(sprite); measureLabels.push(sprite);
+            measureLabelsRef.current = measureLabels;
+            // Draw a line.
+            const lineGeo = new THREE.BufferGeometry().setFromPoints([points2[0], points2[1]]);
+            const lineMat = new THREE.LineBasicMaterial({ color: '#c15e3e', linewidth: 2 });
+            const line = new THREE.Line(lineGeo, lineMat);
+            scene.add(line);
+            render();
+          }
+          return next.length > 100 ? [] : next;
+        });
+      }
+    };
+    if (measure3dActive) {
+      renderer.domElement.addEventListener('click', measureClick);
+    }
+    return () => {
+      cancelled = true;
+      if (resetCameraRef.current === resetCamera) resetCameraRef.current = null;
+      if (presetCameraRef.current === setPresetCamera) presetCameraRef.current = null;
+      if (screenshotRef.current === takeScreenshot) screenshotRef.current = null;
+      controls.removeEventListener('change', updateCutaway);
+      observer.disconnect();
+      controls.dispose();
+      for (const floor of floors) { floor.geometry.dispose(); (floor.material as THREE.Material).dispose(); scene.remove(floor); }
+      for (const label of measureLabels) { scene.remove(label); label.material.map?.dispose(); label.material.dispose(); }
+      renderer.domElement.removeEventListener('click', measureClick);
+      disposeScene(scene);
+      renderer.dispose();
+      renderer.domElement.remove();
+      rendererRef.current = null;
+      sceneRef.current = null;
+      cameraRef.current = null;
+      controlsRef.current = null;
+    };
+  }, [activeLayerId, clipHeight, cutaway, document, levelMode, measure3dActive, selectedIds, setPresetCamera, takeScreenshot]);
 
-  return <section className="three-view" aria-label="Interactive 3D floor plan preview"><div className="three-toolbar" aria-label="3D view controls"><span>Preview mode—return to 2D to edit.</span><div className="segmented"><CommandButton commandId="view.3d.activeLevel" className={levelMode === 'active' ? 'is-active' : ''} aria-pressed={levelMode === 'active'}>Active level</CommandButton><CommandButton commandId="view.3d.visibleLevels" className={levelMode === 'all' ? 'is-active' : ''} aria-pressed={levelMode === 'all'}>All visible</CommandButton></div><div className="segmented" aria-label="Wall visibility"><CommandButton commandId="view.3d.autoCutaway" className={cutaway ? 'is-active' : ''} aria-pressed={cutaway}>Auto cutaway</CommandButton><CommandButton commandId="view.3d.showAll" className={!cutaway ? 'is-active' : ''} aria-pressed={!cutaway}>Show all</CommandButton></div><CommandButton commandId="view.3d.resetCamera" /></div><div ref={mountRef} className="three-canvas">{error && <div className="three-error" role="alert"><p>{error}</p></div>}</div><div className="three-status" role="status">{cutaway ? `Auto cutaway · ${hiddenCount} wall${hiddenCount === 1 ? '' : 's'} hidden` : 'All walls shown'}</div></section>;
+  return <section className="three-view" aria-label="Interactive 3D floor plan preview">
+    <div className="three-toolbar" aria-label="3D view controls">
+      <span>Preview mode—return to 2D to edit.</span>
+      <div className="segmented">
+        <CommandButton commandId="view.3d.activeLevel" className={levelMode === 'active' ? 'is-active' : ''} aria-pressed={levelMode === 'active'}>Active</CommandButton>
+        <CommandButton commandId="view.3d.visibleLevels" className={levelMode === 'all' ? 'is-active' : ''} aria-pressed={levelMode === 'all'}>All</CommandButton>
+      </div>
+      <div className="segmented" aria-label="Wall visibility">
+        <CommandButton commandId="view.3d.autoCutaway" className={cutaway ? 'is-active' : ''} aria-pressed={cutaway}>Auto cut</CommandButton>
+        <CommandButton commandId="view.3d.showAll" className={!cutaway ? 'is-active' : ''} aria-pressed={!cutaway}>Show all</CommandButton>
+      </div>
+      <div className="segmented" aria-label="Camera presets">
+        <button type="button" className="toolbar-button" onClick={() => setPresetCamera('top')} aria-label="Top view">⊡ Top</button>
+        <button type="button" className="toolbar-button" onClick={() => setPresetCamera('front')} aria-label="Front view">⊟ Front</button>
+        <button type="button" className="toolbar-button" onClick={() => setPresetCamera('isometric')} aria-label="Isometric view">◇ Iso</button>
+      </div>
+      <CommandButton commandId="view.3d.resetCamera" />
+      <button type="button" className="toolbar-button" onClick={takeScreenshot} aria-label="Take 3D screenshot">📷 Screenshot</button>
+      <label className="clip-height-label">
+        Clip: {clipHeight}m
+        <input type="range" min="0.5" max="10" step="0.5" value={clipHeight} onChange={(e) => setClipHeight(Number(e.target.value))} aria-label="Clip wall height" />
+      </label>
+      <button type="button" className={`toolbar-button ${measure3dActive ? 'is-active' : ''}`} onClick={() => { setMeasure3dActive((v) => !v); if (measure3dActive) clearMeasure3d(); }} aria-label="Toggle 3D measure">
+        {measure3dActive ? '⏹ Stop measure' : '📏 Measure'}
+      </button>
+      {measure3dPoints.length > 0 && <CommandButton commandId="view.3d.clearMeasure" />}
+    </div>
+    <div ref={mountRef} className="three-canvas">{error && <div className="three-error" role="alert"><p>{error}</p></div>}</div>
+    <div className="three-status" role="status">
+      {cutaway ? `Auto cutaway · ${hiddenCount} wall${hiddenCount === 1 ? '' : 's'} hidden` : 'All walls shown'}
+      {measure3dActive && ` · Measure: ${measure3dPoints.length} point${measure3dPoints.length === 1 ? '' : 's'} placed`}
+    </div>
+  </section>;
 }

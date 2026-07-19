@@ -90,6 +90,11 @@ describe('command definitions', () => {
       'view.3d.autoCutaway': [],
       'view.3d.showAll': [],
       'view.3d.resetCamera': [],
+      'view.3d.presetTop': [],
+      'view.3d.presetFront': [],
+      'view.3d.presetIsometric': [],
+      'view.3d.screenshot': [],
+      'view.3d.clearMeasure': [],
     });
   });
 });
