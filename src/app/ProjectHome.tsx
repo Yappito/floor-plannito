@@ -13,6 +13,7 @@ import {
   type ProjectSummary,
 } from '../persistence/database';
 import { PrivacyNotice } from '../ui/PrivacyNotice';
+import { useFocusTrap } from '../ui/useFocusTrap';
 import { createProjectArchive, importProjectArchive } from '../portable/projectArchive';
 import { downloadBlob, sanitizeDownloadName } from '../exports/download';
 import { getStorageEstimate, requestPersistentStorage, type StorageEstimate } from '../persistence/storage';
@@ -48,6 +49,7 @@ export function ProjectHome({ db, displayName, displayUnit, showTour, onTourComp
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<'updatedAt' | 'name' | 'createdAt'>('updatedAt');
   const [showTemplates, setShowTemplates] = useState(false);
+  const templateDialogRef = useFocusTrap<HTMLDivElement>(showTemplates);
   const archiveInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
@@ -167,7 +169,7 @@ export function ProjectHome({ db, displayName, displayUnit, showTour, onTourComp
         <div className="hero-actions" data-tour="home-project-actions" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const file = event.dataTransfer.files[0]; if (file && !busy) void openFile(file); }}><button type="button" className="button button--primary button--new" onClick={() => create()} disabled={busy}><span aria-hidden="true">＋</span> New project</button><CommandButton commandId="project.new" className="button button--secondary">New from template…</CommandButton><CommandButton commandId="project.openArchive" className="button button--secondary">Open project file</CommandButton><input ref={archiveInputRef} type="file" hidden tabIndex={-1} aria-label="Choose a Floor Plannito project file" accept=".floorplannito,application/vnd.floor-plannito+zip" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) void openFile(file); event.currentTarget.value = ''; }} /></div>
       </section>
 
-      {showTemplates && <div className="dialog-backdrop" role="presentation"><div className="editor-dialog template-dialog" role="dialog" aria-modal="true" aria-labelledby="template-title">
+      {showTemplates && <div className="dialog-backdrop" role="presentation"><div ref={templateDialogRef} className="editor-dialog template-dialog" role="dialog" aria-modal="true" aria-labelledby="template-title">
         <div className="panel-heading"><h2 id="template-title">Choose a template</h2><button className="icon-button" onClick={() => setShowTemplates(false)} aria-label="Close template picker">×</button></div>
         <div className="template-grid">
           {PROJECT_TEMPLATES.map((template) => (

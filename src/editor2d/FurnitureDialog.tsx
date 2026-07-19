@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { ORIGINAL_CATALOG, type CatalogItem } from '../domain/catalog';
 import { validateCustomFurnitureInput } from '../domain/furniture';
 import type { CustomFurnitureDefinition, DisplayUnit, FurnitureCategory } from '../domain/model';
+import { useFocusTrap } from '../ui/useFocusTrap';
 
 interface FurnitureDialogProps {
   displayUnit: DisplayUnit;
@@ -11,6 +12,7 @@ interface FurnitureDialogProps {
 }
 
 export function FurnitureDialog({ displayUnit, onChoose, onCustom, onClose }: FurnitureDialogProps) {
+  const dialogRef = useFocusTrap<HTMLDivElement>(true);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');
   const [custom, setCustom] = useState({ name: '', category: 'custom' as FurnitureCategory, width: '', depth: '', height: '', color: '#668c78' });
@@ -23,7 +25,7 @@ export function FurnitureDialog({ displayUnit, onChoose, onCustom, onClose }: Fu
     catch (validationError) { setError(validationError instanceof Error ? validationError.message : 'Custom furniture is invalid.'); }
   };
 
-  return <div className="dialog-backdrop"><div className="editor-dialog furniture-dialog" role="dialog" aria-modal="true" aria-labelledby="furniture-title">
+  return <div className="dialog-backdrop"><div ref={dialogRef} className="editor-dialog furniture-dialog" role="dialog" aria-modal="true" aria-labelledby="furniture-title">
     <div className="panel-heading"><div><span className="eyebrow">Original primitives</span><h2 id="furniture-title">Choose furniture</h2></div><button className="icon-button" onClick={onClose} aria-label="Close furniture catalog">×</button></div>
     <div className="catalog-filters"><label>Search<input autoFocus type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search furniture" /></label><label>Category<select value={category} onChange={(event) => setCategory(event.target.value)}><option value="all">All categories</option>{categories.map((entry) => <option key={entry} value={entry}>{entry}</option>)}</select></label></div>
     <div className="catalog-grid">{matches.map((item) => <button key={item.id} onClick={() => onChoose(item)}><strong>{item.name}</strong><span>{item.category}</span><small>{item.width} × {item.depth} × {item.height} m</small></button>)}{!matches.length && <p>No catalog furniture matches.</p>}</div>

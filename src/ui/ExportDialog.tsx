@@ -4,6 +4,7 @@ import { downloadBlob, sanitizeDownloadName } from '../exports/download';
 import { generatePlanSvg, rasterizePlanSvg, copyPlanToClipboard } from '../exports/planExport';
 import { createProjectArchive } from '../portable/projectArchive';
 import { getAssetForProject, type FloorPlanDatabase } from '../persistence/database';
+import { useFocusTrap } from './useFocusTrap';
 
 interface ExportDialogProps {
   db: FloorPlanDatabase;
@@ -14,6 +15,7 @@ interface ExportDialogProps {
 }
 
 export function ExportDialog({ db, document, activeLayerId, flush, onClose }: ExportDialogProps) {
+  const dialogRef = useFocusTrap<HTMLFormElement>(true);
   const [format, setFormat] = useState<'project' | 'svg' | 'png'>('project');
   const [layerMode, setLayerMode] = useState<'active' | 'visible'>('active');
   const [includeBackground, setIncludeBackground] = useState(false);
@@ -72,7 +74,7 @@ export function ExportDialog({ db, document, activeLayerId, flush, onClose }: Ex
     } finally { setBusy(false); }
   };
 
-  return <div className="dialog-backdrop" role="presentation"><form className="editor-dialog export-dialog" role="dialog" aria-modal="true" aria-labelledby="export-title" onSubmit={(event) => { event.preventDefault(); void runExport(); }}>
+  return <div className="dialog-backdrop" role="presentation"><form ref={dialogRef} className="editor-dialog export-dialog" role="dialog" aria-modal="true" aria-labelledby="export-title" onSubmit={(event) => { event.preventDefault(); void runExport(); }}>
     <div className="eyebrow">Local output</div><h2 id="export-title">Export plan</h2>
     <fieldset><legend>Format</legend><label><input type="radio" checked={format === 'project'} onChange={() => setFormat('project')} /> Editable project backup</label><label><input type="radio" checked={format === 'svg'} onChange={() => setFormat('svg')} /> Clean SVG</label><label><input type="radio" checked={format === 'png'} onChange={() => setFormat('png')} /> PNG image</label></fieldset>
     {format !== 'project' && <><fieldset><legend>Layers</legend><label><input type="radio" checked={layerMode === 'active'} onChange={() => setLayerMode('active')} /> Active layer</label><label><input type="radio" checked={layerMode === 'visible'} onChange={() => setLayerMode('visible')} /> All visible layers</label></fieldset><label className="check-row"><input type="checkbox" checked={includeBackground} onChange={(event) => setIncludeBackground(event.target.checked)} /> Include local raster backgrounds</label></>}

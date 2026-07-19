@@ -7,6 +7,7 @@ import { normalizeLocalImage } from '../imports/image';
 import { renderLocalPdf, type RenderedPdfPage } from '../imports/pdf';
 import { deleteAsset, putAsset, type FloorPlanDatabase } from '../persistence/database';
 import type { DocumentState } from '../state/documentStore';
+import { useFocusTrap } from './useFocusTrap';
 
 interface ImportDialogProps {
   db: FloorPlanDatabase;
@@ -21,6 +22,7 @@ interface ImportedPage { backgroundId: string; layerId: string }
 interface ImportSuccess { kind: 'image' | 'pdf'; pageCount: number; firstPage: ImportedPage }
 
 export function ImportDialog({ db, store, activeLayerId, onActiveLayer, onCalibrate, onClose }: ImportDialogProps) {
+  const dialogRef = useFocusTrap<HTMLElement>(true);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('Choose a PDF floor plan or plan image to begin.');
   const [error, setError] = useState<string | null>(null);
@@ -111,7 +113,7 @@ export function ImportDialog({ db, store, activeLayerId, onActiveLayer, onCalibr
 
   return (
     <div className="dialog-backdrop" role="presentation">
-      <section className="editor-dialog" role="dialog" aria-modal="true" aria-labelledby="import-title">
+      <section ref={dialogRef} className="editor-dialog" role="dialog" aria-modal="true" aria-labelledby="import-title">
         <div className="eyebrow">Import a measured reference</div>
         <h2 id="import-title">Bring in an existing floor plan</h2>
         <p className="import-lead">Turn a PDF or image into a traceable plan background. Processing stays entirely in this browser.</p>

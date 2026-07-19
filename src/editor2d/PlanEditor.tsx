@@ -45,6 +45,7 @@ import { areWallsCollinear } from './topologyEditing';
 import { CommandButton, useCommand, useCommandRegistrations } from '../commands/CommandProvider';
 import type { CommandId } from '../commands/definitions';
 import { ContextMenu, type ContextMenuItem } from '../ui/ContextMenu';
+import { useFocusTrap } from '../ui/useFocusTrap';
 import { Minimap } from './Minimap';
 
 type Tool = ReturnType<typeof useWorkspaceStore.getState>['tool'];
@@ -312,6 +313,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const [calibrationDistance, setCalibrationDistance] = useState('');
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entityId: string } | null>(null);
   const [calibrationUnit, setCalibrationUnit] = useState(document.settings.displayUnit === 'metric' ? 'm' : 'ft');
+  const [pinchDistance, setPinchDistance] = useState<number | null>(null);
   const assets = useAssetUrls(db, document);
   const urls = assets.urls;
   const indexes = useMemo(() => indexProjectDocument(document), [document]);
@@ -841,8 +843,20 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const svgPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (rectangleRoomDraft && event.pointerId !== rectangleRoomDraft.pointerId) return;
     const point = worldPoint(event.clientX, event.clientY);
-    if (event.button === 1 || spaceDown) { event.preventDefault(); setPan({ client: { x: event.clientX, y: event.clientY }, camera }); event.currentTarget.setPointerCapture(event.pointerId); return; }
+    const isTouchPan = event.pointerType === 'touch' && tool === 'select' && selectedIds.length === 0 && !(event.target as Element)?.closest?.('[data-eid]');
+    if (event.button === 1 || spaceDown || isTouchPan) { event.preventDefault(); setPan({ client: { x: event.clientX, y: event.clientY }, camera }); event.currentTarget.setPointerCapture(event.pointerId); return; }
     if (event.button !== 0) return;
+    // Detect multi-touch for pinch-zoom
+    if (event.pointerType === 'touch' && 'targetTouches' in event.nativeEvent) {
+      const touches = (event.nativeEvent as { targetTouches: TouchList }).targetTouches;
+      if (touches.length >= 2 && pinchDistance === null) {
+        const touch1 = touches[0];
+        const touch2 = touches[1];
+        if (touch1 && touch2) {
+          setPinchDistance(Math.hypot(touch1.clientX - touch2.clientX, touch1.clientY - touch2.clientY));
+        }
+      }
+    }
     if (tool === 'select') { select([]); return; }
     if (tool === 'split') { return; }
     if (tool !== 'measure' && activeLayer.locked) { reportLockedLayer(); return; }
@@ -881,6 +895,22 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
 
   const svgPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (pan) { setCamera({ ...pan.camera, x: pan.camera.x + event.clientX - pan.client.x, y: pan.camera.y + event.clientY - pan.client.y }); return; }
+    // Pinch zoom for touch
+    if (pinchDistance !== null && event.pointerType === 'touch' && 'targetTouches' in event.nativeEvent) {
+      const touches = (event.nativeEvent as { targetTouches: TouchList }).targetTouches;
+      if (touches.length >= 2) {
+        const touch1 = touches[0];
+        const touch2 = touches[1];
+        const newDist = Math.hypot(touch1.clientX - touch2.clientX, touch1.clientY - touch2.clientY);
+        const scale = newDist / pinchDistance;
+        const midX = (touch1.clientX + touch2.clientX) / 2;
+        const midY = (touch1.clientY + touch2.clientY) / 2;
+        const rect = event.currentTarget.getBoundingClientRect();
+        setCamera((value) => zoomAroundClient(value, { x: midX, y: midY }, scale, { x: rect.left, y: rect.top }));
+        setPinchDistance(newDist);
+      }
+      return;
+    }
     const point = worldPoint(event.clientX, event.clientY);
     if (wallDrag) { setWallDrag({ ...wallDrag, currentPos: point }); return; }
     if (drag) { setDrag({ ...drag, current: point }); return; }
@@ -920,6 +950,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       commitRectangleRoom(finalDraft, resolution);
       return;
     }
+    setPinchDistance(null);
     setPan(null);
     finishWallDrag();
     finishDrag();
@@ -958,6 +989,26 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     }
   }, [select]);
 
+  const onSvgKeyDown = useCallback((event: React.KeyboardEvent<SVGSVGElement>) => {
+    const target = event.target as Element;
+    const eid = target.getAttribute?.('data-eid');
+    if (!eid) return;
+
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      // Select the entity (toggle if shift held, else select single)
+      select(event.shiftKey ? [...selectedIds, eid] : [eid]);
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault();
+      // Delete selected entity
+      select([eid]);
+      deleteSelection();
+    } else if (event.key === 'Tab') {
+      // Let Tab move naturally between focusable elements
+      // SVG elements with tabindex will be in tab order
+    }
+  }, [select, deleteSelection, selectedIds]);
+
   const selected = selectedIds.length === 1 ? selectedIds[0] : null;
   const selectedWall = document.walls.find((wall) => wall.id === selected);
   const selectedOpening = document.openings.find((opening) => opening.id === selected);
@@ -972,6 +1023,22 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const estimatedSvgElements = estimateSvgElementCount(document);
   const threshold = canvasViewportThresholdOverride ?? CANVAS_VIEWPORT_SVG_ELEMENT_THRESHOLD;
   const useCanvasViewport = estimatedSvgElements > threshold;
+
+  const labelDialogRef = useFocusTrap<HTMLFormElement>(labelPoint !== null);
+  const calibrationDialogRef = useFocusTrap<HTMLFormElement>(calibrationPoints.length === 2 && selectedBackground !== null);
+
+  // Make plan entities keyboard-focusable via a tabIndex on entity-hit elements
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const entityHits = svg.querySelectorAll<SVGElement>('[data-eid]');
+    for (const el of entityHits) {
+      if (!el.getAttribute('tabindex')) {
+        el.setAttribute('tabindex', '0');
+        el.setAttribute('role', 'button');
+      }
+    }
+  }, [document, camera, viewBox]);
 
   const updateSelectedWallEndpoint = (vertexId: string, axis: 'x' | 'y', value: number) => {
     if (!Number.isFinite(value)) return;
@@ -1302,7 +1369,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         placementPreview={tool === 'item' && furnitureChoice && placementPoint ? { point: placementPoint, category: furnitureChoice.category, width: furnitureChoice.width, depth: furnitureChoice.depth } : null}
         displayUnit={document.settings.displayUnit}
       />}
-      <svg ref={svgRef} className={`plan-svg ${pan || spaceDown ? 'is-panning' : ''}`} viewBox={viewBox.join(' ')} preserveAspectRatio="none" aria-label="2D floor plan editor" role="application" onPointerDown={svgPointerDown} onPointerMove={svgPointerMove} onPointerUp={svgPointerUp} onPointerCancel={svgPointerCancel} onWheel={onWheel} onContextMenu={onSvgContextMenu} onDoubleClick={() => { if (tool === 'wall') { setDraft(null); resetDrawingInput(); setTool('select'); } }}>
+      <svg ref={svgRef} className={`plan-svg ${pan || spaceDown ? 'is-panning' : ''}`} viewBox={viewBox.join(' ')} preserveAspectRatio="none" aria-label="2D floor plan editor" role="application" onPointerDown={svgPointerDown} onPointerMove={svgPointerMove} onPointerUp={svgPointerUp} onPointerCancel={svgPointerCancel} onWheel={onWheel} onContextMenu={onSvgContextMenu} onKeyDown={onSvgKeyDown} onDoubleClick={() => { if (tool === 'wall') { setDraft(null); resetDrawingInput(); setTool('select'); } }}>
         {!useCanvasViewport && <defs>
           <pattern id="minorGrid" width={gridMinor} height={gridMinor} patternUnits="userSpaceOnUse"><path d={`M ${gridMinor} 0 L 0 0 0 ${gridMinor}`} fill="none" stroke="#d9d8d2" strokeWidth={0.5 / camera.zoom} /></pattern>
           <pattern id="majorGrid" width={document.settings.grid.spacing} height={document.settings.grid.spacing} patternUnits="userSpaceOnUse"><rect width={document.settings.grid.spacing} height={document.settings.grid.spacing} fill="url(#minorGrid)" /><path d={`M ${document.settings.grid.spacing} 0 L 0 0 0 ${document.settings.grid.spacing}`} fill="none" stroke="#c3c5bd" strokeWidth={0.8 / camera.zoom} /></pattern>
@@ -1428,7 +1495,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     </aside>
     {importOpen && <ImportDialog db={db} store={store} activeLayerId={activeLayerId} onActiveLayer={setActiveLayer} onCalibrate={(backgroundId, layerId) => { setActiveLayer(layerId); select([backgroundId]); setTool('calibrate'); setCalibrationPoints([]); setMessage('Click two points with a known real-world distance'); setImportOpen(false); }} onClose={() => setImportOpen(false)} />}
     {furnitureOpen && <FurnitureDialog displayUnit={document.settings.displayUnit} onChoose={(item: CatalogItem) => { setFurnitureChoice({ category: item.category, catalogItemId: item.id, customItemId: null, width: item.width, depth: item.depth, height: item.height }); setFurnitureOpen(false); setTool('item'); setMessage(`Click the plan to place ${item.name}.`); }} onCustom={(definition: Omit<CustomFurnitureDefinition, 'id'>) => { const fullDefinition = { ...definition, id: createId() }; store.getState().execute('Create custom furniture', (draftDocument) => { draftDocument.customFurnitureDefinitions.push(fullDefinition); }); setFurnitureChoice({ category: definition.category, catalogItemId: null, customItemId: fullDefinition.id, width: definition.width, depth: definition.depth, height: definition.height }); setFurnitureOpen(false); setTool('item'); setMessage(`Click the plan to place ${definition.name}.`); }} onClose={() => { setFurnitureOpen(false); if (!furnitureChoice) setTool('select'); }} />}
-    {labelPoint && <div className="dialog-backdrop"><form className="editor-dialog editor-dialog--small" role="dialog" aria-modal="true" aria-labelledby="label-title" onSubmit={(event) => { event.preventDefault(); if (labelText.trim()) { try { store.getState().addAnnotation({ kind: 'label', value: { id: createId(), layerId: activeLayerId, text: labelText.trim(), position: labelPoint, rotation: 0, fontSize: 0.24 } }); setLabelPoint(null); setTool('select'); } catch (error) { reportError(error); } } }}><h2 id="label-title">Add label</h2><label>Label text<input autoFocus value={labelText} maxLength={500} onChange={(event) => setLabelText(event.target.value)} /></label><div className="dialog-actions"><button type="button" className="button button--secondary" onClick={() => setLabelPoint(null)}>Cancel</button><button className="button button--primary" disabled={!labelText.trim()}>Add label</button></div></form></div>}
-    {calibrationPoints.length === 2 && selectedBackground && <div className="dialog-backdrop"><form className="editor-dialog editor-dialog--small" role="dialog" aria-modal="true" aria-labelledby="calibration-title" onSubmit={(event) => { event.preventDefault(); if (!isEntityEditable(store.getState().document, selectedBackground.id)) { reportLockedLayer(); return; } const known = parseLength(`${calibrationDistance} ${calibrationUnit}`, calibrationUnit === 'm' ? 'metric' : 'imperial'); if (!known || known <= 0) { setMessage('Enter a positive known distance.'); return; } try { const result = calibrateBackground(selectedBackground, calibrationPoints[0], calibrationPoints[1], known); store.getState().updateBackground(selectedBackground.id, { ...result, calibrated: true }); setMessage(`Scale calibrated · line measures ${formatLength(known, document.settings.displayUnit)}.`); setCalibrationPoints([]); setTool('select'); } catch (error) { reportError(error); } }}><h2 id="calibration-title">Known distance</h2><p>The first point will remain fixed while the image scale is corrected.</p><label>Distance<div className="input-with-unit"><input autoFocus required inputMode="decimal" value={calibrationDistance} onChange={(event) => setCalibrationDistance(event.target.value)} /><select value={calibrationUnit} onChange={(event) => setCalibrationUnit(event.target.value)}><option value="m">metres</option><option value="cm">centimetres</option><option value="mm">millimetres</option><option value="ft">feet</option><option value="in">inches</option></select></div></label><div className="dialog-actions"><button type="button" className="button button--secondary" onClick={() => setCalibrationPoints([])}>Cancel</button><button className="button button--primary">Calibrate</button></div></form></div>}
+    {labelPoint && <div className="dialog-backdrop"><form ref={labelDialogRef} className="editor-dialog editor-dialog--small" role="dialog" aria-modal="true" aria-labelledby="label-title" onSubmit={(event) => { event.preventDefault(); if (labelText.trim()) { try { store.getState().addAnnotation({ kind: 'label', value: { id: createId(), layerId: activeLayerId, text: labelText.trim(), position: labelPoint, rotation: 0, fontSize: 0.24 } }); setLabelPoint(null); setTool('select'); } catch (error) { reportError(error); } } }}><h2 id="label-title">Add label</h2><label>Label text<input autoFocus value={labelText} maxLength={500} onChange={(event) => setLabelText(event.target.value)} /></label><div className="dialog-actions"><button type="button" className="button button--secondary" onClick={() => setLabelPoint(null)}>Cancel</button><button className="button button--primary" disabled={!labelText.trim()}>Add label</button></div></form></div>}
+    {calibrationPoints.length === 2 && selectedBackground && <div className="dialog-backdrop"><form ref={calibrationDialogRef} className="editor-dialog editor-dialog--small" role="dialog" aria-modal="true" aria-labelledby="calibration-title" onSubmit={(event) => { event.preventDefault(); if (!isEntityEditable(store.getState().document, selectedBackground.id)) { reportLockedLayer(); return; } const known = parseLength(`${calibrationDistance} ${calibrationUnit}`, calibrationUnit === 'm' ? 'metric' : 'imperial'); if (!known || known <= 0) { setMessage('Enter a positive known distance.'); return; } try { const result = calibrateBackground(selectedBackground, calibrationPoints[0], calibrationPoints[1], known); store.getState().updateBackground(selectedBackground.id, { ...result, calibrated: true }); setMessage(`Scale calibrated · line measures ${formatLength(known, document.settings.displayUnit)}.`); setCalibrationPoints([]); setTool('select'); } catch (error) { reportError(error); } }}><h2 id="calibration-title">Known distance</h2><p>The first point will remain fixed while the image scale is corrected.</p><label>Distance<div className="input-with-unit"><input autoFocus required inputMode="decimal" value={calibrationDistance} onChange={(event) => setCalibrationDistance(event.target.value)} /><select value={calibrationUnit} onChange={(event) => setCalibrationUnit(event.target.value)}><option value="m">metres</option><option value="cm">centimetres</option><option value="mm">millimetres</option><option value="ft">feet</option><option value="in">inches</option></select></div></label><div className="dialog-actions"><button type="button" className="button button--secondary" onClick={() => setCalibrationPoints([])}>Cancel</button><button className="button button--primary">Calibrate</button></div></form></div>}
   </div>;
 }

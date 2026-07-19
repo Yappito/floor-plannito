@@ -1,11 +1,13 @@
 import { useId, useState, type FormEvent } from 'react';
 import type { DisplayUnit } from '../domain/model';
+import { useFocusTrap } from './useFocusTrap';
 
 interface OnboardingDialogProps {
   onComplete: (profile: { displayName: string | null; displayUnit: DisplayUnit }) => Promise<void>;
 }
 
 export function OnboardingDialog({ onComplete }: OnboardingDialogProps) {
+  const dialogRef = useFocusTrap<HTMLElement>(true);
   const titleId = useId();
   const descriptionId = useId();
   const [name, setName] = useState('');
@@ -27,7 +29,7 @@ export function OnboardingDialog({ onComplete }: OnboardingDialogProps) {
 
   return (
     <div className="dialog-backdrop">
-      <section className="onboarding" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId}>
+      <section ref={dialogRef} className="onboarding" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId}>
         <div className="eyebrow">Welcome to your drafting room</div>
         <h1 id={titleId}>Set up a local profile</h1>
         <p id={descriptionId} className="onboarding__lead">
