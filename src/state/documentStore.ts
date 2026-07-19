@@ -2,6 +2,8 @@ import { applyPatches, enablePatches, produceWithPatches, type Draft, type Patch
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type {
   Background,
+  Beam,
+  Column,
   Dimension,
   GuideLine,
   GuidePoint,
@@ -12,6 +14,7 @@ import type {
   ProjectDocument,
   Vertex,
   Wall,
+  WiringPolyline,
 } from '../domain/model';
 import { MAX_PROJECT_ENTITIES, PROJECT_COLLECTION_LIMITS, validateProjectDocument } from '../domain/model';
 import { assertLockedLayerEntitiesUnchanged } from '../domain/entityEditability';
@@ -92,6 +95,15 @@ export interface DocumentState {
   updateGuidePoint: (id: string, changes: Partial<Omit<GuidePoint, 'id'>>) => void;
   deleteGuideLine: (id: string) => void;
   deleteGuidePoint: (id: string) => void;
+  addColumn: (column: Column) => void;
+  updateColumn: (id: string, changes: Record<string, unknown>) => void;
+  deleteColumn: (id: string) => void;
+  addBeam: (beam: Beam) => void;
+  updateBeam: (id: string, changes: Partial<Omit<Beam, 'id'>>) => void;
+  deleteBeam: (id: string) => void;
+  addWiringPolyline: (polyline: WiringPolyline) => void;
+  updateWiringPolyline: (id: string, changes: Partial<Omit<WiringPolyline, 'id'>>) => void;
+  deleteWiringPolyline: (id: string) => void;
   offsetWall: (wallId: string, distance: number) => void;
   trimWall: (wallToTrimId: string, cuttingWallId: string, trimEnd: 'start' | 'end') => void;
   extendWall: (wallToExtendId: string, targetWallId: string, extendEnd: 'start' | 'end') => void;
@@ -368,6 +380,9 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       draft.labels = draft.labels.filter((entry) => entry.layerId !== id);
       draft.dimensions = draft.dimensions.filter((entry) => entry.layerId !== id);
       draft.backgrounds = draft.backgrounds.filter((entry) => entry.layerId !== id);
+      draft.columns = draft.columns.filter((entry) => entry.layerId !== id);
+      draft.beams = draft.beams.filter((entry) => entry.layerId !== id);
+      draft.wiringPolylines = draft.wiringPolylines.filter((entry) => entry.layerId !== id);
     }, true),
     updateSettings: (changes) => get().execute('Update project settings', (draft) => {
       if (changes.displayUnit !== undefined) draft.settings.displayUnit = changes.displayUnit;
@@ -399,6 +414,36 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
     deleteGuidePoint: (id) => get().execute('Delete guide point', (draft) => {
       if (!draft.guidePoints.some((entry) => entry.id === id)) throw new Error(`Guide point not found: ${id}`);
       draft.guidePoints = draft.guidePoints.filter((entry) => entry.id !== id);
+    }),
+    addColumn: (column) => get().execute('Add column', (draft) => { draft.columns.push(column); }),
+    updateColumn: (id, changes) => get().execute('Update column', (draft) => {
+      const column = draft.columns.find((entry) => entry.id === id);
+      if (!column) throw new Error(`Column not found: ${id}`);
+      Object.assign(column, changes as Record<string, unknown>);
+    }),
+    deleteColumn: (id) => get().execute('Delete column', (draft) => {
+      if (!draft.columns.some((entry) => entry.id === id)) throw new Error(`Column not found: ${id}`);
+      draft.columns = draft.columns.filter((entry) => entry.id !== id);
+    }),
+    addBeam: (beam) => get().execute('Add beam', (draft) => { draft.beams.push(beam); }),
+    updateBeam: (id, changes) => get().execute('Update beam', (draft) => {
+      const beam = draft.beams.find((entry) => entry.id === id);
+      if (!beam) throw new Error(`Beam not found: ${id}`);
+      Object.assign(beam, changes);
+    }),
+    deleteBeam: (id) => get().execute('Delete beam', (draft) => {
+      if (!draft.beams.some((entry) => entry.id === id)) throw new Error(`Beam not found: ${id}`);
+      draft.beams = draft.beams.filter((entry) => entry.id !== id);
+    }),
+    addWiringPolyline: (polyline) => get().execute('Add wiring polyline', (draft) => { draft.wiringPolylines.push(polyline); }),
+    updateWiringPolyline: (id, changes) => get().execute('Update wiring polyline', (draft) => {
+      const polyline = draft.wiringPolylines.find((entry) => entry.id === id);
+      if (!polyline) throw new Error(`Wiring polyline not found: ${id}`);
+      Object.assign(polyline, changes);
+    }),
+    deleteWiringPolyline: (id) => get().execute('Delete wiring polyline', (draft) => {
+      if (!draft.wiringPolylines.some((entry) => entry.id === id)) throw new Error(`Wiring polyline not found: ${id}`);
+      draft.wiringPolylines = draft.wiringPolylines.filter((entry) => entry.id !== id);
     }),
     offsetWall: (wallId, distance) => {
       const current = get();

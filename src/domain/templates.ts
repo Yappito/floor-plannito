@@ -205,5 +205,8 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     wallTypes: [],
     guideLines: [],
     guidePoints: [],
+    columns: [],
+    beams: [],
+    wiringPolylines: [],
   };
 }

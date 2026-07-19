@@ -23,6 +23,9 @@ export const PROJECT_COLLECTION_LIMITS = {
   guideLines: 500,
   guidePoints: 500,
   wallTypes: 100,
+  columns: 500,
+  beams: 500,
+  wiringPolylines: 500,
 } as const;
 
 export const displayUnitSchema = z.enum(['metric', 'imperial']);
@@ -47,6 +50,9 @@ export const furnitureCategorySchema = z.enum([
   'kids',
   'outdoor',
   'custom',
+  'mep-electrical',
+  'mep-plumbing',
+  'mep-hvac',
 ]);
 
 export const assetMimeTypeSchema = z.enum(['image/png', 'image/jpeg', 'image/webp']);
@@ -136,6 +142,51 @@ export const guidePointSchema = z.object({
   x: finite,
   y: finite,
   locked: z.boolean(),
+}).strict();
+
+const columnShapeSchema = z.enum(['rectangular', 'circular']);
+
+const rectangularColumnSchema = z.object({
+  id,
+  layerId: id,
+  shape: z.literal('rectangular'),
+  x: finite,
+  y: finite,
+  rotation: finite,
+  width: positive,
+  depth: positive,
+  height: positive,
+}).strict();
+
+const circularColumnSchema = z.object({
+  id,
+  layerId: id,
+  shape: z.literal('circular'),
+  x: finite,
+  y: finite,
+  radius: positive,
+  height: positive,
+}).strict();
+
+const columnSchema = z.discriminatedUnion('shape', [rectangularColumnSchema, circularColumnSchema]);
+
+const beamSchema = z.object({
+  id,
+  layerId: id,
+  startX: finite,
+  startY: finite,
+  endX: finite,
+  endY: finite,
+  width: positive,
+  depth: positive,
+  elevation: finite,
+}).strict();
+
+const wiringPolylineSchema = z.object({
+  id,
+  layerId: id,
+  points: z.array(z.object({ x: finite, y: finite }).strict()).min(2).max(200),
+  routed: z.boolean().default(true),
 }).strict();
 
 function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema extends z.ZodType<z.infer<typeof projectOpeningV1Schema>>>(
@@ -276,12 +327,15 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
     wallTypes: z.array(wallTypeSchema).max(PROJECT_COLLECTION_LIMITS.wallTypes).default([]),
     guideLines: z.array(guideLineSchema).max(PROJECT_COLLECTION_LIMITS.guideLines).default([]),
     guidePoints: z.array(guidePointSchema).max(PROJECT_COLLECTION_LIMITS.guidePoints).default([]),
+    columns: z.array(columnSchema).max(PROJECT_COLLECTION_LIMITS.columns).default([]),
+    beams: z.array(beamSchema).max(PROJECT_COLLECTION_LIMITS.beams).default([]),
+    wiringPolylines: z.array(wiringPolylineSchema).max(PROJECT_COLLECTION_LIMITS.wiringPolylines).default([]),
   })
   .strict()
   .superRefine((document, context) => {
     const totalEntities = document.layers.length + document.vertices.length + document.walls.length + document.openings.length + document.items.length
       + document.customFurnitureDefinitions.length + document.labels.length + document.dimensions.length + document.backgrounds.length + document.assets.length + document.rooms.length
-      + document.guideLines.length + document.guidePoints.length + document.wallTypes.length;
+      + document.guideLines.length + document.guidePoints.length + document.wallTypes.length + document.columns.length + document.beams.length + document.wiringPolylines.length;
     if (totalEntities > MAX_PROJECT_ENTITIES) {
       context.addIssue({ code: 'custom', message: `Project exceeds the ${MAX_PROJECT_ENTITIES.toLocaleString('en-US')} total entity limit` });
       return;
@@ -301,6 +355,9 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       ['guide line', document.guideLines],
       ['guide point', document.guidePoints],
       ['wall type', document.wallTypes],
+      ['column', document.columns],
+      ['beam', document.beams],
+      ['wiring polyline', document.wiringPolylines],
     ] as const;
 
     const idOwners = new Map<string, string>();
@@ -319,7 +376,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
     const walls = new Map(document.walls.map((wall) => [wall.id, wall]));
     const assets = new Set(document.assets.map((asset) => asset.id));
     const customFurnitureDefinitions = new Set(document.customFurnitureDefinitions.map((definition) => definition.id));
-    const layerEntries = [document.vertices, document.walls, document.openings, document.items, document.labels, document.dimensions, document.backgrounds, document.rooms, document.guideLines, document.guidePoints];
+    const layerEntries = [document.vertices, document.walls, document.openings, document.items, document.labels, document.dimensions, document.backgrounds, document.rooms, document.guideLines, document.guidePoints, document.columns, document.beams, document.wiringPolylines];
 
     for (const entries of layerEntries) {
       for (const entry of entries) {
@@ -439,13 +496,21 @@ export type GuideLine = z.infer<typeof guideLineSchema>;
 export type GuidePoint = z.infer<typeof guidePointSchema>;
 export type WallType = z.infer<typeof wallTypeSchema>;
 export type WallTypeLayer = z.infer<typeof wallTypeLayerSchema>;
+export type ColumnShape = 'rectangular' | 'circular';
+export type Column = z.infer<typeof columnSchema>;
+export type RectangularColumn = z.infer<typeof rectangularColumnSchema>;
+export type CircularColumn = z.infer<typeof circularColumnSchema>;
+export type Beam = z.infer<typeof beamSchema>;
+export type WiringPolyline = z.infer<typeof wiringPolylineSchema>;
+export { columnShapeSchema, columnSchema, beamSchema, wiringPolylineSchema };
 
 export function assertProjectCollectionLimits(input: unknown): void {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Project document collections are invalid.');
   const candidate = input as Record<string, unknown>;
   // Collections added in schema v3 may be absent in v1/v2 documents before migration.
   // guideLines and guidePoints were added as optional (default []) collections in schema v2.
-  const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints', 'wallTypes']);
+  // columns, beams, and wiringPolylines were added as optional (default []) collections in schema v2.
+  const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints', 'wallTypes', 'columns', 'beams', 'wiringPolylines']);
   let totalEntities = 0;
   for (const [name, limit] of Object.entries(PROJECT_COLLECTION_LIMITS)) {
     const collection = candidate[name];

@@ -178,6 +178,43 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
       }
     }
     document.items.filter((item) => item.layerId === layer.id).forEach((item) => scene.add(furnitureObject(item, document, selected.has(item.id))));
+    // Columns
+    for (const column of document.columns.filter((c) => c.layerId === layer.id)) {
+      const material = new THREE.MeshStandardMaterial({
+        color: selectedIds.includes(column.id) ? '#c15e3e' : '#b8c4bc',
+        roughness: 0.7,
+      });
+      let mesh: THREE.Mesh;
+      if (column.shape === 'rectangular') {
+        mesh = new THREE.Mesh(new THREE.BoxGeometry(column.width, column.height, column.depth), material);
+        mesh.position.set(column.x, layer.elevation + column.height / 2, -column.y);
+        mesh.rotation.y = column.rotation;
+      } else {
+        mesh = new THREE.Mesh(new THREE.CylinderGeometry(column.radius, column.radius, column.height, 24), material);
+        mesh.position.set(column.x, layer.elevation + column.height / 2, -column.y);
+      }
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+    }
+    // Beams
+    for (const beam of document.beams.filter((b) => b.layerId === layer.id)) {
+      const dx = beam.endX - beam.startX;
+      const dy = beam.endY - beam.startY;
+      const length = Math.hypot(dx, dy);
+      if (length < 0.001) continue;
+      const angle = Math.atan2(dy, dx);
+      const material = new THREE.MeshStandardMaterial({
+        color: selectedIds.includes(beam.id) ? '#c15e3e' : '#8a9a90',
+        roughness: 0.6,
+      });
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(length, beam.depth, beam.width), material);
+      mesh.position.set((beam.startX + beam.endX) / 2, layer.elevation + beam.elevation + beam.depth / 2, -(beam.startY + beam.endY) / 2);
+      mesh.rotation.y = -angle;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+    }
   }
   return wallGroups;
 }

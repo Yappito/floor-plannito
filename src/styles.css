@@ -585,3 +585,55 @@ image.is-selected { filter: drop-shadow(0 0 4px #b95f43); }
   .inspector-layer { border-width: 2px; }
   .dialog-backdrop { background: rgb(10 15 12 / 85%); backdrop-filter: none; }
 }
+
+/* Beam structural lines (P2.6) */
+.beam-line {
+  stroke: #b8c4bc;
+  fill: none;
+  pointer-events: none;
+}
+.beam-overhead {
+  stroke: #6b7d73;
+  fill: none;
+  pointer-events: none;
+}
+.beam-line.is-selected,
+.beam-overhead.is-selected {
+  stroke: #c15e3e;
+}
+
+/* Wiring polylines (P2.6) */
+.wiring-polyline {
+  stroke: #a07050;
+  stroke-width: 0.06;
+  fill: none;
+  pointer-events: none;
+}
+.wiring-polyline.is-selected {
+  stroke: #c15e3e;
+}
+
+/* MEP furniture symbols (P2.6) — reduced opacity for MEP overlay */
+.mep-symbol { opacity: .65; }
+.mep-symbol > rect,
+.mep-symbol > circle,
+.mep-symbol > ellipse {
+  fill: #d6ded8;
+  stroke: #557064;
+  stroke-width: 1.4px;
+  vector-effect: non-scaling-stroke;
+}
+.mep-symbol line,
+.mep-symbol path {
+  fill: none;
+  stroke: #71887d;
+  stroke-width: 1.1px;
+  vector-effect: non-scaling-stroke;
+}
+.mep-symbol .symbol-heavy { stroke-width: 3px; }
+.plan-item.is-selected .mep-symbol > rect,
+.plan-item.is-selected .mep-symbol > circle,
+.plan-item.is-selected .mep-symbol > ellipse {
+  fill: #f1d8ce;
+  stroke: #b85237;
+}

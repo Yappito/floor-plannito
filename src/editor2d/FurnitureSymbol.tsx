@@ -21,6 +21,9 @@ export function FurnitureSymbol({ item, preview = false }: { item: Pick<PlanItem
       : category === 'office' ? <>{common}<rect x={-w * .2} y={-d * .35} width={w * .4} height={d * .2} rx={.02} /><rect x={-w * .35} y={d * .1} width={w * .7} height={d * .25} rx={.03} /></>
       : category === 'kids' ? <>{common}<rect x={-w * .25} y={-d * .3} width={w * .5} height={d * .2} rx={.03} /><circle cx={-w * .2} cy={d * .2} r={size(.06)} /><circle cx={w * .2} cy={d * .2} r={size(.06)} /></>
       : category === 'outdoor' ? <>{common}<path d={`M ${-w * .35} ${-d * .3} L 0 ${d * .3} L ${w * .35} ${-d * .3}`} fill="none" /></>
+      : category === 'mep-electrical' ? <><circle r={Math.min(w, d) * .35} className="symbol-mep" /><path d={`M ${-w * .25} 0 L ${w * .25} 0 M 0 ${-d * .25} L 0 ${d * .25}`} className="symbol-mep" strokeLinecap="round" /></>
+      : category === 'mep-plumbing' ? <><circle r={Math.min(w, d) * .35} className="symbol-mep" /><text x={0} y={0} fontSize={Math.min(w, d) * .45} textAnchor="middle" dominantBaseline="central" className="symbol-mep-text">P</text></>
+      : category === 'mep-hvac' ? <><polygon points={`0,${-Math.min(w, d) * .35} ${Math.min(w, d) * .35},0 0,${Math.min(w, d) * .35} ${-Math.min(w, d) * .35},0`} className="symbol-mep" /><text x={0} y={0} fontSize={Math.min(w, d) * .4} textAnchor="middle" dominantBaseline="central" className="symbol-mep-text">H</text></>
       : <>{common}</>}
   </g>;
 }

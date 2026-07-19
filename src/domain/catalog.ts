@@ -186,4 +186,42 @@ export const ORIGINAL_CATALOG: readonly CatalogItem[] = [
   { id: 'outdoor-lounger', name: 'Sun lounger', category: 'outdoor', primitive: 'box', width: 0.65, depth: 1.9, height: 0.35 },
   { id: 'outdoor-swing', name: 'Garden swing', category: 'outdoor', primitive: 'box', width: 1.5, depth: 0.8, height: 1.8 },
   { id: 'outdoor-shed', name: 'Garden shed', category: 'outdoor', primitive: 'box', width: 2.0, depth: 1.5, height: 2.0 },
+
+  // ── MEP Electrical ──
+  { id: 'mep-outlet-single', name: 'Single socket outlet', category: 'mep-electrical', primitive: 'circle', width: 0.08, depth: 0.08, height: 0.08 },
+  { id: 'mep-outlet-double', name: 'Double socket outlet', category: 'mep-electrical', primitive: 'box', width: 0.14, depth: 0.08, height: 0.08 },
+  { id: 'mep-outlet-switched', name: 'Switched socket', category: 'mep-electrical', primitive: 'box', width: 0.1, depth: 0.08, height: 0.08 },
+  { id: 'mep-switch-single', name: 'Single light switch', category: 'mep-electrical', primitive: 'box', width: 0.08, depth: 0.08, height: 0.08 },
+  { id: 'mep-switch-double', name: 'Double light switch', category: 'mep-electrical', primitive: 'box', width: 0.08, depth: 0.14, height: 0.08 },
+  { id: 'mep-switch-dimmer', name: 'Dimmer switch', category: 'mep-electrical', primitive: 'circle', width: 0.08, depth: 0.08, height: 0.08 },
+  { id: 'mep-light-ceiling', name: 'Ceiling light', category: 'mep-electrical', primitive: 'circle', width: 0.2, depth: 0.2, height: 0.1 },
+  { id: 'mep-light-recessed', name: 'Recessed downlight', category: 'mep-electrical', primitive: 'circle', width: 0.1, depth: 0.1, height: 0.05 },
+  { id: 'mep-light-wall', name: 'Wall light', category: 'mep-electrical', primitive: 'circle', width: 0.12, depth: 0.1, height: 0.15 },
+  { id: 'mep-light-emergency', name: 'Emergency light', category: 'mep-electrical', primitive: 'box', width: 0.25, depth: 0.1, height: 0.08 },
+  { id: 'mep-light-exit', name: 'Exit sign', category: 'mep-electrical', primitive: 'box', width: 0.3, depth: 0.08, height: 0.15 },
+  { id: 'mep-smoke-detector', name: 'Smoke detector', category: 'mep-electrical', primitive: 'circle', width: 0.12, depth: 0.12, height: 0.05 },
+  { id: 'mep-bell', name: 'Door bell', category: 'mep-electrical', primitive: 'box', width: 0.06, depth: 0.04, height: 0.08 },
+  { id: 'mep-intercom', name: 'Intercom', category: 'mep-electrical', primitive: 'box', width: 0.1, depth: 0.04, height: 0.15 },
+  { id: 'mep-camera', name: 'CCTV camera', category: 'mep-electrical', primitive: 'circle', width: 0.1, depth: 0.1, height: 0.12 },
+
+  // ── MEP Plumbing ──
+  { id: 'mep-radiator', name: 'Radiator', category: 'mep-plumbing', primitive: 'box', width: 0.6, depth: 0.08, height: 0.6 },
+  { id: 'mep-radiator-towel', name: 'Towel radiator', category: 'mep-plumbing', primitive: 'box', width: 0.5, depth: 0.08, height: 0.9 },
+  { id: 'mep-radiator-vertical', name: 'Vertical radiator', category: 'mep-plumbing', primitive: 'box', width: 0.08, depth: 0.06, height: 1.6 },
+  { id: 'mep-boiler', name: 'Boiler', category: 'mep-plumbing', primitive: 'box', width: 0.4, depth: 0.3, height: 0.7 },
+  { id: 'mep-water-heater', name: 'Water heater', category: 'mep-plumbing', primitive: 'cylinder', width: 0.5, depth: 0.5, height: 1.2 },
+  { id: 'mep-sink', name: 'Sink', category: 'mep-plumbing', primitive: 'box', width: 0.6, depth: 0.5, height: 0.15 },
+  { id: 'mep-urinal', name: 'Urinal', category: 'mep-plumbing', primitive: 'box', width: 0.35, depth: 0.3, height: 0.6 },
+  { id: 'mep-shower-head', name: 'Shower head', category: 'mep-plumbing', primitive: 'circle', width: 0.2, depth: 0.2, height: 0.05 },
+  { id: 'mep-drain', name: 'Floor drain', category: 'mep-plumbing', primitive: 'circle', width: 0.15, depth: 0.15, height: 0.02 },
+  { id: 'mep-hose-bib', name: 'Hose bib', category: 'mep-plumbing', primitive: 'circle', width: 0.05, depth: 0.05, height: 0.05 },
+
+  // ── MEP HVAC ──
+  { id: 'mep-supply-grille', name: 'Supply air grille', category: 'mep-hvac', primitive: 'box', width: 0.3, depth: 0.1, height: 0.02 },
+  { id: 'mep-return-grille', name: 'Return air grille', category: 'mep-hvac', primitive: 'box', width: 0.4, depth: 0.15, height: 0.02 },
+  { id: 'mep-diffuser', name: 'Ceiling diffuser', category: 'mep-hvac', primitive: 'circle', width: 0.25, depth: 0.25, height: 0.05 },
+  { id: 'mep-vav-box', name: 'VAV box', category: 'mep-hvac', primitive: 'box', width: 0.5, depth: 0.5, height: 0.3 },
+  { id: 'mep-fan-coil', name: 'Fan coil unit', category: 'mep-hvac', primitive: 'box', width: 0.6, depth: 0.4, height: 0.25 },
+  { id: 'mep-exhaust-fan', name: 'Exhaust fan', category: 'mep-hvac', primitive: 'circle', width: 0.3, depth: 0.3, height: 0.15 },
+  { id: 'mep-thermostat', name: 'Thermostat', category: 'mep-hvac', primitive: 'box', width: 0.08, depth: 0.03, height: 0.08 },
 ] as const;

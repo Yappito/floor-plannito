@@ -56,5 +56,8 @@ export function createDefaultProject(name = 'Untitled plan', displayUnit: Displa
     wallTypes: createDefaultWallTypes(),
     guideLines: [],
     guidePoints: [],
+    columns: [],
+    beams: [],
+    wiringPolylines: [],
   };
 }

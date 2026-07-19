@@ -142,6 +142,28 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
       points.push(dimension.start, dimension.end, start, end);
       points.push(...conservativeTextCorners({ text: label, position: labelPosition, rotation: 0, fontSize: .16, anchor: 'middle' }));
     }
+    /* Columns */
+    for (const column of document.columns.filter((entry) => entry.layerId === layer.id)) {
+      if (column.shape === 'rectangular') {
+        layerMarkup.push(`<rect class="column" x="${n(column.x - column.width / 2)}" y="${n(column.y - column.depth / 2)}" width="${n(column.width)}" height="${n(column.depth)}" transform="rotate(${n(column.rotation * 180 / Math.PI)} ${n(column.x)} ${n(column.y)})"/>`);
+      } else {
+        layerMarkup.push(`<circle class="column" cx="${n(column.x)}" cy="${n(column.y)}" r="${n(column.radius)}"/>`);
+      }
+      points.push({ x: column.x, y: column.y });
+    }
+    /* Beams */
+    for (const beam of document.beams.filter((entry) => entry.layerId === layer.id)) {
+      layerMarkup.push(`<line class="beam" x1="${n(beam.startX)}" y1="${n(beam.startY)}" x2="${n(beam.endX)}" y2="${n(beam.endY)}" stroke-width="${n(beam.width)}"/>`);
+      layerMarkup.push(`<line class="beam-overhead" x1="${n(beam.startX)}" y1="${n(beam.startY)}" x2="${n(beam.endX)}" y2="${n(beam.endY)}" stroke-width="${n(beam.width * 0.3)}" stroke-dasharray="0.1 0.1"/>`);
+      points.push({ x: beam.startX, y: beam.startY }, { x: beam.endX, y: beam.endY });
+    }
+    /* Wiring polylines */
+    for (const polyline of document.wiringPolylines.filter((entry) => entry.layerId === layer.id)) {
+      if (polyline.points.length < 2) continue;
+      const d = polyline.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${n(p.x)} ${n(p.y)}`).join(' ');
+      layerMarkup.push(`<path class="wiring" d="${d}" fill="none"/>`);
+      for (const p of polyline.points) points.push(p);
+    }
     markup.push(`<g class="layer" data-layer="${escapeXml(layer.id)}">${layerMarkup.join('')}</g>`);
   }
   if (!points.length) points.push({ x: -1, y: -1 }, { x: 1, y: 1 });
@@ -150,7 +172,7 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
   if (![minX, minY, maxX, maxY].every(Number.isFinite) || maxX - minX > MAX_EXPORT_EXTENT || maxY - minY > MAX_EXPORT_EXTENT) throw new Error('The plan bounds are too large to export safely.');
   const margin = Math.max(.25, Math.max(maxX - minX, maxY - minY) * .04); const viewBox: [number, number, number, number] = [minX - margin, minY - margin, Math.max(.5, maxX - minX + margin * 2), Math.max(.5, maxY - minY + margin * 2)];
   const width = Math.ceil(viewBox[2] * 100); const height = Math.ceil(viewBox[3] * 100);
-  const style = '.wall{stroke:#263d34;stroke-linecap:square}.opening{fill:none;stroke:#375449;stroke-width:.025}.door path{stroke-dasharray:.08 .05}.furniture rect,.furniture circle{fill:#e1e7e2;stroke:#557064;stroke-width:.02}.furniture line{stroke:#71887d;stroke-width:.018}.label{fill:#24312c;font-family:serif}.dimension{fill:none;stroke:#46715e;stroke-width:.015}.dimension text{fill:#345245;stroke:none;font-family:sans-serif;font-size:.16px;text-anchor:middle}';
+  const style = '.wall{stroke:#263d34;stroke-linecap:square}.opening{fill:none;stroke:#375449;stroke-width:.025}.door path{stroke-dasharray:.08 .05}.furniture rect,.furniture circle{fill:#e1e7e2;stroke:#557064;stroke-width:.02}.furniture line{stroke:#71887d;stroke-width:.018}.label{fill:#24312c;font-family:serif}.dimension{fill:none;stroke:#46715e;stroke-width:.015}.dimension text{fill:#345245;stroke:none;font-family:sans-serif;font-size:.16px;text-anchor:middle}.column{fill:#b8c4bc;stroke:#6b7d73;stroke-width:.02}.beam{stroke:#8a9a90;fill:none;stroke-linecap:square}.beam-overhead{stroke:#6b7d73;fill:none;stroke-dasharray:.1 .1}.wiring{stroke:#a07050;stroke-width:.04}';
   const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewBox.map(n).join(' ')}"><title>${escapeXml(document.metadata.name)}</title><style>${style}</style>${markup.join('')}</svg>`;
   return { svg, width, height, viewBox };
 }

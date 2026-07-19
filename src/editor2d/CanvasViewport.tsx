@@ -298,6 +298,76 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
         ctx.restore();
       }
 
+      // Columns.
+      for (const col of document.columns.filter((c) => c.layerId === layer.id)) {
+        const selected = selectedSet.has(col.id);
+        ctx.save();
+        ctx.translate(col.x, col.y);
+        if (col.shape === 'rectangular') {
+          ctx.rotate(col.rotation);
+          ctx.fillStyle = selected ? '#c15e3e' : '#b8c4bc';
+          ctx.strokeStyle = selected ? '#c15e3e' : '#6b7d73';
+          ctx.lineWidth = 1 / scale;
+          ctx.fillRect(-col.width / 2, -col.depth / 2, col.width, col.depth);
+          ctx.strokeRect(-col.width / 2, -col.depth / 2, col.width, col.depth);
+        } else {
+          ctx.fillStyle = selected ? '#c15e3e' : '#b8c4bc';
+          ctx.strokeStyle = selected ? '#c15e3e' : '#6b7d73';
+          ctx.lineWidth = 1 / scale;
+          ctx.beginPath();
+          ctx.arc(0, 0, col.radius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Beams (dashed overhead symbology).
+      for (const beam of document.beams.filter((b) => b.layerId === layer.id)) {
+        const selected = selectedSet.has(beam.id);
+        ctx.save();
+        ctx.strokeStyle = selected ? '#c15e3e' : '#6b7d73';
+        ctx.lineWidth = beam.width;
+        ctx.beginPath();
+        ctx.moveTo(beam.startX, beam.startY);
+        ctx.lineTo(beam.endX, beam.endY);
+        ctx.stroke();
+        // Overhead indicator: dashed center line.
+        ctx.strokeStyle = selected ? '#c15e3e' : '#999';
+        ctx.lineWidth = beam.width * 0.3;
+        ctx.setLineDash([0.15 / scale, 0.15 / scale]);
+        ctx.beginPath();
+        ctx.moveTo(beam.startX, beam.startY);
+        ctx.lineTo(beam.endX, beam.endY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      // Wiring polylines.
+      for (const polyline of document.wiringPolylines.filter((p) => p.layerId === layer.id)) {
+        if (polyline.points.length < 2) continue;
+        const selected = selectedSet.has(polyline.id);
+        ctx.save();
+        ctx.strokeStyle = selected ? '#c15e3e' : '#a07050';
+        ctx.lineWidth = 0.04 / scale;
+        ctx.setLineDash(polyline.routed ? [] : [0.05 / scale, 0.05 / scale]);
+        ctx.beginPath();
+        ctx.moveTo(polyline.points[0].x, polyline.points[0].y);
+        for (let i = 1; i < polyline.points.length; i++) {
+          ctx.lineTo(polyline.points[i].x, polyline.points[i].y);
+        }
+        ctx.stroke();
+        // Small dots at each vertex.
+        for (const p of polyline.points) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 0.03 / scale, 0, Math.PI * 2);
+          ctx.fillStyle = selected ? '#c15e3e' : '#a07050';
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
       // Labels.
       ctx.font = `${0.24}px Georgia, serif`;
       for (const label of document.labels.filter((l) => l.layerId === layer.id)) {
@@ -539,6 +609,52 @@ function drawFurnitureGlyph(ctx: CanvasRenderingContext2D, w: number, d: number,
     ctx.strokeRect(-w * .25, -d * .3, w * .5, d * .2);
     ctx.beginPath(); ctx.arc(-w * .2, d * .2, Math.min(w, d) * .06, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath(); ctx.arc(w * .2, d * .2, Math.min(w, d) * .06, 0, Math.PI * 2); ctx.stroke();
+  } else if (category === 'mep-electrical') {
+    // Circle with cross for electrical symbols.
+    ctx.strokeStyle = '#e05030';
+    ctx.lineWidth = 0.01 / scale;
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.min(w, d) * 0.35, 0, Math.PI * 2);
+    ctx.stroke();
+    // Cross.
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.25, 0);
+    ctx.lineTo(w * 0.25, 0);
+    ctx.moveTo(0, -d * 0.25);
+    ctx.lineTo(0, d * 0.25);
+    ctx.stroke();
+    return;
+  } else if (category === 'mep-plumbing') {
+    // "P" inside a circle for plumbing.
+    ctx.strokeStyle = '#3070e0';
+    ctx.lineWidth = 0.01 / scale;
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.min(w, d) * 0.35, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#3070e0';
+    ctx.font = `${Math.min(w, d) * 0.5 / scale}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('P', 0, 0);
+    return;
+  } else if (category === 'mep-hvac') {
+    // Diamond shape for HVAC.
+    ctx.strokeStyle = '#30a050';
+    ctx.lineWidth = 0.01 / scale;
+    const r = Math.min(w, d) * 0.35;
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.lineTo(r, 0);
+    ctx.lineTo(0, r);
+    ctx.lineTo(-r, 0);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fillStyle = '#30a050';
+    ctx.font = `${Math.min(w, d) * 0.4 / scale}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('H', 0, 0);
+    return;
   } else if (category === 'outdoor') {
     ctx.strokeStyle = lineStroke; ctx.lineWidth = 1.1 / scale;
     ctx.beginPath(); ctx.moveTo(-w * .35, -d * .3); ctx.lineTo(0, d * .3); ctx.lineTo(w * .35, -d * .3); ctx.stroke();

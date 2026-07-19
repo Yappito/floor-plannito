@@ -140,8 +140,8 @@ export function setCanvasViewportThresholdOverride(value: number | null): void {
  * label 1; each dimension 5; each background 1 image. Exported for tests.
  */
 // eslint-disable-next-line react-refresh/only-export-components -- exported for threshold tests.
-export function estimateSvgElementCount(document: Pick<ProjectDocument, 'walls' | 'openings' | 'items' | 'labels' | 'dimensions' | 'backgrounds'>): number {
-  return document.walls.length * 4 + document.openings.length * 3 + document.items.length * 2 + document.labels.length + document.dimensions.length * 5 + document.backgrounds.length;
+export function estimateSvgElementCount(document: Pick<ProjectDocument, 'walls' | 'openings' | 'items' | 'labels' | 'dimensions' | 'backgrounds' | 'columns' | 'beams' | 'wiringPolylines'>): number {
+  return document.walls.length * 4 + document.openings.length * 3 + document.items.length * 2 + document.labels.length + document.dimensions.length * 5 + document.backgrounds.length + document.columns.length * 2 + document.beams.length * 2 + document.wiringPolylines.length * 2;
 }
 
 function RailCommandButton({ commandId, icon, active, dataTour }: { commandId: CommandId; icon: string; active?: boolean; dataTour?: string }) {
@@ -190,7 +190,7 @@ function useAssetUrls(db: FloorPlanDatabase, document: ProjectDocument): { urls:
   return { urls, error };
 }
 
-function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | 'guide-line' | 'guide-point' | null {
+function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | 'guide-line' | 'guide-point' | 'column' | 'beam' | 'wiring-polyline' | null {
   if (document.rooms.some((entry) => entry.id === id)) return 'room';
   if (document.walls.some((entry) => entry.id === id)) return 'wall';
   if (document.openings.some((entry) => entry.id === id)) return 'opening';
@@ -200,6 +200,9 @@ function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' |
   if (document.backgrounds.some((entry) => entry.id === id)) return 'background';
   if (document.guideLines.some((entry) => entry.id === id)) return 'guide-line';
   if (document.guidePoints.some((entry) => entry.id === id)) return 'guide-point';
+  if (document.columns.some((entry) => entry.id === id)) return 'column';
+  if (document.beams.some((entry) => entry.id === id)) return 'beam';
+  if (document.wiringPolylines.some((entry) => entry.id === id)) return 'wiring-polyline';
   return null;
 }
 
@@ -691,6 +694,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.backgrounds = draftDocument.backgrounds.filter((background) => !selectedIdSet.has(background.id));
         draftDocument.guideLines = draftDocument.guideLines.filter((gl) => !selectedIdSet.has(gl.id));
         draftDocument.guidePoints = draftDocument.guidePoints.filter((gp) => !selectedIdSet.has(gp.id));
+        draftDocument.columns = draftDocument.columns.filter((col) => !selectedIdSet.has(col.id));
+        draftDocument.beams = draftDocument.beams.filter((beam) => !selectedIdSet.has(beam.id));
+        draftDocument.wiringPolylines = draftDocument.wiringPolylines.filter((polyline) => !selectedIdSet.has(polyline.id));
         const usedVertices = new Set(draftDocument.walls.flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
         const endpointCandidateSet = new Set(endpointCandidates);
         draftDocument.vertices = draftDocument.vertices.filter((vertex) => !endpointCandidateSet.has(vertex.id) || usedVertices.has(vertex.id));
@@ -710,6 +716,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.items.filter((item) => selectedIdSet.has(item.id)).forEach((item) => { item.transform.x += delta.x; item.transform.y += delta.y; });
         draftDocument.labels.filter((label) => selectedIdSet.has(label.id)).forEach((label) => { label.position.x += delta.x; label.position.y += delta.y; });
         draftDocument.backgrounds.filter((background) => selectedIdSet.has(background.id)).forEach((background) => { background.transform.x += delta.x; background.transform.y += delta.y; });
+        draftDocument.columns.filter((col) => selectedIdSet.has(col.id)).forEach((col) => { col.x += delta.x; col.y += delta.y; });
+        draftDocument.beams.filter((beam) => selectedIdSet.has(beam.id)).forEach((beam) => { beam.startX += delta.x; beam.startY += delta.y; beam.endX += delta.x; beam.endY += delta.y; });
+        draftDocument.wiringPolylines.filter((polyline) => selectedIdSet.has(polyline.id)).forEach((polyline) => { polyline.points.forEach((p) => { p.x += delta.x; p.y += delta.y; }); });
         draftDocument.dimensions.filter((dimension) => selectedIdSet.has(dimension.id)).forEach((dimension) => { dimension.start.x += delta.x; dimension.start.y += delta.y; dimension.end.x += delta.x; dimension.end.y += delta.y; });
         const vertexIds = new Set(draftDocument.walls.filter((wall) => selectedIdSet.has(wall.id)).flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
         draftDocument.vertices.filter((vertex) => vertexIds.has(vertex.id)).forEach((vertex) => { vertex.x += delta.x; vertex.y += delta.y; });
@@ -756,6 +765,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.labels.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), position: { x: entry.position.x + shift, y: entry.position.y + shift } }; draftDocument.labels.push(copy); newIds.push(copy.id); });
         draftDocument.dimensions.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), start: { x: entry.start.x + shift, y: entry.start.y + shift }, end: { x: entry.end.x + shift, y: entry.end.y + shift } }; draftDocument.dimensions.push(copy); newIds.push(copy.id); });
         draftDocument.backgrounds.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), transform: { ...entry.transform, x: entry.transform.x + shift, y: entry.transform.y + shift } }; draftDocument.backgrounds.push(copy); newIds.push(copy.id); });
+        draftDocument.columns.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), x: entry.x + shift, y: entry.y + shift }; draftDocument.columns.push(copy); newIds.push(copy.id); });
+        draftDocument.beams.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), startX: entry.startX + shift, startY: entry.startY + shift, endX: entry.endX + shift, endY: entry.endY + shift }; draftDocument.beams.push(copy); newIds.push(copy.id); });
+        draftDocument.wiringPolylines.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), points: entry.points.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.wiringPolylines.push(copy); newIds.push(copy.id); });
         const selectedWallIds = new Set(draftDocument.walls.filter((entry) => selectedIdSet.has(entry.id)).map((entry) => entry.id));
         for (const opening of [...draftDocument.openings].filter((entry) => selectedIdSet.has(entry.id) && !selectedWallIds.has(entry.wallId))) {
           const wall = wallsById.get(opening.wallId);
@@ -1818,6 +1830,56 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
             {useCanvasViewport && document.guidePoints.filter((gp) => gp.layerId === layer.id).map((gp) => (
               <rect key={gp.id} data-eid={gp.id} className="entity-hit" x={gp.x - 0.5} y={gp.y - 0.5} width={1} height={1} onPointerDown={(event) => entityPointerDown(gp.id, event)} />
             ))}
+            {/* Columns */}
+            {!useCanvasViewport && document.columns.filter((col) => col.layerId === layer.id).map((col) => {
+              const isSelected = selectedIds.includes(col.id);
+              const colEl = col.shape === 'rectangular'
+                ? <rect key={col.id} x={col.x - col.width / 2} y={col.y - col.depth / 2} width={col.width} height={col.depth} fill={isSelected ? '#c15e3e' : '#b8c4bc'} stroke={isSelected ? '#c15e3e' : '#6b7d73'} strokeWidth={1 / camera.zoom} rx={0.02} />
+                : <circle key={col.id} cx={col.x} cy={col.y} r={col.radius} fill={isSelected ? '#c15e3e' : '#b8c4bc'} stroke={isSelected ? '#c15e3e' : '#6b7d73'} strokeWidth={1 / camera.zoom} />;
+              return <g key={col.id} data-eid={col.id} className={isSelected ? 'is-selected' : ''} onPointerDown={(event) => entityPointerDown(col.id, event)}>
+                {colEl}
+                {isSelected && <circle className="entity-handle" cx={col.x} cy={col.y} r={6 / camera.zoom} />}
+              </g>;
+            })}
+            {useCanvasViewport && document.columns.filter((col) => col.layerId === layer.id).map((col) => {
+              const w = col.shape === 'rectangular' ? col.width : col.radius * 2;
+              const d = col.shape === 'rectangular' ? col.depth : col.radius * 2;
+              return <rect key={col.id} data-eid={col.id} className="entity-hit" x={col.x - w / 2} y={col.y - d / 2} width={w} height={d} onPointerDown={(event) => entityPointerDown(col.id, event)} />;
+            })}
+            {/* Beams (overhead symbology: dashed line) */}
+            {!useCanvasViewport && document.beams.filter((beam) => beam.layerId === layer.id).map((beam) => {
+              const isSelected = selectedIds.includes(beam.id);
+              return <g key={beam.id} data-eid={beam.id} className={isSelected ? 'is-selected' : ''} onPointerDown={(event) => entityPointerDown(beam.id, event)}>
+                <line className="beam-line" x1={beam.startX} y1={beam.startY} x2={beam.endX} y2={beam.endY} strokeWidth={beam.width} />
+                <line className="beam-overhead" x1={beam.startX} y1={beam.startY} x2={beam.endX} y2={beam.endY} strokeWidth={beam.width * 0.3} strokeDasharray={`${0.1 / camera.zoom} ${0.1 / camera.zoom}`} />
+                {isSelected && <>
+                  <circle className="entity-handle" cx={beam.startX} cy={beam.startY} r={6 / camera.zoom} onPointerDown={(event) => entityPointerDown(beam.id, event)} />
+                  <circle className="entity-handle" cx={beam.endX} cy={beam.endY} r={6 / camera.zoom} onPointerDown={(event) => entityPointerDown(beam.id, event)} />
+                </>}
+              </g>;
+            })}
+            {useCanvasViewport && document.beams.filter((beam) => beam.layerId === layer.id).map((beam) => (
+              <line key={beam.id} data-eid={beam.id} className="entity-hit" x1={beam.startX} y1={beam.startY} x2={beam.endX} y2={beam.endY} onPointerDown={(event) => entityPointerDown(beam.id, event)} />
+            ))}
+            {/* Wiring polylines */}
+            {!useCanvasViewport && document.wiringPolylines.filter((polyline) => polyline.layerId === layer.id).map((polyline) => {
+              const isSelected = selectedIds.includes(polyline.id);
+              const d = polyline.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+              return <g key={polyline.id} data-eid={polyline.id} className={isSelected ? 'is-selected' : ''} onPointerDown={(event) => entityPointerDown(polyline.id, event)}>
+                <path className="wiring-polyline" d={d} fill="none" />
+                {isSelected && polyline.points.map((p, i) => (
+                  <circle key={i} className="entity-handle" cx={p.x} cy={p.y} r={4 / camera.zoom} />
+                ))}
+              </g>;
+            })}
+            {useCanvasViewport && document.wiringPolylines.filter((polyline) => polyline.layerId === layer.id).map((polyline) => {
+              if (polyline.points.length < 2) return null;
+              const minX = Math.min(...polyline.points.map(p => p.x));
+              const minY = Math.min(...polyline.points.map(p => p.y));
+              const maxX = Math.max(...polyline.points.map(p => p.x));
+              const maxY = Math.max(...polyline.points.map(p => p.y));
+              return <rect key={polyline.id} data-eid={polyline.id} className="entity-hit" x={minX - 0.1} y={minY - 0.1} width={Math.max(0.2, maxX - minX + 0.2)} height={Math.max(0.2, maxY - minY + 0.2)} onPointerDown={(event) => entityPointerDown(polyline.id, event)} />;
+            })}
           </g>)}
           {/* Guide lines */}
           {!useCanvasViewport && document.guideLines.filter((gl) => gl.layerId === activeLayerId).map((gl) => {
@@ -1901,6 +1963,24 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         {selectedItem && <div className="property-grid"><strong>{furnitureName(selectedItem, document.customFurnitureDefinitions, ORIGINAL_CATALOG)}</strong><small>Type · {selectedItem.category}</small><PropertyField disabled={!selectedEditable} label="X" value={selectedItem.transform.x} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, x: value } }); }} /><PropertyField disabled={!selectedEditable} label="Y" value={selectedItem.transform.y} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, y: value } }); }} />{(['width', 'depth', 'height'] as const).map((key) => <LengthField key={key} disabled={!selectedEditable} label={key[0].toUpperCase() + key.slice(1)} value={selectedItem[key]} unit={document.settings.displayUnit} onCommit={(value) => { try { store.getState().updateItem(selectedItem.id, { [key]: value }); } catch (error) { reportError(error); } }} />)}<PropertyField disabled={!selectedEditable} label="Elevation" value={selectedItem.transform.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, elevation: value } }); }} /><PropertyField disabled={!selectedEditable} label="Rotation" value={selectedItem.transform.rotation * 180 / Math.PI} suffix="°" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, rotation: value * Math.PI / 180 } }); }} /><CommandButton commandId="selection.duplicate" className="button button--secondary" /></div>}
         {selectedLabel && <div className="property-grid"><strong>Label</strong><label className="property-field"><span>Text</span><input disabled={!selectedEditable} defaultValue={selectedLabel.text} onBlur={(event) => store.getState().updateAnnotation('label', selectedLabel.id, { text: event.target.value })} /></label></div>}
         {selectedDimension && <div className="property-grid"><strong>Dimension · {formatLength(distance(selectedDimension.start, selectedDimension.end), document.settings.displayUnit)}</strong></div>}
+        {(() => {
+          const col = document.columns.find((c) => c.id === selected);
+          if (!col) return null;
+          if (col.shape === 'rectangular') {
+            return <div className="property-grid"><strong>Rectangular column</strong><PropertyField disabled={!selectedEditable} label="X" value={col.x} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateColumn(col.id, { x: value } as Record<string, unknown>); }} /><PropertyField disabled={!selectedEditable} label="Y" value={col.y} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateColumn(col.id, { y: value } as Record<string, unknown>); }} /><PropertyField disabled={!selectedEditable} label="Width" value={col.width} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0) store.getState().updateColumn(col.id, { width: value } as Record<string, unknown>); }} /><PropertyField disabled={!selectedEditable} label="Depth" value={col.depth} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0) store.getState().updateColumn(col.id, { depth: value } as Record<string, unknown>); }} /><PropertyField disabled={!selectedEditable} label="Height" value={col.height} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0) store.getState().updateColumn(col.id, { height: value } as Record<string, unknown>); }} /><PropertyField disabled={!selectedEditable} label="Rotation" value={col.rotation * 180 / Math.PI} suffix="°" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateColumn(col.id, { rotation: value * Math.PI / 180 } as Record<string, unknown>); }} /></div>;
+          }
+          return <div className="property-grid"><strong>Circular column</strong><PropertyField disabled={!selectedEditable} label="X" value={col.x} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateColumn(col.id, { x: value } as Record<string, unknown>); }} /><PropertyField disabled={!selectedEditable} label="Y" value={col.y} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateColumn(col.id, { y: value } as Record<string, unknown>); }} /><PropertyField disabled={!selectedEditable} label="Radius" value={col.radius} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0) store.getState().updateColumn(col.id, { radius: value } as Record<string, unknown>); }} /><PropertyField disabled={!selectedEditable} label="Height" value={col.height} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0) store.getState().updateColumn(col.id, { height: value } as Record<string, unknown>); }} /></div>;
+        })()}
+        {(() => {
+          const beam = document.beams.find((b) => b.id === selected);
+          if (!beam) return null;
+          return <div className="property-grid"><strong>Beam</strong><PropertyField disabled={!selectedEditable} label="Start X" value={beam.startX} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateBeam(beam.id, { startX: value }); }} /><PropertyField disabled={!selectedEditable} label="Start Y" value={beam.startY} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateBeam(beam.id, { startY: value }); }} /><PropertyField disabled={!selectedEditable} label="End X" value={beam.endX} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateBeam(beam.id, { endX: value }); }} /><PropertyField disabled={!selectedEditable} label="End Y" value={beam.endY} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateBeam(beam.id, { endY: value }); }} /><PropertyField disabled={!selectedEditable} label="Width" value={beam.width} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0) store.getState().updateBeam(beam.id, { width: value }); }} /><PropertyField disabled={!selectedEditable} label="Depth" value={beam.depth} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0) store.getState().updateBeam(beam.id, { depth: value }); }} /><PropertyField disabled={!selectedEditable} label="Elevation" value={beam.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateBeam(beam.id, { elevation: value }); }} /></div>;
+        })()}
+        {(() => {
+          const polyline = document.wiringPolylines.find((p) => p.id === selected);
+          if (!polyline) return null;
+          return <div className="property-grid"><strong>Wiring polyline</strong><small>{polyline.points.length} points · {formatLength(polyline.points.slice(0, -1).reduce((sum, p, i) => sum + distance(p, polyline.points[i + 1]), 0), document.settings.displayUnit)}</small><label className="check-row"><input type="checkbox" checked={polyline.routed} onChange={(event) => store.getState().updateWiringPolyline(polyline.id, { routed: event.target.checked })} /> Routed</label></div>;
+        })()}
         {selected && <CommandButton commandId="selection.delete" className="danger-button" />}
       </section>
       <section className="entity-section"><span className="eyebrow">Accessible selection</span><h2>Entities</h2><div className="entity-list">{([
@@ -1913,6 +1993,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         ...document.backgrounds.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Background ${index + 1}${entry.calibrated ? '' : ' (uncalibrated)'}` })),
         ...document.guideLines.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Guide line ${index + 1}` })),
         ...document.guidePoints.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Guide point ${index + 1}` })),
+        ...document.columns.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Column ${index + 1} (${entry.shape})` })),
+        ...document.beams.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Beam ${index + 1}` })),
+        ...document.wiringPolylines.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Wiring ${index + 1}` })),
       ]).map((entry) => <button key={entry.id} className={selectedIds.includes(entry.id) ? 'is-selected' : ''} aria-pressed={selectedIds.includes(entry.id)} onClick={(event) => select(event.shiftKey ? [...selectedIds.filter((id) => id !== entry.id), ...(selectedIds.includes(entry.id) ? [] : [entry.id])] : [entry.id])}>{entry.label}</button>)}</div></section>
     </aside>
     {importOpen && <ImportDialog db={db} store={store} activeLayerId={activeLayerId} onActiveLayer={setActiveLayer} onCalibrate={(backgroundId, layerId) => { setActiveLayer(layerId); select([backgroundId]); setTool('calibrate'); setCalibrationPoints([]); setMessage('Click two points with a known real-world distance'); setImportOpen(false); }} onClose={() => setImportOpen(false)} />}
