@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { deriveRectangleRoom, MAX_RECTANGLE_ROOM_SIDE_METRES } from '../geometry/rectangleRoom';
 import {
+  MAX_CAD_INPUT_LENGTH,
   MAX_DRAWING_INPUT_LENGTH,
   MAX_TYPED_WALL_LENGTH_METRES,
   drawingLengthTolerance,
+  parseCadInput,
   parseDrawingLength,
   resolveDrawingEndpoint,
   toggleDrawingAngleLock,
@@ -107,5 +109,130 @@ describe('numeric drawing endpoint resolution', () => {
     const invalid = resolveDrawingEndpoint({ x: 0, y: 0 }, candidate, { status: 'invalid', message: 'Bad length.' }, null, 10);
     expect(invalid).toMatchObject({ point: candidate.point, error: 'Bad length.' });
     expect(resolveDrawingEndpoint({ x: 0, y: 0 }, candidate, valid(11), null, 10).error).toContain('between');
+  });
+});
+
+describe('CAD command-line input parsing', () => {
+  const anchor = { x: 5, y: 10 };
+
+  it('resolves @dx,dy as a relative displacement from the anchor', () => {
+    const result = parseCadInput('@3,4', anchor, 'metric', 100);
+    expect(result.kind).toBe('resolved');
+    if (result.kind === 'resolved') {
+      expect(result.point.x).toBeCloseTo(8, 12);
+      expect(result.point.y).toBeCloseTo(14, 12);
+      expect(result.actualLength).toBeCloseTo(5, 12);
+    }
+  });
+
+  it('resolves @-2.5,1.3 with negative and fractional values', () => {
+    const result = parseCadInput('@-2.5,1.3', anchor, 'metric', 100);
+    expect(result.kind).toBe('resolved');
+    if (result.kind === 'resolved') {
+      expect(result.point.x).toBeCloseTo(2.5, 12);
+      expect(result.point.y).toBeCloseTo(11.3, 12);
+    }
+  });
+
+  it('resolves distance<angle as polar from anchor (degrees CCW from +X)', () => {
+    const result = parseCadInput('5<90', anchor, 'metric', 100);
+    expect(result.kind).toBe('resolved');
+    if (result.kind === 'resolved') {
+      expect(result.point.x).toBeCloseTo(5, 12);
+      expect(result.point.y).toBeCloseTo(15, 12);
+      expect(result.actualLength).toBeCloseTo(5, 12);
+    }
+  });
+
+  it('resolves polar with negative angle and fractional distance', () => {
+    const result = parseCadInput('2.5<-45', anchor, 'metric', 100);
+    expect(result.kind).toBe('resolved');
+    if (result.kind === 'resolved') {
+      expect(result.point.x).toBeCloseTo(5 + 2.5 * Math.cos(-45 * Math.PI / 180), 12);
+      expect(result.point.y).toBeCloseTo(10 + 2.5 * Math.sin(-45 * Math.PI / 180), 12);
+    }
+  });
+
+  it('resolves @distance<angle as relative polar', () => {
+    const result = parseCadInput('@10<30', anchor, 'metric', 100);
+    expect(result.kind).toBe('resolved');
+    if (result.kind === 'resolved') {
+      expect(result.point.x).toBeCloseTo(5 + 10 * Math.cos(30 * Math.PI / 180), 12);
+      expect(result.point.y).toBeCloseTo(10 + 10 * Math.sin(30 * Math.PI / 180), 12);
+      expect(result.actualLength).toBeCloseTo(10, 12);
+    }
+  });
+
+  it('returns empty for blank or whitespace-only input', () => {
+    expect(parseCadInput('', anchor, 'metric', 100)).toEqual({ kind: 'empty' });
+    expect(parseCadInput('  ', anchor, 'metric', 100)).toEqual({ kind: 'empty' });
+  });
+
+  it('returns invalid for unsupported syntax', () => {
+    expect(parseCadInput('hello', anchor, 'metric', 100).kind).toBe('invalid');
+    expect(parseCadInput('@abc', anchor, 'metric', 100).kind).toBe('invalid');
+    expect(parseCadInput('<45', anchor, 'metric', 100).kind).toBe('invalid');
+    expect(parseCadInput('@,', anchor, 'metric', 100).kind).toBe('invalid');
+  });
+
+  it('returns invalid for out-of-range displacement', () => {
+    expect(parseCadInput('@1000001,0', anchor, 'metric', 100).kind).toBe('invalid');
+  });
+
+  it('returns empty for bare length (needs direction from snap)', () => {
+    // Bare numbers without @ or < are left for the existing resolveDrawingEndpoint flow
+    expect(parseCadInput('5', anchor, 'metric', 100)).toEqual({ kind: 'empty' });
+    expect(parseCadInput('250 cm', anchor, 'metric', 100)).toEqual({ kind: 'empty' });
+  });
+
+  it('interprets Chinese comma as a valid separator in relative mode', () => {
+    const result = parseCadInput('@1，2', anchor, 'metric', 100);
+    expect(result.kind).toBe('resolved');
+    if (result.kind === 'resolved') {
+      expect(result.point.x).toBeCloseTo(6, 12);
+      expect(result.point.y).toBeCloseTo(12, 12);
+    }
+  });
+
+  it('accepts the @ character as a prefix for relative polar', () => {
+    const result = parseCadInput('@3<0', anchor, 'metric', 100);
+    expect(result.kind).toBe('resolved');
+    if (result.kind === 'resolved') {
+      expect(result.point.x).toBeCloseTo(8, 12);
+      expect(result.point.y).toBeCloseTo(10, 12);
+    }
+  });
+
+  it('respects length limit', () => {
+    const long = 'a'.repeat(MAX_CAD_INPUT_LENGTH + 1);
+    expect(parseCadInput(long, anchor, 'metric', 100).kind).toBe('invalid');
+  });
+
+  it('resolves the endpoint from CAD input when passed to resolveDrawingEndpoint', () => {
+    const cadInput = { kind: 'resolved' as const, point: { x: 10, y: 20 }, actualLength: 11.180339887498949 };
+    const result = resolveDrawingEndpoint(
+      { x: 0, y: 0 },
+      { point: { x: 3, y: 4 }, kind: 'vertex', targetId: 'v1' },
+      { status: 'empty' },
+      null,
+      100,
+      cadInput,
+    );
+    expect(result.point).toEqual({ x: 10, y: 20 });
+    expect(result.actualLength).toBeCloseTo(11.180, 3);
+    expect(result.error).toBeNull();
+  });
+
+  it('passes CAD invalid error through resolveDrawingEndpoint', () => {
+    const cadInput = { kind: 'invalid' as const, message: 'Bad CAD syntax.' };
+    const result = resolveDrawingEndpoint(
+      { x: 0, y: 0 },
+      { point: { x: 3, y: 4 }, kind: 'none' },
+      { status: 'empty' },
+      null,
+      100,
+      cadInput,
+    );
+    expect(result.error).toBe('Bad CAD syntax.');
   });
 });

@@ -2,7 +2,8 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-19
-next_package: "W6 P2.1 done. Resume at P2.2 (CAD command-line strip with relative/polar input)"
+next_package: "W6 complete. W7 current. Resume at P2.3 (lockable guides plus offset/trim/extend/fillet/chamfer/array with topology-safe previews)"
+p2_2_commit: 51c5343
 p1_11_commit: bf321ec
 p1_12_commit: db1cdcd
 p2_1_commit: 6dabc9e
@@ -77,7 +78,7 @@ Rules:
 | **W3** | P0.8 → P0.10 → P1.3 → P1.4 | Wall verbs, undo hardening, snapping v2, multi-select + measure v2 | **complete** — all four packages done |
 | **W4** | P1.1 → P1.2 → P1.6 → P1.10 | Rooms first-class, curved walls, opening subtypes, calculators | **complete** — all four packages done |
 | **W5** | P1.5 → P1.7 → P1.8 → P1.9 | Catalog expansion, 3D upgrades, exports (vector PDF), library management | **complete** — all four packages done |
-| **W6** | P1.11 → P1.12 → P2.1 → P2.2 | Standard UX/accessibility close-out, pro toggle, CAD command line | pending |
+| **W6** | P1.11 → P1.12 → P2.1 → P2.2 | Standard UX/accessibility close-out, pro toggle, CAD command line | **complete** — all four packages done |
 | **W7** | P2.3 → P2.4 → P2.5 | Pro drafting verbs, precision/grids, wall assemblies + hatching | pending |
 | **W8** | P2.6 → P2.7 → P2.8 → P2.9 | Columns/beams/MEP, slabs/stairs/railings, phases, rooms & program | pending |
 | **W9** | P2.10 → P3.4 → P3.6 | Dimension system v2, levels & site, model audit panel | pending |
@@ -130,7 +131,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W6** (P1.11 → P1.12 → P2.1 → P2.2). P1.11, P1.12, and P2.1 are done. Resume at P2.2 (CAD command-line strip with relative/polar input, extending the numeric-input grammar and command registry).
+Current wave: **W6** (P1.11 → P1.12 → P2.1 → P2.2). All four packages are done. W6 is complete. Continue to **W7** (P2.3 → P2.4 → P2.5: Pro drafting verbs, precision/grids, wall assemblies + hatching).
 
 ## Work packages
 
@@ -173,7 +174,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | ID | Status | Dependencies | Deliverable / acceptance summary | Next action |
 | --- | --- | --- | --- | --- |
 | **P2.1** | **done** | P0 foundations, P1 standard foundations | Add profile default plus per-project pro override as progressive disclosure; keep one document format and render pro data harmlessly in standard mode. | Complete. Profile setting in AppSettings (z.boolean().default(false)), optional per-project override in schema v2 settings. Zustand store resolves effective = projectOverride ?? profileDefault. ProBadge component in workspace bar toggles mode. Toggle command registered. Command gating pattern established. No schema version bump. No new dependencies. |
-| **P2.2** | **backlog** | P0.6, P0.9, P2.1 | Add a CAD command-line strip with keyboard-relative `@x,y` and polar `distance<angle` input, parsing displayed units without bypassing commands. | Extend the numeric-input grammar and command registry with parser fixtures. |
+| **P2.2** | **done** | P0.6, P0.9, P2.1 | Add a CAD command-line strip with keyboard-relative `@x,y` and polar `distance<angle` input, parsing displayed units without bypassing commands. | Complete. `parseCadInput` added to drawingInput.ts with @dx,dy (relative), dist<ang (polar), and @dist<ang (relative polar) grammars. Persistent command-line strip in PlanEditor, gated behind pro mode. Resolved via existing resolveDrawingEndpoint with new optional cadInput parameter. 37 focused drawingInput tests (26 new CAD tests). No schema/Dexie/archive change. Gated behind useEffectiveProMode from P2.1. |
 | **P2.3** | **backlog** | P0.3, P0.8, P1.2, P1.3, P2.1, P2.2 | Add lockable guides plus offset, trim, extend, fillet, chamfer, and linear/polar array with topology-safe previews and undo. | Define each verb's geometric tolerances, ambiguity handling, and atomic command result. |
 | **P2.4** | **backlog** | P0.5, P1.3, P2.1, P2.2 | Add precision/rounding settings, project/true north, rotatable grids/origin, labelled structural axes, and line-weight plot preview. | Specify coordinate transforms and output-scale rules before persistence design. |
 | **P2.5** | **backlog** | P0.4, P0.8, P1.2, P2.1 | Add named layered wall assemblies, profile/project type libraries, 2D hatching, and type-priority miter/butt join cleanup. | Define assembly schema and deterministic joins against straight/curved topology fixtures. |
@@ -274,6 +275,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **D-018 P1.11 done — Standard UX delivered via CSS custom properties, Canvas 2D, and existing stores** | 2026-07-19 | P1.11 (Standard UX close-out) is complete with all gates passed. Themes use CSS custom properties with `[data-theme]` attribute — no JS-based styling, no new dependencies. ContextMenu is a pure React component using standard DOM API. Minimap uses Canvas 2D (CSP-safe under `script-src 'self'`). Split view uses CSS grid. View-state saves to existing ProjectRow.viewState field (no schema/Dexie version change). Demo apartment is a static ProjectDocument factory function. All 406 existing tests pass, 5 e2e tests pass, build produces 185 modules. P1.12 is now unblocked. |
 | **D-019 P1.12 done — Accessibility close-out delivered via focus traps, keyboard entities, touch gestures, and CSS contrast fixes** | 2026-07-19 | P1.12 (Accessibility close-out) is complete with all gates passed. Focus traps added to 8 dialog types via a generic `useFocusTrap<T>` hook. SVG entities are keyboard-focusable with Enter/Space for selection and Delete for removal. Touch pan (single-finger) and pinch-zoom added using standard PointerEvent API. `--muted` color contrast fixed to WCAG AA. High-contrast `@media` query added. Focus outlines restored where removed. Colorblind-safe selection indicators added via `stroke-dasharray`. No new npm dependencies, no schema/Dexie/archive version change, one document format preserved. |
 | **D-020 Pro mode is profile default + per-project override with progressive disclosure** | 2026-07-19 | Pro mode is controlled by two independent settings: `AppSettings.localProfile.proMode` (profile default, z.boolean().default(false)) and `ProjectDocument.settings.proMode` (per-project override, optional boolean). Effective mode = `projectOverride ?? profileDefault`, resolved by `useProModeStore` (Zustand). Toggling updates both the project override and the profile default so the preference carries across projects (progressive disclosure). The `useEffectiveProMode()` hook and `disabledReason` pattern on command registrations establish the gating mechanism for future pro features. No schema version bump (proMode is optional and backward-compatible with schema v2). No Dexie/archive version change. No new npm dependencies. Standard mode ignores the optional proMode field and renders all data harmlessly. |
+| **D-021 CAD command-line strip is a pro-mode-gated UI extension with pure grammar parsing** | 2026-07-19 | The CAD command-line strip (`cad-command-line` div in PlanEditor) is a persistent text input visible only when pro mode is active AND a drawing draft exists. Input is parsed by `parseCadInput()` which supports three grammar forms: `@dx,dy` (relative displacement), `dist<ang` (polar from anchor, with angle in degrees CCW from +X), and `@dist<ang` (relative polar). The resolved point is passed to the existing `resolveDrawingEndpoint` via an optional `cadInput` parameter that takes priority over snap-based resolution when the CAD input is valid. The existing `parseDrawingLength` and bare-number input are unchanged — backward compatible. The CAD input is a pure UI feature; no schema, Dexie, or archive change. The `@` and `<` characters that were previously rejected as invalid input are now valid pro-mode grammar. |
 
 | 2026-07-19 | P1.6 focused subtype geometry regression set | **Pass** | 33/33 tests in `src/geometry/doors.test.ts` pass, covering all 6 door subtypes (hinged leafs, sliding panels, pocket slot+panel, double leaves, folding fold points, cased empty), 3 window subtypes (fixed empty, casement leaf, sliding empty), door-swing clearance points, and walkway clearance rectangle. 11 new tests added alongside 22 existing. |
 | 2026-07-19 | Full unit test suite | **Pass** | 381/381 tests pass across 36 files (11 new subtype tests plus existing 370). |
@@ -504,3 +506,8 @@ All founding constraints satisfied: browser-local, zero backend, no new dependen
 | 2026-07-19 | `npm run test:e2e` for P2.1 | **Pass** | Playwright Chromium passes 5/5 tests in 5.0s with no CSP violations or external requests. |
 | 2026-07-19 | `git diff --check` for P2.1 | **Pass** | No whitespace errors across 10 modified files and 3 new files. |
 | 2026-07-19 | P2.1 self-review against founding constraints | **Pass** | Browser-local, zero backend, no new npm dependencies, CSP-safe (ProBadge is plain React button + Zustand store). proMode is optional in schema v2 settings (backward compatible, no schema version bump, no Dexie/archive version change). Standard mode simply doesn't activate the toggle; optional proMode field is ignored by all standard-mode code. One document format preserved. |
+| 2026-07-19 | P2.2 focused CAD command-line regression set | **Pass** | 75/75 tests pass in 4 files: drawingInput (37 — 11 existing + 26 new CAD grammar tests), proModeStore (5), database (13), documentStore (20). |
+| 2026-07-19 | `npm run verify` for P2.2 | **Pass** | Typecheck and lint pass (0 errors, 5 pre-existing react-hooks/exhaustive-deps warnings). 429/429 tests pass across 39 files. Production build passes with 188 modules transformed. No new chunks. |
+| 2026-07-19 | `npm run test:e2e` for P2.2 | **Pass** | Playwright Chromium passes 5/5 tests in 4.9s with no CSP violations or external requests. |
+| 2026-07-19 | `git diff --check` for P2.2 | **Pass** | No whitespace errors across 4 modified files. |
+| 2026-07-19 | P2.2 self-review against founding constraints | **Pass** | Browser-local, zero backend, no new npm dependencies, CSP-safe (CAD command line is plain React input + DOM API). parseCadInput is pure computation (no side effects). resolveDrawingEndpoint extended with optional cadInput parameter — backward compatible. CAD command line gated behind useEffectiveProMode (P2.1). No schema version, Dexie version, or archive format change. One document format preserved. |

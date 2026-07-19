@@ -31,15 +31,18 @@ import { FurnitureDialog } from './FurnitureDialog';
 import { FurnitureSymbol } from './FurnitureSymbol';
 import { boundsForDocument } from './documentBounds';
 import {
+  MAX_CAD_INPUT_LENGTH,
   MAX_DRAWING_INPUT_LENGTH,
   MAX_TYPED_WALL_LENGTH_METRES,
   MIN_TYPED_DRAWING_LENGTH_METRES,
   drawingLengthTolerance,
+  parseCadInput,
   parseDrawingLength,
   resolveDrawingEndpoint,
   toggleDrawingAngleLock,
   type DrawingEndpointResolution,
 } from './drawingInput';
+import { useEffectiveProMode } from '../state/proModeStore';
 import type { SnapKind } from './snapping';
 import { areWallsCollinear } from './topologyEditing';
 import { CommandButton, useCommand, useCommandRegistrations } from '../commands/CommandProvider';
@@ -273,8 +276,10 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const select = useWorkspaceStore((state) => state.select);
   const setTool = useWorkspaceStore((state) => state.setTool);
   const setActiveLayer = useWorkspaceStore((state) => state.setActiveLayer);
+  const effectiveProMode = useEffectiveProMode();
   const svgRef = useRef<SVGSVGElement>(null);
   const drawingInputRef = useRef<HTMLInputElement>(null);
+  const cadInputRef = useRef<HTMLInputElement>(null);
   const [camera, setCamera] = useState<ViewportCamera>(initialCamera ?? { x: 400, y: 280, zoom: 50 });
   const lastSentCameraRef = useRef<ViewportCamera | null>(null);
   useEffect(() => {
@@ -292,6 +297,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const [draft, setDraft] = useState<DraftLine | null>(null);
   const [rectangleRoomDraft, setRectangleRoomDraft] = useState<RectangleRoomDraft | null>(null);
   const [drawingText, setDrawingText] = useState<string | null>(null);
+  const [cadText, setCadText] = useState<string>('');
   const [lockedAngle, setLockedAngle] = useState<number | null>(null);
   const [drawingGestureError, setDrawingGestureError] = useState<string | null>(null);
   const [measure, setMeasure] = useState<DraftLine | null>(null);
@@ -449,12 +455,18 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     () => parseDrawingLength(drawingText ?? '', document.settings.displayUnit, drawingMaxMetres),
     [document.settings.displayUnit, drawingMaxMetres, drawingText],
   );
+  const cadInputResult = useMemo(() => {
+    if (!effectiveProMode || !cadText.trim()) return { kind: 'empty' as const };
+    const anchor = draft?.start ?? rectangleRoomDraft?.first;
+    if (!anchor) return { kind: 'empty' as const };
+    return parseCadInput(cadText, anchor, document.settings.displayUnit, drawingMaxMetres);
+  }, [cadText, document.settings.displayUnit, drawingMaxMetres, draft?.start, rectangleRoomDraft?.first, effectiveProMode]);
   const wallResolution = useMemo(() => draft
-    ? resolveDrawingEndpoint(draft.start, draft.snap, drawingLengthStatus, lockedAngle, MAX_TYPED_WALL_LENGTH_METRES)
-    : null, [draft, drawingLengthStatus, lockedAngle]);
+    ? resolveDrawingEndpoint(draft.start, draft.snap, drawingLengthStatus, lockedAngle, MAX_TYPED_WALL_LENGTH_METRES, cadInputResult)
+    : null, [draft, drawingLengthStatus, lockedAngle, cadInputResult]);
   const rectangleRoomResolution = useMemo(() => rectangleRoomDraft
-    ? resolveDrawingEndpoint(rectangleRoomDraft.first, rectangleRoomDraft.snap, drawingLengthStatus, lockedAngle, MAX_TYPED_RECTANGLE_DIAGONAL_METRES)
-    : null, [drawingLengthStatus, lockedAngle, rectangleRoomDraft]);
+    ? resolveDrawingEndpoint(rectangleRoomDraft.first, rectangleRoomDraft.snap, drawingLengthStatus, lockedAngle, MAX_TYPED_RECTANGLE_DIAGONAL_METRES, cadInputResult)
+    : null, [drawingLengthStatus, lockedAngle, rectangleRoomDraft, cadInputResult]);
   const rectangleRoomPreviewState = useMemo(() => {
     if (!rectangleRoomDraft || !rectangleRoomResolution || rectangleRoomResolution.error) return { geometry: null, error: null };
     try { return { geometry: deriveRectangleRoom(rectangleRoomDraft.first, rectangleRoomResolution.point), error: null }; }
@@ -1352,6 +1364,34 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         <span id="drawing-input-help">Bare values use {document.settings.displayUnit === 'metric' ? 'metres' : 'feet'}; unit notation overrides this. Enter accepts, Tab locks the bearing, Escape cancels.</span>
         {drawingInputError && <span id="drawing-input-error" role="alert">{drawingInputError}</span>}
         <span id="drawing-input-status" aria-live="polite">{drawingLengthStatus.status === 'valid' ? `Parsed length ${formatLength(drawingLengthStatus.metres, document.settings.displayUnit)}.` : drawingLengthStatus.status === 'empty' ? 'Enter a positive length.' : 'Length is invalid.'} {lockedAngle === null ? 'Angle unlocked.' : `Angle locked at ${formatAngle(lockedAngle)}.`}</span>
+      </div>}
+      {effectiveProMode && (draft || rectangleRoomDraft) && <div className="cad-command-line" role="region" aria-label="CAD command line">
+        <span className="cad-command-line__prompt" aria-hidden="true">&gt;</span>
+        <input
+          ref={cadInputRef}
+          id="cad-command-input"
+          className="cad-command-line__input"
+          value={cadText}
+          maxLength={MAX_CAD_INPUT_LENGTH}
+          placeholder="@dx,dy  dist&lt;ang  @dist&lt;ang"
+          aria-label="CAD command input"
+          onChange={(event) => setCadText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.ctrlKey || event.metaKey || event.altKey) return;
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              event.stopPropagation();
+              finishDrawing();
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              setCadText('');
+            }
+          }}
+        />
+        <span className="cad-command-line__status" aria-live="polite">
+          {cadInputResult.kind === 'resolved' ? `→ ${formatLength(cadInputResult.actualLength, document.settings.displayUnit)}` : cadInputResult.kind === 'invalid' ? cadInputResult.message : 'Enter @dx,dy (relative), dist<ang (polar), or @dist<ang'}
+        </span>
       </div>}
       {useCanvasViewport && <CanvasViewport
         document={document}

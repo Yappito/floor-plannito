@@ -1,9 +1,11 @@
 import type { DisplayUnit } from '../domain/model';
 import { parseLength } from '../geometry/units';
+import { add } from '../geometry/vector';
 import type { Vec2 } from '../geometry/vector';
 import type { SnapResult } from './snapping';
 
 export const MAX_DRAWING_INPUT_LENGTH = 64;
+export const MAX_CAD_INPUT_LENGTH = 80;
 export const MIN_TYPED_DRAWING_LENGTH_METRES = 0.01;
 export const MAX_TYPED_WALL_LENGTH_METRES = 1_000_000;
 
@@ -82,7 +84,19 @@ export function resolveDrawingEndpoint(
   lengthStatus: DrawingLengthStatus,
   lockedAngle: number | null,
   maxMetres: number,
+  cadInput: CadInputResult | null = null,
 ): DrawingEndpointResolution {
+  // CAD input that fully resolves to a point takes priority over snap/length.
+  if (cadInput && cadInput.kind === 'resolved') {
+    const actualLength = cadInput.actualLength;
+    if (!Number.isFinite(actualLength)) {
+      return { point: candidate.point, snap: snapForPoint(candidate, candidate.point), actualLength: 0, error: 'The resolved length must remain finite.' };
+    }
+    return { point: cadInput.point, snap: snapForPoint(candidate, cadInput.point), actualLength, error: null };
+  }
+  if (cadInput && cadInput.kind === 'invalid') {
+    return unresolved(anchor, candidate, cadInput.message);
+  }
   if (![anchor.x, anchor.y, candidate.point.x, candidate.point.y].every(Number.isFinite)) return unresolved(anchor, candidate, 'Drawing points must have finite coordinates.');
   const candidateLength = Math.hypot(candidate.point.x - anchor.x, candidate.point.y - anchor.y);
   if (!Number.isFinite(candidateLength)) return unresolved(anchor, candidate, 'The drawing length must remain finite.');
@@ -118,4 +132,92 @@ export function resolveDrawingEndpoint(
     return { point: candidate.point, snap: snapForPoint(candidate, candidate.point), actualLength: candidateLength, error: 'That exact length cannot be represented at this plan location.' };
   }
   return { point, snap: snapForPoint(candidate, point), actualLength, error: null };
+}
+
+/**
+ * Result of parsing a CAD command-line strip input.
+ * `resolved` means the input fully determines a world-coordinate endpoint.
+ */
+export type CadInputResult =
+  | { kind: 'empty' }
+  | { kind: 'invalid'; message: string }
+  | { kind: 'resolved'; point: Vec2; actualLength: number };
+
+function cadInvalid(message: string): CadInputResult {
+  return { kind: 'invalid', message };
+}
+
+/**
+ * Parse a CAD command-line input relative to a drawing anchor.
+ *
+ * Supported grammars:
+ *   @dx,dy       — Relative displacement in display-unit world metres
+ *   distance<ang — Polar: distance from anchor at ang degrees (CCW from +X)
+ *   @dist<ang    — Relative polar
+ *   bare number  — Falls back to parseDrawingLength (existing behaviour)
+ */
+export function parseCadInput(
+  text: string,
+  anchor: Vec2,
+  displayUnit: DisplayUnit,
+  maxMetres: number,
+): CadInputResult {
+  if (text.length > MAX_CAD_INPUT_LENGTH) return cadInvalid(`CAD input may not exceed ${MAX_CAD_INPUT_LENGTH} characters.`);
+  const trimmed = text.trim();
+  if (!trimmed) return { kind: 'empty' };
+
+  if (![anchor.x, anchor.y].every(Number.isFinite)) return cadInvalid('Anchor point must have finite coordinates.');
+
+  // Try @dx,dy — relative displacement
+  const relativeMatch = trimmed.match(/^@\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*[,，]\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*$/);
+  if (relativeMatch) {
+    const dx = parseFloat(relativeMatch[1]);
+    const dy = parseFloat(relativeMatch[2]);
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return cadInvalid('Relative displacement must be finite.');
+    if (Math.abs(dx) > maxMetres || Math.abs(dy) > maxMetres) return cadInvalid(`Displacement may not exceed ${maxMetres.toLocaleString('en-US')} m per axis.`);
+    const point = add(anchor, { x: dx, y: dy });
+    if (![point.x, point.y].every(Number.isFinite)) return cadInvalid('The resolved point must remain finite.');
+    const actualLength = Math.hypot(dx, dy);
+    return { kind: 'resolved', point, actualLength: Number.isFinite(actualLength) ? actualLength : 0 };
+  }
+
+  // Try @distance<angle — relative polar
+  const relativePolarMatch = trimmed.match(/^@\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*<\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*$/);
+  if (relativePolarMatch) {
+    const dist = parseFloat(relativePolarMatch[1]);
+    const angleDeg = parseFloat(relativePolarMatch[2]);
+    if (!Number.isFinite(dist) || dist <= 0) return cadInvalid('Polar distance must be a positive finite value.');
+    if (dist > maxMetres) return cadInvalid(`Polar distance may not exceed ${maxMetres.toLocaleString('en-US')} m.`);
+    if (!Number.isFinite(angleDeg)) return cadInvalid('Polar angle must be finite.');
+    const rad = angleDeg * (Math.PI / 180);
+    const point = { x: anchor.x + Math.cos(rad) * dist, y: anchor.y + Math.sin(rad) * dist };
+    if (![point.x, point.y].every(Number.isFinite)) return cadInvalid('The resolved point must remain finite.');
+    return { kind: 'resolved', point, actualLength: dist };
+  }
+
+  // Try distance<angle — polar from anchor
+  const polarMatch = trimmed.match(/^\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*<\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*$/);
+  if (polarMatch) {
+    const dist = parseFloat(polarMatch[1]);
+    const angleDeg = parseFloat(polarMatch[2]);
+    if (!Number.isFinite(dist) || dist <= 0) return cadInvalid('Polar distance must be a positive finite value.');
+    if (dist > maxMetres) return cadInvalid(`Polar distance may not exceed ${maxMetres.toLocaleString('en-US')} m.`);
+    if (!Number.isFinite(angleDeg)) return cadInvalid('Polar angle must be finite.');
+    const rad = angleDeg * (Math.PI / 180);
+    const point = { x: anchor.x + Math.cos(rad) * dist, y: anchor.y + Math.sin(rad) * dist };
+    if (![point.x, point.y].every(Number.isFinite)) return cadInvalid('The resolved point must remain finite.');
+    return { kind: 'resolved', point, actualLength: dist };
+  }
+
+  // Fall back to bare-length parsing for legacy compatibility
+  if (/^[0-9.\s'm"cm]+$/.test(trimmed) || /^[0-9]/.test(trimmed)) {
+    const lenResult = parseDrawingLength(trimmed, displayUnit, maxMetres);
+    if (lenResult.status === 'invalid') return cadInvalid(lenResult.message);
+    if (lenResult.status === 'empty') return { kind: 'empty' };
+    // Bare length alone cannot resolve to a full point — needs direction.
+    // Return empty so the caller uses the snap direction.
+    return { kind: 'empty' };
+  }
+
+  return cadInvalid('Enter @dx,dy (relative), 2.5<45 (polar), @3<90 (relative polar), or a length.');
 }
