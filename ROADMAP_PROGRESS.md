@@ -3,7 +3,7 @@ roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-19
 next_package: "W7 complete. W8 current. Resume at P2.6 (rectangular/circular columns, beams with overhead symbology, lightweight MEP symbols, counts, and schematic wiring polylines)"
-p2_5_commit: PLACEHOLDER
+p2_5_commit: b66981f
 p2_4_commit: 488921b
 p2_3_commit: 09db2ad
 p2_2_commit: 51c5343
