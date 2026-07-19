@@ -15,6 +15,7 @@ export interface ProjectRow {
   starred?: boolean;
   tags?: string[];
   notes?: string;
+  viewState?: string; // JSON-serialized view state (camera, active layer, view mode)
 }
 
 export type ProjectSummary = Omit<ProjectRow, 'document'>;
@@ -101,9 +102,20 @@ export async function createProject(
   db: FloorPlanDatabase,
   name: string,
   displayUnit: AppSettings['localProfile']['displayUnit'] = 'metric',
+  document?: ProjectDocument,
 ): Promise<ProjectRow> {
-  const document = validateProjectDocument(createDefaultProject(name, displayUnit));
-  const row = toRow(document, 0);
+  const base = document ?? createDefaultProject(name, displayUnit);
+  const doc: ProjectDocument = {
+    ...base,
+    metadata: {
+      ...base.metadata,
+      name,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    },
+  };
+  const validated = validateProjectDocument(doc);
+  const row = toRow(validated, 0);
   await db.projects.add(row);
   return row;
 }
@@ -126,6 +138,12 @@ export async function updateProjectMeta(db: FloorPlanDatabase, id: string, meta:
   const row = await db.projects.get(id);
   if (!row) throw new Error(`Project not found: ${id}`);
   await db.projects.update(id, meta);
+}
+
+export async function updateProjectViewState(db: FloorPlanDatabase, id: string, viewState: string): Promise<void> {
+  const row = await db.projects.get(id);
+  if (!row) throw new Error(`Project not found: ${id}`);
+  await db.projects.update(id, { viewState });
 }
 
 export async function loadProject(db: FloorPlanDatabase, id: string): Promise<ProjectRow | undefined> {

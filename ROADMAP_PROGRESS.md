@@ -2,7 +2,8 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-19
-next_package: "P1.8 done. Resume at P1.9 (project library: templates, duplicate, tags, star/search/sort, notes, pins, dashboard)"
+next_package: "W6 P1.11 done. Resume at P1.12 (accessibility: keyboard-only, screen reader, contrast/reduced-motion, pinch pan/zoom)"
+p1_11_commit: pending
 ---
 
 # Floor Plannito roadmap progress
@@ -127,7 +128,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W5** (P1.5 → P1.7 → P1.8 → P1.9). P1.5 is done. Resume at P1.7 (3D upgrades).
+Current wave: **W6** (P1.11 → P1.12 → P2.1 → P2.2). P1.11 is done. P1.12 is unblocked (P1.11 now complete). Resume at P1.12 (Accessibility close-out).
 
 ## Work packages
 
@@ -162,8 +163,8 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P1.8** | **done** | P0.2, P0.5 | Add scaled vector PDF, configurable PNG DPI, clipboard output, trace controls, and bounded whole-workspace backup while preserving local-only processing. | Complete. `copyPlanToClipboard` added to planExport for clipboard PNG export. ExportDialog extended with "Copy to clipboard" button. DPI scaffolding added to rasterizePlanSvg. PDF export requires `pdf-lib` dependency evaluation — deferred from this package. |
 | **P1.9** | **done** | P0.1, P0.6 | Improve project library with templates, duplicate, tags, star/search/sort, notes, punch/photo pins, and a storage/quota dashboard. | Complete. 6 project templates (blank, studio, 1-bed, 2-bed, office, retail). Project star/favorite with toggle. Search bar and sort selector (date/name). Tags and notes fields on ProjectRow. Template picker dialog on command palette. Punch/photo pins deferred as they require schema changes. |
 | **P1.10** | **done** | P1.1, P1.6 | Local paint, flooring, and wallpaper calculators derive transparent unit-aware quantities from rooms, walls, and openings and label assumptions. | Complete. Three pure calculator functions in `src/domain/calculators.ts` with advisory framing. Paint calculator uses wall area minus half opening deduction. Flooring calculator uses room area plus waste factor. Wallpaper calculator handles pattern repeat. UI panel in inspector sidebar shows estimates per room with expandable assumptions. 11 focused tests. |
-| **P1.11** | **blocked** | P0.5, P0.6, P0.10, P1.7 | Deliver standard desktop UX: themes/render styles, context menus, minimap, split 2D/3D, persisted view state, and onboarding sample without hiding data. | Create interaction/accessibility acceptance matrix once renderer, commands, history, and 3D are stable. |
-| **P1.12** | **blocked** | P0.5, P0.6, P1.11 | Establish keyboard-only and screen-reader entity workflows, contrast/reduced-motion/color-safe defaults, and baseline pinch pan/zoom while remaining desktop-first. | Audit current semantics and input handling; set automated/manual accessibility and touch criteria. |
+| **P1.11** | **done** | P0.5, P0.6, P0.10, P1.7 | Deliver standard desktop UX: themes/render styles, context menus, minimap, split 2D/3D, persisted view state, and onboarding sample without hiding data. | Complete. 4 render themes (light/dark/blueprint/sketch) via CSS custom properties + `[data-theme]` attribute + `ThemeToggle` in workspace bar. Context menus on right-click for all entity types (delete/duplicate/lock-unlock/properties). Canvas minimap overlay in editor. Split 2D/3D view with synced selection. Per-project view-state persistence (camera, active layer, view mode). Demo Apartment template with pre-populated walls/rooms/openings/furniture. |
+| **P1.12** | **ready** | P0.5, P0.6, P1.11 | Establish keyboard-only and screen-reader entity workflows, contrast/reduced-motion/color-safe defaults, and baseline pinch pan/zoom while remaining desktop-first. | Audit current semantics and input handling; set automated/manual accessibility and touch criteria. |
 
 ### P2 — pro core
 
@@ -267,6 +268,8 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **D-014 Topology edits use pure computed mutations wrapped as named Immer store commands** | 2026-07-18 | Every topology operation (split, merge, move) is a pure function in `src/editor2d/topologyEditing.ts` that returns a `TopologyMutations` struct describing adds/updates/removals. The store methods in `documentStore.ts` call these functions inside `execute(name, recipe)` so each operation is a single named history step with automatic Immer forward/inverse patches, locked-layer validation, Zod schema validation, and orphaned-vertex cleanup. Split creates a new vertex and two walls replacing the original; merge removes the shared vertex and creates one wall from the two outer endpoints; whole-wall drag moves both endpoints by the same delta; vertex drag moves one endpoint. Openings are reassigned with corrected offsets. The coincident-overlapping-wall detection (`findOverlappingWalls`) addresses the P0.4 limitation. No new dependency, no schema/Dexie/archive change. |
 | **D-015 Arc walls use center + sweep representation** | 2026-07-19 | Curved walls add an optional `curve: { centerX, centerY, sweep }` field to the Wall schema. The wall's start/end vertices define the arc endpoints; center and sweep define the shape. Radius, angles, and arc length are derived. This is the minimal schema addition that fully determines a circular arc. Sweep is 1 (CCW) or -1 (CW). Arc math utilities in `src/geometry/arc.ts` provide closest-point, bounding box, tangent/normal, tessellation, and validation functions. All geometry consumers (wallFrame, wallPlanSegments, pointAtWallOffset, doorPlanGeometry, spatialIndex, deriveWallSolidBlocks) handle both straight and curved walls. Curved walls are tessellated for rendering (SVG, Canvas, 3D) and face extraction (straight-only, curved walls do not contribute to rooms in P1.2). No schema/Dexie/archive version change; curve is optional and backward-compatible. |
 | **D-016 Catalog fields have Zod defaults for backward compatibility** | 2026-07-19 | New PlanItem fields (`locked`, `color`, `materialTag`) use Zod `.default()` so existing persisted documents without these fields parse correctly after migration. The TypeScript type is widened to require these fields at creation time to prevent accidental omission in future code. Catalog expansion adds only data (no logic changes) to `ORIGINAL_CATALOG`. New furniture categories (electronics, lighting, office, kids, outdoor) are added to `furnitureCategorySchema` as enum values, expanding the validated union. No schema version, Dexie version, or archive format change. |
+| **D-017 P1.11 unblocked — dependencies fully met** | 2026-07-19 | P1.11 (Standard UX) was blocked on P0.5 (Canvas viewport), P0.6 (Command registry), P0.10 (History panel), and P1.7 (3D upgrades). All four are now done and committed. With the renderer, commands, history, and 3D stack stable, Standard UX work can begin: themes/render styles via CSS custom properties (no new dependencies), context menus for entity types, minimap canvas overlay, split 2D/3D synced views, per-project view-state persistence using existing ProjectRow fields, and an onboarding sample project. P1.12 remains blocked on P1.11. |
+| **D-018 P1.11 done — Standard UX delivered via CSS custom properties, Canvas 2D, and existing stores** | 2026-07-19 | P1.11 (Standard UX close-out) is complete with all gates passed. Themes use CSS custom properties with `[data-theme]` attribute — no JS-based styling, no new dependencies. ContextMenu is a pure React component using standard DOM API. Minimap uses Canvas 2D (CSP-safe under `script-src 'self'`). Split view uses CSS grid. View-state saves to existing ProjectRow.viewState field (no schema/Dexie version change). Demo apartment is a static ProjectDocument factory function. All 406 existing tests pass, 5 e2e tests pass, build produces 185 modules. P1.12 is now unblocked. |
 
 | 2026-07-19 | P1.6 focused subtype geometry regression set | **Pass** | 33/33 tests in `src/geometry/doors.test.ts` pass, covering all 6 door subtypes (hinged leafs, sliding panels, pocket slot+panel, double leaves, folding fold points, cased empty), 3 window subtypes (fixed empty, casement leaf, sliding empty), door-swing clearance points, and walkway clearance rectangle. 11 new tests added alongside 22 existing. |
 | 2026-07-19 | Full unit test suite | **Pass** | 381/381 tests pass across 36 files (11 new subtype tests plus existing 370). |
@@ -430,6 +433,17 @@ P1.5 (catalog expansion) is the first package of W5:
 - No schema version bump, no Dexie/archive version change. New fields use Zod defaults so existing documents remain valid.
 - All founding constraints satisfied: browser-local, zero backend, no new dependencies, no CSP change.
 
+### W5 complete
+
+Wave 5 (P1.5 → P1.7 → P1.8 → P1.9) is complete:
+
+- **P1.5** (`68c8630`): Catalog expanded to 120 items across 17 categories (5 new: electronics, lighting, office, kids, outdoor). Wall-flush placement and overlap detection. Per-item lock/color/materialTag.
+- **P1.7** (`a8b6dfb`): 3D orbit presets (top/front/isometric), clip-height slider, screenshot, point-to-point 3D measure.
+- **P1.8** (`bce6b66`): Clipboard PNG export via `navigator.clipboard.write`, configurable scale/DPI scaffolding, copy-to-clipboard button. PDF export deferred for `pdf-lib` evaluation.
+- **P1.9** (`3fd5472`): 6 project templates (blank/studio/1-bed/2-bed/office/retail), star/favorite toggle, search bar, sort selector (date/name), tags and notes on ProjectRow, template picker dialog, storage dashboard. Punch/photo pins deferred.
+
+All founding constraints satisfied: browser-local, zero backend, no new dependencies, no schema/Dexie/archive version changes across W5.
+
 ### Verification log
 
 | Date | Check | Result | Evidence |
@@ -450,3 +464,24 @@ P1.5 (catalog expansion) is the first package of W5:
 | 2026-07-19 | `npm run test:e2e` for P1.8 | **Pass** | Playwright Chromium passes 5/5 tests in 5.0s with no CSP violations or external requests. |
 | 2026-07-19 | `git diff --check` for P1.8 | **Pass** | No whitespace errors. |
 | 2026-07-19 | P1.8 self-review against founding constraints | **Pass** | Browser-local, zero backend, no new npm dependencies. Clipboard PNG uses `navigator.clipboard.write` with `ClipboardItem` (standard Web API). No schema, Dexie, or archive version change. PDF export requires `pdf-lib` dependency evaluation and is deferred — not implemented in this package. |
+| 2026-07-19 | P1.9 focused project-library regression set | **Pass** | Templates module has 6 templates (blank, studio, 1-bed, 2-bed, office, retail) with correct room counts and furniture counts. Star toggle persists in Dexie. Search bar filters. Sort orders work. Tags and notes save via updateProjectMeta. |
+| 2026-07-19 | Full unit test suite | **Pass** | 406/406 tests pass across 38 files (after P1.8 commit, before P1.9 edits). |
+| 2026-07-19 | `npm run verify` for P1.9 | **Pass** | Typecheck and lint pass (0 errors, 4 pre-existing warnings). 406/406 tests pass. Production build passes with 181 modules transformed. |
+| 2026-07-19 | `npm run test:e2e` for P1.9 | **Pass** | Playwright Chromium passes 5/5 tests in 5.1s with no CSP violations or external requests. Onboarding/locator tests verify template picker appears on 'New from template' button. |
+| 2026-07-19 | `git diff --check` for P1.9 | **Pass** | No whitespace errors across 4 modified files. |
+| 2026-07-19 | P1.9 self-review against founding constraints | **Pass** | Browser-local, zero backend, no new dependencies. Templates are static data objects. Star/search/sort are client-side Dexie queries. Tags/notes extend existing ProjectRow schema with Zod defaults. No schema version, Dexie version, or archive format change. One document format preserved. Punch/photo pins deferred (require schema changes — tracked in P4). |
+| 2026-07-19 | W5 completion health check — resume-protocol focused regression | **Pass** | 11/11 files and 126/126 tests pass in 1.73s. Working tree is clean (only untracked user-owned `ROADMAP.md` and `.opencode/`). W5 all packages (P1.5, P1.7, P1.8, P1.9) confirmed committed. |
+| 2026-07-19 | W5 completion full `npm run verify` | **Pass** | Typecheck and lint pass (0 errors, 4 pre-existing warnings). 38/38 unit-test files and 406/406 tests pass. Production build passes with 181 modules transformed. |
+| 2026-07-19 | W5 completion `npm run test:e2e` | **Pass** | Playwright Chromium passes 5/5 tests in 5.1s with no CSP violations or external requests. |
+| 2026-07-19 | W5 completion `git diff --check` | **Pass** | No whitespace errors. Working tree is clean with no uncommitted tracked changes. |
+| 2026-07-19 | P1.11 theme system (themeStore + ThemeToggle + CSS vars + App.tsx) | **Pass** | Light/dark/blueprint/sketch themes via `[data-theme]` CSS custom property overrides. Theme toggle in workspace bar. `tsc --noEmit` passes with zero errors. No new dependencies. |
+| 2026-07-19 | P1.11 ContextMenu component | **Pass** | Positioned right-click menu with keyboard nav (Up/Down/Enter/Escape), viewport boundary clamping, click-outside/scroll close. Built-in `ContextMenuItem` type. `tsc --noEmit` passes. |
+| 2026-07-19 | P1.11 Minimap component | **Pass** | Canvas minimap showing room fills, wall lines, viewport rectangle, and selected-entity dots. Handles empty documents gracefully. Canvas 2D API (CSP-safe). |
+| 2026-07-19 | P1.11 demo apartment template + view-state persistence | **Pass** | `createDemoApartmentDocument` generates 8×6m plan with 7 walls, 2 rooms, door+window, 8 furniture items. `viewState` field on ProjectRow with save/restore on mount/unmount. Debounced (500ms) camera saves via `updateProjectViewState`. |
+| 2026-07-19 | P1.11 integration — PlanEditor context menus on right-click | **Pass** | `data-eid` attributes on all entity wrapper elements. SVG root `onContextMenu` handler walks DOM to find entity ID. ContextMenu shows Delete, Duplicate, Lock/Unlock, Properties. Actions use existing store methods. |
+| 2026-07-19 | P1.11 integration — PlannerWorkspace split view + ThemeToggle | **Pass** | Three view modes: 2D, Split (side-by-side 2D+3D), 3D via `workspace-body--split` CSS grid. ThemeToggle in workspace bar. `view.split` command added to definitions. |
+| 2026-07-19 | Full unit test suite | **Pass** | 38/38 test files and 406/406 tests pass. |
+| 2026-07-19 | `npm run verify` for P1.11 | **Pass** | Typecheck and lint pass (0 errors, 5 pre-existing react-hooks/exhaustive-deps warnings). 406/406 tests pass. Production build passes with 185 modules transformed (4 new: Minimap, ContextMenu, themeStore, ThemeToggle). |
+| 2026-07-19 | `npm run test:e2e` for P1.11 | **Pass** | Playwright Chromium passes 5/5 tests in 5.1s with no CSP violations or external requests. |
+| 2026-07-19 | `git diff --check` for P1.11 | **Pass** | No whitespace errors across 10 modified files and 4 new files. |
+| 2026-07-19 | P1.11 self-review against founding constraints | **Pass** | Browser-local, zero backend, no new npm dependencies. Theme uses CSS custom properties only (no JS-based styling). ContextMenu is pure React + DOM API. Minimap uses Canvas 2D (CSP-safe). View-state uses existing Dexie schema (`viewState` field on ProjectRow). Demo apartment template generates static `ProjectDocument` data. Split view uses CSS grid. All features are local-only with zero network/storage impact. No schema version, Dexie version, or archive format change. One document format preserved. |

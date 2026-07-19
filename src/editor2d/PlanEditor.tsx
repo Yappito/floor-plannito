@@ -44,6 +44,8 @@ import type { SnapKind } from './snapping';
 import { areWallsCollinear } from './topologyEditing';
 import { CommandButton, useCommand, useCommandRegistrations } from '../commands/CommandProvider';
 import type { CommandId } from '../commands/definitions';
+import { ContextMenu, type ContextMenuItem } from '../ui/ContextMenu';
+import { Minimap } from './Minimap';
 
 type Tool = ReturnType<typeof useWorkspaceStore.getState>['tool'];
 type WallDragMode = { wallId: string; mode: 'whole' | 'vertex'; vertexId?: string; startPos: Vec2; currentPos: Vec2 };
@@ -215,7 +217,7 @@ function OpeningSymbol({ opening, wall, start, end, selected, onPointerDown }: {
     const walkwayPoints = doorWalkwayClearance(opening, start, end, wall);
     const clearancePath = clearancePoints ? clearancePoints.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ') + ' Z' : null;
 
-    return <g className={`opening-symbol ${selected ? 'is-selected' : ''}`} onPointerDown={onPointerDown}>
+    return <g data-eid={opening.id} className={`opening-symbol ${selected ? 'is-selected' : ''}`} onPointerDown={onPointerDown}>
       <line className="entity-hit" x1={begin.x} y1={begin.y} x2={finish.x} y2={finish.y} />
       {/* Walkway clearance zone (dashed) */}
       {walkwayPoints.length === 4 && <polygon className="clearance-walkway" points={`${walkwayPoints[0].x},${walkwayPoints[0].y} ${walkwayPoints[1].x},${walkwayPoints[1].y} ${walkwayPoints[2].x},${walkwayPoints[2].y} ${walkwayPoints[3].x},${walkwayPoints[3].y}`} />}
@@ -256,9 +258,9 @@ function OpeningSymbol({ opening, wall, start, end, selected, onPointerDown }: {
   </g>;
 }
 
-interface PlanEditorProps { db: FloorPlanDatabase; store: StoreApi<DocumentState> }
+interface PlanEditorProps { db: FloorPlanDatabase; store: StoreApi<DocumentState>; initialCamera?: ViewportCamera; onCameraChange?: (camera: ViewportCamera) => void }
 
-export function PlanEditor({ db, store }: PlanEditorProps) {
+export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEditorProps) {
   const document = useStore(store, (state) => state.document);
   const undoStack = useStore(store, (state) => state.undoStack);
   const redoStack = useStore(store, (state) => state.redoStack);
@@ -272,7 +274,19 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
   const setActiveLayer = useWorkspaceStore((state) => state.setActiveLayer);
   const svgRef = useRef<SVGSVGElement>(null);
   const drawingInputRef = useRef<HTMLInputElement>(null);
-  const [camera, setCamera] = useState<ViewportCamera>({ x: 400, y: 280, zoom: 50 });
+  const [camera, setCamera] = useState<ViewportCamera>(initialCamera ?? { x: 400, y: 280, zoom: 50 });
+  const lastSentCameraRef = useRef<ViewportCamera | null>(null);
+  useEffect(() => {
+    if (onCameraChange && (
+      !lastSentCameraRef.current ||
+      lastSentCameraRef.current.x !== camera.x ||
+      lastSentCameraRef.current.y !== camera.y ||
+      lastSentCameraRef.current.zoom !== camera.zoom
+    )) {
+      lastSentCameraRef.current = camera;
+      onCameraChange(camera);
+    }
+  }, [camera, onCameraChange]);
   const [viewport, setViewport] = useState({ width: 800, height: 600 });
   const [draft, setDraft] = useState<DraftLine | null>(null);
   const [rectangleRoomDraft, setRectangleRoomDraft] = useState<RectangleRoomDraft | null>(null);
@@ -296,6 +310,7 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
   const [labelText, setLabelText] = useState('');
   const [calibrationPoints, setCalibrationPoints] = useState<Vec2[]>([]);
   const [calibrationDistance, setCalibrationDistance] = useState('');
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entityId: string } | null>(null);
   const [calibrationUnit, setCalibrationUnit] = useState(document.settings.displayUnit === 'metric' ? 'm' : 'ft');
   const assets = useAssetUrls(db, document);
   const urls = assets.urls;
@@ -802,6 +817,27 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     }
   };
 
+  const handleContextMenuAction = useCallback((actionId: string) => {
+    setContextMenu(null);
+    if (actionId === 'delete') {
+      if (!selectedIds.length) return;
+      if (!areEntitiesEditable(store.getState().document, selectedIds)) { setMessage('Unlock every selected entity layer before editing the selection.'); return; }
+      deleteSelection();
+    } else if (actionId === 'duplicate') {
+      try { duplicateSelection(); } catch (error) { reportError(error); }
+    } else if (actionId === 'lock-unlock') {
+      const id = selectedIds[0];
+      if (id) {
+        const item = store.getState().document.items.find((i) => i.id === id);
+        if (item) {
+          try { store.getState().toggleItemLock(id); setMessage(item.locked ? 'Unlocked.' : 'Locked.'); } catch (error) { reportError(error); }
+        }
+      }
+    } else if (actionId === 'properties') {
+      setMessage('Edit properties in the inspector panel.');
+    }
+  }, [selectedIds, store, deleteSelection, duplicateSelection, setMessage, reportError]);
+
   const svgPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (rectangleRoomDraft && event.pointerId !== rectangleRoomDraft.pointerId) return;
     const point = worldPoint(event.clientX, event.clientY);
@@ -907,6 +943,20 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     const rect = event.currentTarget.getBoundingClientRect();
     setCamera((value) => zoomAroundClient(value, { x: event.clientX, y: event.clientY }, Math.exp(-event.deltaY * 0.0015), { x: rect.left, y: rect.top }));
   };
+
+  const onSvgContextMenu = useCallback((event: React.MouseEvent<SVGSVGElement>) => {
+    event.preventDefault();
+    let target = event.target as Element | null;
+    while (target && target !== event.currentTarget) {
+      const eid = target.getAttribute('data-eid');
+      if (eid) {
+        select([eid]);
+        setContextMenu({ x: event.clientX, y: event.clientY, entityId: eid });
+        return;
+      }
+      target = target.parentElement;
+    }
+  }, [select]);
 
   const selected = selectedIds.length === 1 ? selectedIds[0] : null;
   const selectedWall = document.walls.find((wall) => wall.id === selected);
@@ -1191,6 +1241,20 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
     ['layer.delete', { handler: removeLayer, disabledReason: document.layers.length === 1 ? 'A project must keep at least one layer.' : null }],
   ]);
 
+  const contextMenuItems: ContextMenuItem[] = [];
+  if (contextMenu) {
+    const kind = entityKind(document, contextMenu.entityId);
+    if (kind) {
+      contextMenuItems.push({ id: 'delete', label: 'Delete', shortcut: 'Delete' });
+      contextMenuItems.push({ id: 'duplicate', label: 'Duplicate', shortcut: '⌘D' });
+      if (kind === 'item') {
+        const item = document.items.find((i) => i.id === contextMenu.entityId);
+        if (item) contextMenuItems.push({ id: 'lock-unlock', label: item.locked ? 'Unlock' : 'Lock' });
+      }
+      contextMenuItems.push({ id: 'properties', label: 'Properties' });
+    }
+  }
+
   return <div className="editor-layout">
     <nav className="tool-rail" data-tour="editor-tools" aria-label="Drawing tools">
       {TOOL_BUTTONS.map((entry) => <RailCommandButton key={entry.tool} commandId={entry.commandId} icon={entry.icon} active={tool === entry.tool} />)}
@@ -1238,7 +1302,7 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
         placementPreview={tool === 'item' && furnitureChoice && placementPoint ? { point: placementPoint, category: furnitureChoice.category, width: furnitureChoice.width, depth: furnitureChoice.depth } : null}
         displayUnit={document.settings.displayUnit}
       />}
-      <svg ref={svgRef} className={`plan-svg ${pan || spaceDown ? 'is-panning' : ''}`} viewBox={viewBox.join(' ')} preserveAspectRatio="none" aria-label="2D floor plan editor" role="application" onPointerDown={svgPointerDown} onPointerMove={svgPointerMove} onPointerUp={svgPointerUp} onPointerCancel={svgPointerCancel} onWheel={onWheel} onDoubleClick={() => { if (tool === 'wall') { setDraft(null); resetDrawingInput(); setTool('select'); } }}>
+      <svg ref={svgRef} className={`plan-svg ${pan || spaceDown ? 'is-panning' : ''}`} viewBox={viewBox.join(' ')} preserveAspectRatio="none" aria-label="2D floor plan editor" role="application" onPointerDown={svgPointerDown} onPointerMove={svgPointerMove} onPointerUp={svgPointerUp} onPointerCancel={svgPointerCancel} onWheel={onWheel} onContextMenu={onSvgContextMenu} onDoubleClick={() => { if (tool === 'wall') { setDraft(null); resetDrawingInput(); setTool('select'); } }}>
         {!useCanvasViewport && <defs>
           <pattern id="minorGrid" width={gridMinor} height={gridMinor} patternUnits="userSpaceOnUse"><path d={`M ${gridMinor} 0 L 0 0 0 ${gridMinor}`} fill="none" stroke="#d9d8d2" strokeWidth={0.5 / camera.zoom} /></pattern>
           <pattern id="majorGrid" width={document.settings.grid.spacing} height={document.settings.grid.spacing} patternUnits="userSpaceOnUse"><rect width={document.settings.grid.spacing} height={document.settings.grid.spacing} fill="url(#minorGrid)" /><path d={`M ${document.settings.grid.spacing} 0 L 0 0 0 ${document.settings.grid.spacing}`} fill="none" stroke="#c3c5bd" strokeWidth={0.8 / camera.zoom} /></pattern>
@@ -1248,47 +1312,47 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
           {document.layers.filter((layer) => layer.visible).map((layer) => <g key={layer.id} opacity={layer.id === activeLayerId ? 1 : 0.25} pointerEvents={layer.id === activeLayerId && !layer.locked ? 'auto' : 'none'}>
             {!useCanvasViewport && document.backgrounds.filter((background) => background.layerId === layer.id).map((background) => {
               const url = urls.get(background.assetId); const selectedBackgroundNow = selectedIds.includes(background.id); const dragging = drag?.ids.includes(background.id);
-              return url && <image key={background.id} href={url} width={background.pixelWidth} height={background.pixelHeight} opacity={background.opacity} className={selectedBackgroundNow ? 'is-selected' : ''} transform={`translate(${background.transform.x + (dragging ? dragDelta.x : 0)} ${background.transform.y + (dragging ? dragDelta.y : 0)}) rotate(${background.transform.rotation * 180 / Math.PI}) scale(${background.metresPerPixel * background.transform.scaleX} ${background.metresPerPixel * background.transform.scaleY})`} onPointerDown={(event) => entityPointerDown(background.id, event)} />;
+              return url && <image key={background.id} data-eid={background.id} href={url} width={background.pixelWidth} height={background.pixelHeight} opacity={background.opacity} className={selectedBackgroundNow ? 'is-selected' : ''} transform={`translate(${background.transform.x + (dragging ? dragDelta.x : 0)} ${background.transform.y + (dragging ? dragDelta.y : 0)}) rotate(${background.transform.rotation * 180 / Math.PI}) scale(${background.metresPerPixel * background.transform.scaleX} ${background.metresPerPixel * background.transform.scaleY})`} onPointerDown={(event) => entityPointerDown(background.id, event)} />;
             })}
             {!useCanvasViewport && document.rooms.filter((room) => room.layerId === layer.id).map((room) => {
               const geometry = roomGeometries.get(room.id);
               if (!geometry) return null;
               const fillColor = room.fill ?? 'rgba(80, 112, 100, 0.06)';
-              return <polygon key={room.id} className={`room-fill ${selectedIds.includes(room.id) ? 'is-selected' : ''}`} points={geometry.points.map((p) => `${p.x},${p.y}`).join(' ')} fill={fillColor} stroke={selectedIds.includes(room.id) ? '#c15e3e' : 'none'} strokeWidth={selectedIds.includes(room.id) ? 2 / camera.zoom : 0} onPointerDown={(event) => entityPointerDown(room.id, event)} />;
+              return <polygon key={room.id} data-eid={room.id} className={`room-fill ${selectedIds.includes(room.id) ? 'is-selected' : ''}`} points={geometry.points.map((p) => `${p.x},${p.y}`).join(' ')} fill={fillColor} stroke={selectedIds.includes(room.id) ? '#c15e3e' : 'none'} strokeWidth={selectedIds.includes(room.id) ? 2 / camera.zoom : 0} onPointerDown={(event) => entityPointerDown(room.id, event)} />;
             })}
             {document.walls.filter((wall) => wall.layerId === layer.id).map((wall) => {
               const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId); if (!start || !end) return null;
               const openings = indexes.openingsByWallId.get(wall.id) ?? []; const isSelected = selectedIds.includes(wall.id);
               const wallIsCurved = isCurvedWall(wall);
-              return <g key={wall.id} className={isSelected ? 'is-selected' : ''}>
+              return <g key={wall.id} data-eid={wall.id} className={isSelected ? 'is-selected' : ''}>
                 {!useCanvasViewport && wallPlanSegments(wall, start, end, openings).map((segment, index) => <line key={index} className="wall-line" x1={segment.start.x} y1={segment.start.y} x2={segment.end.x} y2={segment.end.y} strokeWidth={wall.thickness} />)}
                 {wallIsCurved
                   ? <path className="entity-hit" d={wallPlanSegments(wall, start, end, []).map((s) => `M ${s.start.x} ${s.start.y} L ${s.end.x} ${s.end.y}`).join(' ')} fill="none" onPointerDown={(event) => { if (tool === 'door' || tool === 'window') { event.stopPropagation(); placeOpening(wall, worldPoint(event.clientX, event.clientY), tool); } else entityPointerDown(wall.id, event); }} />
                   : <line className="entity-hit" x1={start.x} y1={start.y} x2={end.x} y2={end.y} onPointerDown={(event) => { if (tool === 'door' || tool === 'window') { event.stopPropagation(); placeOpening(wall, worldPoint(event.clientX, event.clientY), tool); } else entityPointerDown(wall.id, event); }} />}
                 {isSelected && <><circle className="entity-handle" cx={start.x} cy={start.y} r={6 / camera.zoom} onPointerDown={(event) => vertexPointerDown(wall.startVertexId, wall.id, event)} /><circle className="entity-handle" cx={end.x} cy={end.y} r={6 / camera.zoom} onPointerDown={(event) => vertexPointerDown(wall.endVertexId, wall.id, event)} /></>}
                 {!useCanvasViewport && openings.map((opening) => <OpeningSymbol key={opening.id} opening={opening} wall={wall} start={start} end={end} selected={selectedIds.includes(opening.id)} onPointerDown={(event) => entityPointerDown(opening.id, event)} />)}
-                {useCanvasViewport && openings.map((opening) => { const begin = pointAtWallOffset(start, end, opening.offset, wall); const finish = pointAtWallOffset(start, end, opening.offset + opening.width, wall); return <line key={opening.id} className="entity-hit" x1={begin.x} y1={begin.y} x2={finish.x} y2={finish.y} onPointerDown={(event) => entityPointerDown(opening.id, event)} />; })}
+                {useCanvasViewport && openings.map((opening) => { const begin = pointAtWallOffset(start, end, opening.offset, wall); const finish = pointAtWallOffset(start, end, opening.offset + opening.width, wall); return <line key={opening.id} data-eid={opening.id} className="entity-hit" x1={begin.x} y1={begin.y} x2={finish.x} y2={finish.y} onPointerDown={(event) => entityPointerDown(opening.id, event)} />; })}
               </g>;
             })}
-            {!useCanvasViewport && document.items.filter((item) => item.layerId === layer.id).map((item) => { const dragging = drag?.ids.includes(item.id); return <g key={item.id} transform={`translate(${item.transform.x + (dragging ? dragDelta.x : 0)} ${item.transform.y + (dragging ? dragDelta.y : 0)}) rotate(${item.transform.rotation * 180 / Math.PI})`} className={`plan-item ${selectedIds.includes(item.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(item.id, event)}><FurnitureSymbol item={item} /></g>; })}
-            {useCanvasViewport && document.items.filter((item) => item.layerId === layer.id).map((item) => { const dragging = drag?.ids.includes(item.id); const cx = item.transform.x + (dragging ? dragDelta.x : 0); const cy = item.transform.y + (dragging ? dragDelta.y : 0); return <rect key={item.id} className="entity-hit" x={cx - item.width / 2} y={cy - item.depth / 2} width={item.width} height={item.depth} transform={`rotate(${item.transform.rotation * 180 / Math.PI} ${cx} ${cy})`} onPointerDown={(event) => entityPointerDown(item.id, event)} />; })}
-            {!useCanvasViewport && document.labels.filter((label) => label.layerId === layer.id).map((label) => { const dragging = drag?.ids.includes(label.id); return <text key={label.id} className={`plan-label ${selectedIds.includes(label.id) ? 'is-selected' : ''}`} x={label.position.x + (dragging ? dragDelta.x : 0)} y={label.position.y + (dragging ? dragDelta.y : 0)} fontSize={label.fontSize} transform={`rotate(${label.rotation * 180 / Math.PI} ${label.position.x} ${label.position.y})`} onPointerDown={(event) => entityPointerDown(label.id, event)}>{label.text}</text>; })}
-            {useCanvasViewport && document.labels.filter((label) => label.layerId === layer.id).map((label) => { const dragging = drag?.ids.includes(label.id); const x = label.position.x + (dragging ? dragDelta.x : 0); const y = label.position.y + (dragging ? dragDelta.y : 0); return <rect key={label.id} className="entity-hit" x={x - 0.5} y={y - label.fontSize} width={1} height={label.fontSize * 1.2} onPointerDown={(event) => entityPointerDown(label.id, event)} />; })}
+            {!useCanvasViewport && document.items.filter((item) => item.layerId === layer.id).map((item) => { const dragging = drag?.ids.includes(item.id); return <g key={item.id} data-eid={item.id} transform={`translate(${item.transform.x + (dragging ? dragDelta.x : 0)} ${item.transform.y + (dragging ? dragDelta.y : 0)}) rotate(${item.transform.rotation * 180 / Math.PI})`} className={`plan-item ${selectedIds.includes(item.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(item.id, event)}><FurnitureSymbol item={item} /></g>; })}
+            {useCanvasViewport && document.items.filter((item) => item.layerId === layer.id).map((item) => { const dragging = drag?.ids.includes(item.id); const cx = item.transform.x + (dragging ? dragDelta.x : 0); const cy = item.transform.y + (dragging ? dragDelta.y : 0); return <rect key={item.id} data-eid={item.id} className="entity-hit" x={cx - item.width / 2} y={cy - item.depth / 2} width={item.width} height={item.depth} transform={`rotate(${item.transform.rotation * 180 / Math.PI} ${cx} ${cy})`} onPointerDown={(event) => entityPointerDown(item.id, event)} />; })}
+            {!useCanvasViewport && document.labels.filter((label) => label.layerId === layer.id).map((label) => { const dragging = drag?.ids.includes(label.id); return <text key={label.id} data-eid={label.id} className={`plan-label ${selectedIds.includes(label.id) ? 'is-selected' : ''}`} x={label.position.x + (dragging ? dragDelta.x : 0)} y={label.position.y + (dragging ? dragDelta.y : 0)} fontSize={label.fontSize} transform={`rotate(${label.rotation * 180 / Math.PI} ${label.position.x} ${label.position.y})`} onPointerDown={(event) => entityPointerDown(label.id, event)}>{label.text}</text>; })}
+            {useCanvasViewport && document.labels.filter((label) => label.layerId === layer.id).map((label) => { const dragging = drag?.ids.includes(label.id); const x = label.position.x + (dragging ? dragDelta.x : 0); const y = label.position.y + (dragging ? dragDelta.y : 0); return <rect key={label.id} data-eid={label.id} className="entity-hit" x={x - 0.5} y={y - label.fontSize} width={1} height={label.fontSize * 1.2} onPointerDown={(event) => entityPointerDown(label.id, event)} />; })}
             {!useCanvasViewport && document.rooms.filter((room) => room.layerId === layer.id).map((room) => {
               const geometry = roomGeometries.get(room.id);
               if (!geometry) return null;
               const labelPos = room.labelPosition ?? roomCentroid(geometry.points);
               const selectedId = selectedIds.includes(room.id);
-              return <text key={`room-label-${room.id}`} className={`room-label ${selectedId ? 'is-selected' : ''}`} x={labelPos.x} y={labelPos.y} fontSize={16 / camera.zoom} textAnchor="middle" dominantBaseline="middle" onPointerDown={(event) => entityPointerDown(room.id, event)}>{room.name} — {formatArea(geometry.area, document.settings.displayUnit)}</text>;
+              return <text key={`room-label-${room.id}`} data-eid={room.id} className={`room-label ${selectedId ? 'is-selected' : ''}`} x={labelPos.x} y={labelPos.y} fontSize={16 / camera.zoom} textAnchor="middle" dominantBaseline="middle" onPointerDown={(event) => entityPointerDown(room.id, event)}>{room.name} — {formatArea(geometry.area, document.settings.displayUnit)}</text>;
             })}
             {useCanvasViewport && document.rooms.filter((room) => room.layerId === layer.id).map((room) => {
               const geometry = roomGeometries.get(room.id);
               if (!geometry) return null;
               const labelPos = room.labelPosition ?? roomCentroid(geometry.points);
-              return <rect key={room.id} className="entity-hit" x={labelPos.x - 2} y={labelPos.y - 0.5} width={4} height={1} onPointerDown={(event) => entityPointerDown(room.id, event)} />;
+              return <rect key={room.id} data-eid={room.id} className="entity-hit" x={labelPos.x - 2} y={labelPos.y - 0.5} width={4} height={1} onPointerDown={(event) => entityPointerDown(room.id, event)} />;
             })}
-            {!useCanvasViewport && document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => <g key={dimension.id} className={`dimension ${selectedIds.includes(dimension.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(dimension.id, event)}><line x1={dimension.start.x} y1={dimension.start.y} x2={dimension.end.x} y2={dimension.end.y} /><circle cx={dimension.start.x} cy={dimension.start.y} r={2.5 / camera.zoom} /><circle cx={dimension.end.x} cy={dimension.end.y} r={2.5 / camera.zoom} /><text x={(dimension.start.x + dimension.end.x) / 2} y={(dimension.start.y + dimension.end.y) / 2 - 8 / camera.zoom} fontSize={12 / camera.zoom}>{dimension.labelOverride ?? formatLength(distance(dimension.start, dimension.end), document.settings.displayUnit)}</text></g>)}
-            {useCanvasViewport && document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => { const minX = Math.min(dimension.start.x, dimension.end.x); const minY = Math.min(dimension.start.y, dimension.end.y); const w = Math.abs(dimension.end.x - dimension.start.x); const h = Math.abs(dimension.end.y - dimension.start.y); return <rect key={dimension.id} className="entity-hit" x={minX - 0.2} y={minY - 0.2} width={Math.max(0.4, w)} height={Math.max(0.4, h)} onPointerDown={(event) => entityPointerDown(dimension.id, event)} />; })}
+            {!useCanvasViewport && document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => <g key={dimension.id} data-eid={dimension.id} className={`dimension ${selectedIds.includes(dimension.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(dimension.id, event)}><line x1={dimension.start.x} y1={dimension.start.y} x2={dimension.end.x} y2={dimension.end.y} /><circle cx={dimension.start.x} cy={dimension.start.y} r={2.5 / camera.zoom} /><circle cx={dimension.end.x} cy={dimension.end.y} r={2.5 / camera.zoom} /><text x={(dimension.start.x + dimension.end.x) / 2} y={(dimension.start.y + dimension.end.y) / 2 - 8 / camera.zoom} fontSize={12 / camera.zoom}>{dimension.labelOverride ?? formatLength(distance(dimension.start, dimension.end), document.settings.displayUnit)}</text></g>)}
+            {useCanvasViewport && document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => { const minX = Math.min(dimension.start.x, dimension.end.x); const minY = Math.min(dimension.start.y, dimension.end.y); const w = Math.abs(dimension.end.x - dimension.start.x); const h = Math.abs(dimension.end.y - dimension.start.y); return <rect key={dimension.id} data-eid={dimension.id} className="entity-hit" x={minX - 0.2} y={minY - 0.2} width={Math.max(0.4, w)} height={Math.max(0.4, h)} onPointerDown={(event) => entityPointerDown(dimension.id, event)} />; })}
           </g>)}
           {!useCanvasViewport && tool === 'item' && furnitureChoice && placementPoint && <g transform={`translate(${placementPoint.x} ${placementPoint.y})`} className="placement-preview" pointerEvents="none"><FurnitureSymbol item={furnitureChoice} preview /></g>}
           {!useCanvasViewport && rectangleRoomPreview && <g className="rectangle-room-preview" pointerEvents="none" aria-hidden="true">
@@ -1306,6 +1370,8 @@ export function PlanEditor({ db, store }: PlanEditorProps) {
         </g>
       </svg>
       <div className="editor-status" role="status"><span>{assets.error ?? drawingResolution?.error ?? rectangleRoomPreviewState.error ?? drawingGestureError ?? (rectangleRoomPreview ? `Rectangle room preview · Diagonal ${formatLength(rectangleRoomResolution?.actualLength ?? 0, document.settings.displayUnit)} · Width ${formatLength(rectangleRoomPreview.width, document.settings.displayUnit)} · Height ${formatLength(rectangleRoomPreview.height, document.settings.displayUnit)} · Centerline area ${formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · Preview only; no room entity is persisted.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'wall' && wallResolution ? `Wall preview · Length ${formatLength(wallResolution.actualLength, document.settings.displayUnit)}.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : message)}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${(rectangleRoomResolution?.snap.kind && rectangleRoomResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[rectangleRoomResolution.snap.kind]}` : (tool === 'wall' && wallResolution?.snap.kind && wallResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[wallResolution.snap.kind]}` : (draft?.snap.kind && draft.snap.kind !== 'none') ? ` · ${SNAP_LABEL[draft.snap.kind]}` : ''}` : 'Snap off'}</span></div>
+      <Minimap document={document} camera={camera} viewport={viewport} selectedIds={selectedIds} />
+      {contextMenu && <ContextMenu x={contextMenu.x} y={contextMenu.y} items={contextMenuItems} onSelect={handleContextMenuAction} onClose={() => setContextMenu(null)} />}
     </section>
     <aside className="inspector" data-tour="editor-inspector" aria-label="Layers and properties">
        <section><div className="panel-heading"><div><span className="eyebrow">Structure</span><h2>Layers</h2></div><CommandButton commandId="layer.add" className="top-action" /></div>

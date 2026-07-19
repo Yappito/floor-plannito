@@ -18,7 +18,7 @@ import { downloadBlob, sanitizeDownloadName } from '../exports/download';
 import { getStorageEstimate, requestPersistentStorage, type StorageEstimate } from '../persistence/storage';
 import { GuidedTour, type GuidedTourStep } from '../ui/GuidedTour';
 import { CommandButton, CommandMenu, useCommandRegistrations } from '../commands/CommandProvider';
-import { PROJECT_TEMPLATES, type ProjectTemplate } from '../domain/templates';
+import { createDemoApartmentDocument, PROJECT_TEMPLATES, type ProjectTemplate } from '../domain/templates';
 
 interface ProjectHomeProps {
   db: FloorPlanDatabase;
@@ -77,7 +77,8 @@ export function ProjectHome({ db, displayName, displayUnit, showTour, onTourComp
   };
 
   const create = (template?: ProjectTemplate) => run(async () => {
-    const row = await createProject(db, template?.suggestedName ?? 'Untitled plan', displayUnit);
+    const demoDoc = template?.id === 'demo-apartment' ? createDemoApartmentDocument(displayUnit) : undefined;
+    const row = await createProject(db, template?.suggestedName ?? 'Untitled plan', displayUnit, demoDoc);
     onOpen(row);
   });
 

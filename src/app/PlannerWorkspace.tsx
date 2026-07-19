@@ -1,15 +1,17 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { ProjectDocument } from '../domain/model';
 import { createDocumentStore } from '../state/documentStore';
 import { AutosaveController } from '../persistence/autosave';
-import { ProjectConflictError, saveProject, type FloorPlanDatabase, type ProjectRow } from '../persistence/database';
+import { ProjectConflictError, saveProject, updateProjectViewState, type FloorPlanDatabase, type ProjectRow } from '../persistence/database';
 import { PlanEditor } from '../editor2d/PlanEditor';
+import type { ViewportCamera } from '../editor2d/viewport';
 import { useWorkspaceStore } from '../state/workspaceStore';
 import { ExportDialog } from '../ui/ExportDialog';
 import { requestPersistentStorage } from '../persistence/storage';
 import { GuidedTour, type GuidedTourStep } from '../ui/GuidedTour';
 import { CommandButton, CommandMenu, useCommandRegistrations } from '../commands/CommandProvider';
+import { ThemeToggle } from '../ui/ThemeToggle';
 
 const ThreeDView = lazy(() => import('../editor3d/ThreeDView'));
 
@@ -30,13 +32,23 @@ const EDITOR_TOUR_STEPS: GuidedTourStep[] = [
   { dataTour: 'editor-export', title: 'Export and back up', body: 'Download an editable project backup or presentation files after important changes.', placement: 'bottom' },
 ];
 
+type ViewMode = '2d' | '3d' | 'split';
+
+interface ProjectViewState {
+  cameraX: number;
+  cameraY: number;
+  cameraZoom: number;
+  activeLayerId: string | null;
+  viewMode: ViewMode;
+}
+
 export function PlannerWorkspace({ db, project, showTour, onTourComplete, onBack }: PlannerWorkspaceProps) {
   const store = useMemo(() => createDocumentStore(project.document, project.persistedRevision), [project]);
   const document = useStore(store, (state) => state.document);
   const saveStatus = useStore(store, (state) => state.saveStatus);
   const saveError = useStore(store, (state) => state.saveError);
   const previousDocument = useRef(document);
-  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
+  const [viewMode, setViewMode] = useState<ViewMode>('2d');
   const [exportOpen, setExportOpen] = useState(false);
   const [storageMessage, setStorageMessage] = useState<string | null>(null);
   const [tourOpen, setTourOpen] = useState(showTour);
@@ -50,6 +62,59 @@ export function PlannerWorkspace({ db, project, showTour, onTourComplete, onBack
       else if (status === 'error' || status === 'conflict') store.getState().markSaveError(error, status === 'conflict');
     },
   }), [db, project.persistedRevision, store]);
+
+  // View-state persistence
+  const initialViewState = useMemo<ProjectViewState | null>(() => {
+    if (!project.viewState) return null;
+    try { return JSON.parse(project.viewState) as ProjectViewState; }
+    catch { return null; }
+  }, [project.viewState]);
+  const initialCamera: ViewportCamera | undefined = initialViewState
+    ? { x: initialViewState.cameraX, y: initialViewState.cameraY, zoom: initialViewState.cameraZoom }
+    : undefined;
+  const cameraRef = useRef<ViewportCamera | null>(null);
+  const viewModeRef = useRef(viewMode);
+  viewModeRef.current = viewMode;
+  const saveViewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleCameraChange = useCallback((cam: ViewportCamera) => {
+    cameraRef.current = cam;
+    if (saveViewTimerRef.current) clearTimeout(saveViewTimerRef.current);
+    saveViewTimerRef.current = setTimeout(() => {
+      const workspaceState = useWorkspaceStore.getState();
+      const vs: ProjectViewState = {
+        cameraX: cam.x, cameraY: cam.y, cameraZoom: cam.zoom,
+        activeLayerId: workspaceState.activeLayerId,
+        viewMode: viewModeRef.current,
+      };
+      updateProjectViewState(db, project.id, JSON.stringify(vs)).catch(() => {});
+    }, 500);
+  }, [db, project.id]);
+
+  // Restore view state on mount
+  const viewStateRestoredRef = useRef(false);
+  useEffect(() => {
+    if (!viewStateRestoredRef.current && initialViewState) {
+      viewStateRestoredRef.current = true;
+      // Restore viewMode and activeLayerId (camera is passed via initialCamera prop)
+      setViewMode(initialViewState.viewMode);
+      const targetLayer = document.layers.find((l) => l.id === initialViewState.activeLayerId);
+      if (targetLayer) useWorkspaceStore.getState().setActiveLayer(targetLayer.id);
+    }
+  }, [document.layers, initialViewState]);
+
+  // Save view state on unmount
+  useEffect(() => () => {
+    if (saveViewTimerRef.current) clearTimeout(saveViewTimerRef.current);
+    const cam = cameraRef.current;
+    if (!cam) return;
+    const workspaceState = useWorkspaceStore.getState();
+    const vs: ProjectViewState = {
+      cameraX: cam.x, cameraY: cam.y, cameraZoom: cam.zoom,
+      activeLayerId: workspaceState.activeLayerId,
+      viewMode: viewModeRef.current,
+    };
+    updateProjectViewState(db, project.id, JSON.stringify(vs)).catch(() => {});
+  }, [db, project.id]);
 
   useEffect(() => store.subscribe((state) => {
     if (state.document !== previousDocument.current) {
@@ -84,6 +149,7 @@ export function PlannerWorkspace({ db, project, showTour, onTourComplete, onBack
     ['help.editorTour', { handler: () => { setViewMode('2d'); setTourOpen(true); } }],
     ['view.plan2d', { handler: () => setViewMode('2d'), active: viewMode === '2d' }],
     ['view.preview3d', { handler: () => setViewMode('3d'), active: viewMode === '3d' }],
+    ['view.split', { handler: () => setViewMode('split'), active: viewMode === 'split' }],
   ]);
 
   return (
@@ -97,7 +163,8 @@ export function PlannerWorkspace({ db, project, showTour, onTourComplete, onBack
         <div className={`save-state save-state--${saveStatus}`} role="status">
           <span aria-hidden="true" /> {saveStatus === 'saved' ? 'Saved locally' : saveStatus === 'dirty' ? 'Unsaved changes' : saveStatus === 'saving' ? 'Saving locally…' : saveStatus === 'conflict' ? 'Save conflict' : 'Save failed'}
         </div>
-        <div className="segmented workspace-view-toggle" data-tour="editor-view-toggle" aria-label="Workspace view"><CommandButton commandId="view.plan2d" className={viewMode === '2d' ? 'is-active' : ''} aria-pressed={viewMode === '2d'}>2D</CommandButton><CommandButton commandId="view.preview3d" className={viewMode === '3d' ? 'is-active' : ''} aria-pressed={viewMode === '3d'}>3D</CommandButton></div>
+        <div className="segmented workspace-view-toggle" data-tour="editor-view-toggle" aria-label="Workspace view"><CommandButton commandId="view.plan2d" className={viewMode === '2d' ? 'is-active' : ''} aria-pressed={viewMode === '2d'}>2D</CommandButton><CommandButton commandId="view.split" className={viewMode === 'split' ? 'is-active' : ''} aria-pressed={viewMode === 'split'}>Split</CommandButton><CommandButton commandId="view.preview3d" className={viewMode === '3d' ? 'is-active' : ''} aria-pressed={viewMode === '3d'}>3D</CommandButton></div>
+        <ThemeToggle />
         <CommandMenu />
         <CommandButton commandId="help.editorTour" className="top-action tour-replay">Tour</CommandButton>
         <CommandButton commandId="app.shortcutSettings" className="top-action">Shortcuts</CommandButton>
@@ -106,8 +173,12 @@ export function PlannerWorkspace({ db, project, showTour, onTourComplete, onBack
       </header>
       {saveError && <div className="workspace-error" role="alert">{saveError}</div>}
       {storageMessage && <div className="workspace-error" role="status">{storageMessage}</div>}
-      <div className="workspace-body">
-        {viewMode === '2d' ? <PlanEditor db={db} store={store} /> : <Suspense fallback={<div className="loading-screen"><p>Loading local 3D preview…</p></div>}><ThreeDView store={store} /></Suspense>}
+      <div className={`workspace-body${viewMode === 'split' ? ' workspace-body--split' : ''}`}>
+        {viewMode === 'split' ? <>
+          <div className="workspace-split-pane"><PlanEditor db={db} store={store} initialCamera={initialCamera} onCameraChange={handleCameraChange} /></div>
+          <div className="workspace-split-divider" />
+          <div className="workspace-split-pane"><Suspense fallback={<div className="loading-screen"><p>Loading local 3D preview…</p></div>}><ThreeDView store={store} /></Suspense></div>
+        </> : viewMode === '2d' ? <PlanEditor db={db} store={store} initialCamera={initialCamera} onCameraChange={handleCameraChange} /> : <Suspense fallback={<div className="loading-screen"><p>Loading local 3D preview…</p></div>}><ThreeDView store={store} /></Suspense>}
       </div>
       {exportOpen && <ExportDialog db={db} document={document} activeLayerId={useWorkspaceStore.getState().activeLayerId ?? document.layers[0].id} flush={() => autosave.flush()} onClose={() => setExportOpen(false)} />}
       {tourOpen && <GuidedTour ariaLabel="Editor tour" steps={EDITOR_TOUR_STEPS} onComplete={() => { setTourOpen(false); void onTourComplete().catch(() => setStorageMessage('The tour preference could not be saved in browser storage.')); }} />}

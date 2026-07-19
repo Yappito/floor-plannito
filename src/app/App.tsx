@@ -1,5 +1,6 @@
 import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
 import { getAppSettings, saveAppSettings, database, type AppSettings, type ProjectRow } from '../persistence/database';
+import { useThemeStore } from '../state/themeStore';
 import { OnboardingDialog } from '../ui/OnboardingDialog';
 import { PlannerWorkspace } from './PlannerWorkspace';
 import { ProjectHome } from './ProjectHome';
@@ -28,6 +29,12 @@ function Application() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [activeProject, setActiveProject] = useState<ProjectRow | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
+  const theme = useThemeStore((s) => s.theme);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    return () => { delete document.documentElement.dataset.theme; };
+  }, [theme]);
 
   useEffect(() => {
     getAppSettings(database).then(setSettings).catch((error: unknown) => {

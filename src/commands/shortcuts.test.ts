@@ -41,6 +41,7 @@ describe('command definitions', () => {
       'help.editorTour': [],
       'view.plan2d': [],
       'view.preview3d': [],
+      'view.split': [],
       'edit.undo': ['Mod+Z'],
       'edit.redo': ['Mod+Shift+Z'],
       'selection.duplicate': ['Mod+D'],
