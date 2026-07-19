@@ -215,5 +215,6 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     slabs: [],
     stairs: [],
     railings: [],
+    zones: [],
   };
 }

@@ -40,6 +40,7 @@ export interface PerformanceCorpusCounts {
   slabs: number;
   stairs: number;
   railings: number;
+  zones: number;
   totalEntities: number;
 }
 
@@ -99,6 +100,7 @@ function countsFor(document: ProjectDocument): PerformanceCorpusCounts {
     slabs: document.slabs.length,
     stairs: document.stairs.length,
     railings: document.railings.length,
+    zones: document.zones.length,
   };
   return {
     ...counts,
@@ -152,6 +154,7 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     slabs: [],
     stairs: [],
     railings: [],
+    zones: [],
   };
   const doorOrientations = [
     { hingeSide: 'start' as const, swingSide: 'positive' as const },

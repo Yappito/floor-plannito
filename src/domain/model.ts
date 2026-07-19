@@ -32,6 +32,7 @@ export const PROJECT_COLLECTION_LIMITS = {
   slabs: 200,
   stairs: 200,
   railings: 500,
+  zones: 50,
 } as const;
 
 export const displayUnitSchema = z.enum(['metric', 'imperial']);
@@ -114,11 +115,24 @@ const roomSchema = z.object({
   id,
   layerId: id,
   name: z.string().trim().min(1).max(80),
+  roomNumber: z.string().max(20).nullable().optional(),
   fill: z.string().regex(/^#[0-9a-f]{6}$/i).nullable(),
   materialTag: z.string().max(80).nullable(),
+  useTag: z.string().max(60).nullable().optional(),
+  finishFloor: z.string().max(80).nullable().optional(),
+  finishWall: z.string().max(80).nullable().optional(),
+  finishCeiling: z.string().max(80).nullable().optional(),
+  targetArea: positive.nullable().optional(),
   wallIds: z.array(z.string()).max(200),
   labelPosition: point.nullable(),
-  ceilingHeight: positive.nullable().default(null),
+  ceilingHeight: positive.nullable().optional(),
+  zoneId: z.string().max(80).nullable().optional(),
+}).strict();
+
+const zoneSchema = z.object({
+  id,
+  name: z.string().trim().min(1).max(80),
+  color: z.string().regex(/^#[0-9a-f]{6}$/i),
 }).strict();
 
 export const wallTypeLayerSchema = z.object({
@@ -377,13 +391,14 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
     slabs: z.array(slabSchema).max(PROJECT_COLLECTION_LIMITS.slabs).default([]),
     stairs: z.array(stairSchema).max(PROJECT_COLLECTION_LIMITS.stairs).default([]),
     railings: z.array(railingSchema).max(PROJECT_COLLECTION_LIMITS.railings).default([]),
+    zones: z.array(zoneSchema).max(PROJECT_COLLECTION_LIMITS.zones).default([]),
   })
   .strict()
   .superRefine((document, context) => {
     const totalEntities = document.layers.length + document.vertices.length + document.walls.length + document.openings.length + document.items.length
       + document.customFurnitureDefinitions.length + document.labels.length + document.dimensions.length + document.backgrounds.length + document.assets.length + document.rooms.length
       + document.guideLines.length + document.guidePoints.length + document.wallTypes.length + document.columns.length + document.beams.length + document.wiringPolylines.length
-      + document.slabs.length + document.stairs.length + document.railings.length;
+      + document.slabs.length + document.stairs.length + document.railings.length + document.zones.length;
     if (totalEntities > MAX_PROJECT_ENTITIES) {
       context.addIssue({ code: 'custom', message: `Project exceeds the ${MAX_PROJECT_ENTITIES.toLocaleString('en-US')} total entity limit` });
       return;
@@ -409,6 +424,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       ['slab', document.slabs],
       ['stair', document.stairs],
       ['railing', document.railings],
+      ['zone', document.zones],
     ] as const;
 
     const idOwners = new Map<string, string>();
@@ -557,7 +573,8 @@ export type Slab = z.infer<typeof slabSchema>;
 export type StairType = z.infer<typeof stairTypeSchema>;
 export type Stair = z.infer<typeof stairSchema>;
 export type Railing = z.infer<typeof railingSchema>;
-export { columnShapeSchema, columnSchema, beamSchema, wiringPolylineSchema, slabSchema, stairSchema, stairTypeSchema, railingSchema };
+export type Zone = z.infer<typeof zoneSchema>;
+export { columnShapeSchema, columnSchema, beamSchema, wiringPolylineSchema, slabSchema, stairSchema, stairTypeSchema, railingSchema, zoneSchema };
 
 export function assertProjectCollectionLimits(input: unknown): void {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Project document collections are invalid.');
@@ -565,7 +582,7 @@ export function assertProjectCollectionLimits(input: unknown): void {
   // Collections added in schema v3 may be absent in v1/v2 documents before migration.
   // guideLines and guidePoints were added as optional (default []) collections in schema v2.
   // columns, beams, and wiringPolylines were added as optional (default []) collections in schema v2.
-  const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints', 'wallTypes', 'columns', 'beams', 'wiringPolylines', 'slabs', 'stairs', 'railings']);
+    const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints', 'wallTypes', 'columns', 'beams', 'wiringPolylines', 'slabs', 'stairs', 'railings', 'zones']);
   let totalEntities = 0;
   for (const [name, limit] of Object.entries(PROJECT_COLLECTION_LIMITS)) {
     const collection = candidate[name];

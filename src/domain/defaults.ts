@@ -63,5 +63,6 @@ export function createDefaultProject(name = 'Untitled plan', displayUnit: Displa
     slabs: [],
     stairs: [],
     railings: [],
+    zones: [],
   };
 }
