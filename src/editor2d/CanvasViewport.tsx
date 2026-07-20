@@ -440,6 +440,41 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
         ctx.restore();
       }
 
+      // Roofs
+      for (const roof of document.roofs.filter((r) => r.layerId === layer.id)) {
+        if (roof.vertices.length < 3) continue;
+        const selected = selectedSet.has(roof.id);
+        ctx.save();
+        ctx.fillStyle = selected ? 'rgba(193,94,62,0.25)' : 'rgba(200,200,200,0.35)';
+        ctx.strokeStyle = selected ? '#c15e3e' : '#888';
+        ctx.lineWidth = 1 / scale;
+        if (roof.roofType !== 'flat') ctx.setLineDash([0.1 / scale, 0.05 / scale]);
+        ctx.beginPath();
+        ctx.moveTo(roof.vertices[0].x, roof.vertices[0].y);
+        for (let i = 1; i < roof.vertices.length; i++) {
+          ctx.lineTo(roof.vertices[i].x, roof.vertices[i].y);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Slope arrow for pitched roofs
+        if (roof.roofType !== 'flat') {
+          ctx.setLineDash([]);
+          const cx = roof.vertices.reduce((s, p) => s + p.x, 0) / roof.vertices.length;
+          const cy = roof.vertices.reduce((s, p) => s + p.y, 0) / roof.vertices.length;
+          const arrowLen = 0.5;
+          const adx = Math.cos(roof.ridgeDirection) * arrowLen;
+          const ady = Math.sin(roof.ridgeDirection) * arrowLen;
+          ctx.strokeStyle = '#666';
+          ctx.lineWidth = 1.5 / scale;
+          ctx.beginPath();
+          ctx.moveTo(cx - adx, cy - ady);
+          ctx.lineTo(cx + adx, cy + ady);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       // Labels.
       ctx.font = `${0.24}px Georgia, serif`;
       for (const label of document.labels.filter((l) => l.layerId === layer.id)) {

@@ -2,7 +2,7 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-20
-next_package: "W11 complete. Continue to W12 (P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8: Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision)"
+next_package: "P4.1 done. Continue to P4.2 (IFC export / glTF / DXF-in)"
 p4_6_commit: b901255
 p4_5_commit: b06793a
 p3_5_commit: bf91888
@@ -124,6 +124,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### State
 
+- **P4.1 is done.** RoofType schema (flat/shed/gable/hip) and Roof schema with polygon footprint, pitch, overhang, fascia, elevation, thickness, and ridgeDirection fields. 200-item collection cap with `.default([])` backward compatibility. Store CRUD methods (addRoof, updateRoof, deleteRoof) with undo/redo via execute pattern. SVG rendering with dashed outline and slope arrow+pitch label for pitched roofs. Canvas 2D rendering with stroke/fill/dash/arrow. 3D rendering: ExtrudeGeometry for flat roofs, custom BufferGeometry with triangular faces for pitched roofs (ridge at computed height from pitch and span). SVG export with .roof CSS class. DXF export on ROOFS layer. Section/elevation integration with roof-cut detection and rendering. Schedule takeoff (footprint area). Sheet and design option filtering. Accessible entity list. Inspector property panel with type selector, pitch, overhang, thickness, elevation, fascia, and ridge direction. All renderers updated (PlanEditor, CanvasViewport, ThreeDView). No schema version bump, no new dependencies, no Dexie/archive change. Performance corpus regenerated.
 - **P4.6 is done.** `autoBackup.ts` utility with feature detection for File System Access API, folder request dialog, permission-verified file writing, and rotation (10 most recent `.floorplannito` files). Subscriber pattern for React integration. Workspace bar UI with folder select/revoke button, error/status display. Save-flow integration triggers backup after each successful save. 3 focused tests. No schema version bump, no new dependencies, no Dexie/archive change.
 - **P4.5 is done.** `Snapshot` schema with JSON-serialized document storage (20-item cap, `.default([])` backward-compatible). `createSnapshot`/`compareSnapshots`/`entityCountDiff`/`compareSvgOverlay` utilities provide diff and side-by-side compare. 3 store CRUD methods (add, delete, restore). 5 focused tests. No schema version bump, no new dependencies, no Dexie/archive change.
 - **P3.5 is done.** `DesignOptionSet`/`DesignOption`/`DesignOptionEntity` schemas added (20 sets, 500 entity mappings, `.default([])` backward-compatible). `filterDocumentByActiveOptions` and `optionsForCompare` utilities provide filtering logic. 6 store CRUD methods. 7 focused tests. No schema version bump, no new dependencies, no Dexie/archive change.
@@ -159,7 +160,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W11** (P3.3 → P3.5 → P4.5 → P4.6: Sections/elevations, design options, snapshots + compare, auto-backup). **All four packages are done. W11 is complete.** Continue to **W12** (P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8: Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision).
+Current wave: **W12** (P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8: Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision). **P4.1 is done.** Continue to **P4.2** (IFC/glTF export and bounded DXF import).
 
 ## Work packages
 
@@ -228,7 +229,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 
 | ID | Status | Dependencies | Deliverable / acceptance summary | Next action |
 | --- | --- | --- | --- | --- |
-| **P4.1** | **backlog** | P2.5, P2.7, P3.4 | Add parametric flat/shed/gable/hip roofs with footprint, pitch, overhang/fascia, level ownership, 2D slope symbology, and 3D geometry. | Define roof/host intersections and failure behavior on complex footprints. |
+| **P4.1** | **done** | P2.5, P2.7, P3.4 | Add parametric flat/shed/gable/hip roofs with footprint, pitch, overhang/fascia, level ownership, 2D slope symbology, and 3D geometry. | Complete. Roof schema with 200-item cap, store CRUD, SVG/Canvas/3D/DXF rendering, SVG export, section/elevation integration, schedule takeoff, sheet and design option filtering. |
 | **P4.2** | **backlog** | P2 building entities, P3.7, P4.1, CSP/WASM evaluation | Export bounded IFC and glTF, and import a strict bounded DXF trace subset; preserve the exclusion of SVG and arbitrary 3D model import. | Evaluate bundled `web-ifc` WASM/CSP requirements and write DXF preflight limits before committing dependencies. |
 | **P4.3** | **backlog** | P1.7, P3.4, P4.1 | Add local sun/shadow controls, first-person collision walk mode, advanced 3D presentation, and experimental feature-detected WebXR without network fetches. | Establish browser/performance budgets and feature fallbacks; evaluate WebXR only after core 3D is stable. |
 | **P4.4** | **backlog** | P1.1, P1.6, P1.10, P2.5, P2.7, P2.9, P3.4 | Add configurable local egress, occupancy, accessibility, daylight/ventilation, thermal, and kitchen checks, all visibly advisory and testable. | Define jurisdiction-neutral formulas, user inputs, limits, and mandatory disclaimer placement. |
@@ -638,3 +639,4 @@ All founding constraints satisfied: browser-local, zero backend, no new dependen
 | 2026-07-20 | `npm run build` for P4.6 | **Pass** | Production build passed with 376 modules transformed. |
 | 2026-07-20 | `git diff --check` for P4.6 | **Pass** | No whitespace errors. |
 | 2026-07-20 | P4.6 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (File System Access API is native browser API — no eval, no fetch, no new dependencies). No schema version bump, no Dexie/archive change. Feature-detected — gracefully degrades in unsupported browsers (Firefox, Safari). One document format preserved. Backup files are `.floorplannito` archives (existing format). |
+| 2026-07-20 | P4.1 focused schema, store, and rendering regression set | **Pass** | 740/740 unit tests pass across 60 files. Roof schema (flat/shed/gable/hip with 200-item cap), store CRUD (add/update/delete plus deleteLayer integration), SVG rendering (dashed outline + slope arrow for pitched roofs), Canvas 2D rendering (fill/stroke/dash + arrow), 3D rendering (ExtrudeGeometry for flat, BufferGeometry for pitched), SVG export, DXF export (ROOFS layer), section/elevation integration (roof-cut detection), schedule takeoff (footprint area), sheet and design option filtering all added. Performance corpus regenerated for `roofs: []` addition. `npm run typecheck` passes. `npm run test:e2e` passes (5/5). `git diff --check` passes. No new dependencies, no schema version bump (`.default([])` backward-compatible), no Dexie/archive change. |

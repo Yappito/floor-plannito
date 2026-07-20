@@ -235,6 +235,68 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
       mesh.rotation.x = 0;
       scene.add(mesh);
     }
+    // Roofs
+    for (const roof of document.roofs.filter((r) => r.layerId === layer.id)) {
+      if (roof.vertices.length < 3) continue;
+      const baseZ = layer.elevation + roof.elevation;
+      const roofColor = selectedIds.includes(roof.id) ? '#c15e3e' : '#a09080';
+      const material = new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.8, side: THREE.DoubleSide });
+      if (roof.roofType === 'flat') {
+        // Flat roof: extruded polygon
+        const shape = new THREE.Shape();
+        shape.moveTo(roof.vertices[0].x, -roof.vertices[0].y);
+        for (let i = 1; i < roof.vertices.length; i++) {
+          shape.lineTo(roof.vertices[i].x, -roof.vertices[i].y);
+        }
+        shape.closePath();
+        const geo = new THREE.ExtrudeGeometry(shape, { depth: roof.thickness, bevelEnabled: false });
+        const mesh = new THREE.Mesh(geo, material);
+        mesh.position.set(0, baseZ, 0);
+        scene.add(mesh);
+      } else {
+        // Pitched roof: compute ridge line and build faces
+        const n = roof.vertices.length;
+        const cx = roof.vertices.reduce((s, p) => s + p.x, 0) / n;
+        const cy = roof.vertices.reduce((s, p) => s + p.y, 0) / n;
+        const rd = roof.ridgeDirection;
+        const rdx = Math.cos(rd);
+        const rdy = Math.sin(rd);
+        // Project each vertex onto the ridge axis to find the span
+        let minProj = Infinity, maxProj = -Infinity;
+        for (const p of roof.vertices) {
+          const proj = (p.x - cx) * rdx + (p.y - cy) * rdy;
+          if (proj < minProj) minProj = proj;
+          if (proj > maxProj) maxProj = proj;
+        }
+        const span = Math.max(maxProj - minProj, 0.01);
+        const pitchRad = roof.pitch * Math.PI / 180;
+        const ridgeHeight = span / 2 * Math.tan(pitchRad);
+        // Build 3D vertices: footprint at base, ridge vertices at peak
+        const verts3D: number[] = [];
+        const ridgeX = cx + ((maxProj + minProj) / 2) * rdx;
+        const ridgeY = cy + ((maxProj + minProj) / 2) * rdy;
+        const ridgeTopZ = baseZ + roof.thickness + ridgeHeight;
+        const baseZTop = baseZ + roof.thickness;
+        // For each edge of the footprint, create a triangular face sloping to the ridge
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n;
+          const p0 = roof.vertices[i];
+          const p1 = roof.vertices[j];
+          // Face: two triangles forming a quad from edge to ridge
+          // Triangle 1: p0-base, p1-base, ridge-top
+          verts3D.push(p0.x, -p0.y, baseZTop, p1.x, -p1.y, baseZTop, ridgeX, -ridgeY, ridgeTopZ);
+          // Triangle 2: p0-base, ridge-top, p1-base (separate for hip-style or gable)
+          // For gable/hip, create the underside
+          verts3D.push(p0.x, -p0.y, baseZ, p1.x, -p1.y, baseZ, p0.x, -p0.y, baseZTop);
+          verts3D.push(p1.x, -p1.y, baseZ, p1.x, -p1.y, baseZTop, p0.x, -p0.y, baseZTop);
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(verts3D, 3));
+        geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(geo, material);
+        scene.add(mesh);
+      }
+    }
     // Stairs (simplified box representation)
     for (const stair of document.stairs.filter((s) => s.layerId === layer.id)) {
       const dx = stair.endX - stair.startX;

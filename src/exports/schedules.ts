@@ -174,7 +174,7 @@ export function quantityTakeoff(document: ProjectDocument): Schedule[] {
   // Slab takeoff
   if (document.slabs.length > 0) {
     let totalArea = 0;
-    let totalCount = document.slabs.length;
+    const totalCount = document.slabs.length;
     for (const slab of document.slabs) {
       // Simple polygon area
       let area = 0;
@@ -191,6 +191,35 @@ export function quantityTakeoff(document: ProjectDocument): Schedule[] {
       name: 'Slab Takeoff',
       columns: [
         { key: 'totalArea', label: 'Total Area' },
+        { key: 'count', label: 'Count' },
+      ],
+      rows: [{
+        totalArea: formatArea(totalArea, document.settings.displayUnit),
+        count: totalCount,
+      }],
+    });
+  }
+
+  // Roof takeoff
+  if (document.roofs.length > 0) {
+    let totalArea = 0;
+    const totalCount = document.roofs.length;
+    for (const roof of document.roofs) {
+      // Simple polygon area
+      let area = 0;
+      const n = roof.vertices.length;
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        area += roof.vertices[i].x * roof.vertices[j].y;
+        area -= roof.vertices[j].x * roof.vertices[i].y;
+      }
+      totalArea += Math.abs(area) / 2;
+    }
+
+    schedules.push({
+      name: 'Roof Takeoff',
+      columns: [
+        { key: 'totalArea', label: 'Total Footprint Area' },
         { key: 'count', label: 'Count' },
       ],
       rows: [{

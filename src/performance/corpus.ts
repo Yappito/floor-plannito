@@ -109,6 +109,7 @@ function countsFor(document: ProjectDocument): PerformanceCorpusCounts {
     slabs: document.slabs.length,
     stairs: document.stairs.length,
     railings: document.railings.length,
+    roofs: document.roofs.length,
     zones: document.zones.length,
     dimensionStyles: document.dimensionStyles.length,
     leaders: document.leaders.length,
@@ -125,7 +126,7 @@ function countsFor(document: ProjectDocument): PerformanceCorpusCounts {
     totalEntities: counts.layers + counts.vertices + counts.walls + counts.openings + counts.items
       + counts.customFurnitureDefinitions + counts.labels + counts.dimensions + counts.backgrounds + counts.assets + counts.rooms
       + counts.wallTypes + counts.guideLines + counts.guidePoints + counts.columns + counts.beams + counts.wiringPolylines
-      + counts.slabs + counts.stairs + counts.railings + counts.zones + counts.dimensionStyles + counts.leaders + counts.markers + counts.revisionClouds + counts.sheets + counts.levels
+      + counts.slabs + counts.stairs + counts.railings + counts.roofs + counts.zones + counts.dimensionStyles + counts.leaders + counts.markers + counts.revisionClouds + counts.sheets + counts.levels
       + counts.designOptionSets + counts.designOptionEntities + counts.snapshots,
   };
 }
@@ -175,6 +176,7 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     slabs: [],
     stairs: [],
     railings: [],
+    roofs: [],
     zones: [],
     dimensionStyles: [],
     leaders: [],

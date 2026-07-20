@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { createDefaultProject } from '../domain/defaults';
 import { createId } from '../domain/defaults';
 import { createSnapshot, compareSnapshots, entityCountDiff } from './snapshots';
-import type { ProjectDocument } from '../domain/model';
 
 describe('createSnapshot', () => {
   it('creates a snapshot with the given name', () => {

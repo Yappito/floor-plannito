@@ -2,7 +2,7 @@ import type { ProjectDocument, SectionLine, Elevation } from '../domain/model';
 import { indexProjectDocument } from '../domain/documentIndexes';
 
 export interface SectionCutElement {
-  kind: 'wall-cut' | 'wall-background' | 'slab-cut' | 'opening-void' | 'stair-cut' | 'column-cut' | 'beam-cut';
+  kind: 'wall-cut' | 'wall-background' | 'slab-cut' | 'roof-cut' | 'opening-void' | 'stair-cut' | 'column-cut' | 'beam-cut';
   offsetX: number;    // offset along section line in metres
   baseElevation: number;
   width: number;      // thickness visible in section (m)
@@ -221,6 +221,30 @@ export function deriveSectionCut(
     }
   }
 
+  // Find roofs near the section line
+  for (const roof of document.roofs) {
+    const layer = document.layers.find((l) => l.id === roof.layerId);
+    const baseElev = layer ? (levelElevations.get(roof.layerId) ?? 0) + roof.elevation : 0;
+    // Check if any roof edge intersects the section line
+    for (let i = 0; i < roof.vertices.length; i++) {
+      const vi = roof.vertices[i];
+      const vj = roof.vertices[(i + 1) % roof.vertices.length];
+      const intersection = lineSegmentIntersection(sx, sy, ex, ey, vi.x, vi.y, vj.x, vj.y);
+      if (intersection) {
+        const offsetX = projectPointOnSectionLine(intersection.x, intersection.y, sx, sy, ex, ey);
+        const roofHeight = roof.roofType === 'flat' ? roof.thickness : Math.min(roof.thickness + Math.tan(roof.pitch * Math.PI / 180) * 2, cutDepth);
+        elements.push({
+          kind: 'roof-cut',
+          offsetX,
+          baseElevation: baseElev,
+          width: 0.2,
+          height: roofHeight,
+          label: `${roof.roofType} roof`,
+        });
+      }
+    }
+  }
+
   // Find columns near the section line
   for (const column of document.columns) {
     const layer = document.layers.find((l) => l.id === column.layerId);
@@ -333,6 +357,13 @@ export function renderSectionToSvg(result: SectionCutResult): string {
       }
       case 'slab-cut': {
         parts.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#b8c9b8" stroke="#314a40" stroke-width="0.5"/>`);
+        break;
+      }
+      case 'roof-cut': {
+        parts.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#d4c8b0" stroke="#8a7a6a" stroke-width="0.5" stroke-dasharray="1,0.8"/>`);
+        if (el.label) {
+          parts.push(`<text x="${x + w / 2}" y="${y - 1}" text-anchor="middle" font-size="2" fill="#8a7a6a">${el.label}</text>`);
+        }
         break;
       }
       case 'opening-void': {

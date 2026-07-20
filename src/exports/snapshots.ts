@@ -29,7 +29,7 @@ export function compareSnapshots(a: Snapshot, b: Snapshot): SnapshotDiff {
   const docA = parseDoc(a);
   const docB = parseDoc(b);
 
-  const entityTypes = ['walls', 'openings', 'items', 'rooms', 'labels', 'dimensions', 'slabs', 'stairs', 'columns', 'beams', 'railings', 'wiringPolylines', 'leaders', 'markers', 'revisionClouds'] as const;
+  const entityTypes = ['walls', 'openings', 'items', 'rooms', 'labels', 'dimensions', 'slabs', 'stairs', 'columns', 'beams', 'railings', 'roofs', 'wiringPolylines', 'leaders', 'markers', 'revisionClouds'] as const;
 
   const added: { entityType: string; count: number }[] = [];
   const removed: { entityType: string; count: number }[] = [];

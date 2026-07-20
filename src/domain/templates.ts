@@ -223,6 +223,7 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     slabs: [],
     stairs: [],
     railings: [],
+    roofs: [],
     zones: [],
     levels: [{ id: levelId, name: 'Ground floor', datumElevation: 0, type: 'floor' as const, aboveLevelId: null, backgroundColor: null, underlayOpacity: 0.2 }],
     dimensionStyles: [],

@@ -146,8 +146,8 @@ export function setCanvasViewportThresholdOverride(value: number | null): void {
  * label 1; each dimension 5; each background 1 image. Exported for tests.
  */
 // eslint-disable-next-line react-refresh/only-export-components -- exported for threshold tests.
-export function estimateSvgElementCount(document: Pick<ProjectDocument, 'walls' | 'openings' | 'items' | 'labels' | 'dimensions' | 'backgrounds' | 'columns' | 'beams' | 'wiringPolylines' | 'slabs' | 'stairs' | 'railings' | 'leaders' | 'markers' | 'revisionClouds'>): number {
-  return document.walls.length * 4 + document.openings.length * 3 + document.items.length * 2 + document.labels.length + document.dimensions.length * 5 + document.backgrounds.length + document.columns.length * 2 + document.beams.length * 2 + document.wiringPolylines.length * 2 + document.slabs.length * 2 + document.stairs.length * 2 + document.railings.length * 2 + document.leaders.length * 4 + document.markers.length * 3 + document.revisionClouds.length * 6;
+export function estimateSvgElementCount(document: Pick<ProjectDocument, 'walls' | 'openings' | 'items' | 'labels' | 'dimensions' | 'backgrounds' | 'columns' | 'beams' | 'wiringPolylines' | 'slabs' | 'stairs' | 'railings' | 'roofs' | 'leaders' | 'markers' | 'revisionClouds'>): number {
+  return document.walls.length * 4 + document.openings.length * 3 + document.items.length * 2 + document.labels.length + document.dimensions.length * 5 + document.backgrounds.length + document.columns.length * 2 + document.beams.length * 2 + document.wiringPolylines.length * 2 + document.slabs.length * 2 + document.stairs.length * 2 + document.railings.length * 2 + document.roofs.length * 3 + document.leaders.length * 4 + document.markers.length * 3 + document.revisionClouds.length * 6;
 }
 
 function RailCommandButton({ commandId, icon, active, dataTour }: { commandId: CommandId; icon: string; active?: boolean; dataTour?: string }) {
@@ -196,7 +196,7 @@ function useAssetUrls(db: FloorPlanDatabase, document: ProjectDocument): { urls:
   return { urls, error };
 }
 
-function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | 'guide-line' | 'guide-point' | 'column' | 'beam' | 'wiring-polyline' | 'slab' | 'stair' | 'railing' | 'leader' | 'marker' | 'revision-cloud' | 'dimension-style' | null {
+function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | 'guide-line' | 'guide-point' | 'column' | 'beam' | 'wiring-polyline' | 'slab' | 'stair' | 'railing' | 'roof' | 'leader' | 'marker' | 'revision-cloud' | 'dimension-style' | null {
   if (document.rooms.some((entry) => entry.id === id)) return 'room';
   if (document.walls.some((entry) => entry.id === id)) return 'wall';
   if (document.openings.some((entry) => entry.id === id)) return 'opening';
@@ -212,6 +212,7 @@ function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' |
   if (document.slabs.some((entry) => entry.id === id)) return 'slab';
   if (document.stairs.some((entry) => entry.id === id)) return 'stair';
   if (document.railings.some((entry) => entry.id === id)) return 'railing';
+  if (document.roofs.some((entry) => entry.id === id)) return 'roof';
   if (document.leaders.some((entry) => entry.id === id)) return 'leader';
   if (document.markers.some((entry) => entry.id === id)) return 'marker';
   if (document.revisionClouds.some((entry) => entry.id === id)) return 'revision-cloud';
@@ -717,6 +718,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.slabs = draftDocument.slabs.filter((slab) => !selectedIdSet.has(slab.id));
         draftDocument.stairs = draftDocument.stairs.filter((stair) => !selectedIdSet.has(stair.id));
         draftDocument.railings = draftDocument.railings.filter((railing) => !selectedIdSet.has(railing.id));
+        draftDocument.roofs = draftDocument.roofs.filter((roof) => !selectedIdSet.has(roof.id));
         draftDocument.leaders = draftDocument.leaders.filter((entry) => !selectedIdSet.has(entry.id));
         draftDocument.markers = draftDocument.markers.filter((entry) => !selectedIdSet.has(entry.id));
         draftDocument.revisionClouds = draftDocument.revisionClouds.filter((entry) => !selectedIdSet.has(entry.id));
@@ -745,6 +747,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.slabs.filter((slab) => selectedIdSet.has(slab.id)).forEach((slab) => { slab.vertices.forEach((p) => { p.x += delta.x; p.y += delta.y; }); });
         draftDocument.stairs.filter((stair) => selectedIdSet.has(stair.id)).forEach((stair) => { stair.startX += delta.x; stair.startY += delta.y; stair.endX += delta.x; stair.endY += delta.y; });
         draftDocument.railings.filter((railing) => selectedIdSet.has(railing.id)).forEach((railing) => { railing.vertices.forEach((p) => { p.x += delta.x; p.y += delta.y; }); });
+        draftDocument.roofs.filter((roof) => selectedIdSet.has(roof.id)).forEach((roof) => { roof.vertices.forEach((p) => { p.x += delta.x; p.y += delta.y; }); });
         draftDocument.dimensions.filter((dimension) => selectedIdSet.has(dimension.id)).forEach((dimension) => { dimension.start.x += delta.x; dimension.start.y += delta.y; dimension.end.x += delta.x; dimension.end.y += delta.y; });
         draftDocument.leaders.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => {
           for (const p of entry.points) { p.x += delta.x; p.y += delta.y; }
@@ -807,6 +810,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.slabs.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), vertices: entry.vertices.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.slabs.push(copy); newIds.push(copy.id); });
         draftDocument.stairs.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), startX: entry.startX + shift, startY: entry.startY + shift, endX: entry.endX + shift, endY: entry.endY + shift }; draftDocument.stairs.push(copy); newIds.push(copy.id); });
         draftDocument.railings.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), vertices: entry.vertices.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.railings.push(copy); newIds.push(copy.id); });
+        draftDocument.roofs.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), vertices: entry.vertices.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.roofs.push(copy); newIds.push(copy.id); });
         draftDocument.leaders.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => {
           const copy = { ...entry, id: createId(), points: entry.points.map((p) => ({ x: p.x + shift, y: p.y + shift })), textPosition: entry.textPosition ? { x: entry.textPosition.x + shift, y: entry.textPosition.y + shift } : null };
           draftDocument.leaders.push(copy);
@@ -2101,6 +2105,30 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
               const maxY = Math.max(...railing.vertices.map(p => p.y));
               return <rect key={railing.id} data-eid={railing.id} className="entity-hit" x={minX - 0.1} y={minY - 0.1} width={Math.max(0.2, maxX - minX + 0.2)} height={Math.max(0.2, maxY - minY + 0.2)} onPointerDown={(event) => entityPointerDown(railing.id, event)} />;
             })}
+            {/* Roofs */}
+            {!useCanvasViewport && document.roofs.filter((roof) => roof.layerId === layer.id).map((roof) => {
+              const isSelected = selectedIds.includes(roof.id);
+              const pts = roof.vertices.map(p => `${p.x},${p.y}`).join(' ');
+              // Slope arrow direction
+              const cx = roof.vertices.reduce((s, p) => s + p.x, 0) / roof.vertices.length;
+              const cy = roof.vertices.reduce((s, p) => s + p.y, 0) / roof.vertices.length;
+              const arrowLen = 0.5;
+              const adx = Math.cos(roof.ridgeDirection) * arrowLen;
+              const ady = Math.sin(roof.ridgeDirection) * arrowLen;
+              return <g key={roof.id} data-eid={roof.id} className={isSelected ? 'is-selected' : ''} onPointerDown={(event) => entityPointerDown(roof.id, event)}>
+                <polygon points={pts} fill={isSelected ? 'rgba(193,94,62,0.25)' : 'rgba(200,200,200,0.35)'} stroke={isSelected ? '#c15e3e' : '#888'} strokeWidth={1 / camera.zoom} strokeDasharray={roof.roofType === 'flat' ? 'none' : `${0.1 / camera.zoom} ${0.05 / camera.zoom}`} />
+                {roof.roofType !== 'flat' && <><line x1={cx - adx} y1={cy - ady} x2={cx + adx} y2={cy + ady} stroke="#666" strokeWidth={1.5 / camera.zoom} markerEnd={isSelected ? 'none' : 'url(#arrowhead)'} />
+                  <text x={cx + adx + 0.1} y={cy + ady} fill="#666" fontSize={0.2 / camera.zoom} textAnchor="start">{roof.pitch}°</text></>}
+              </g>;
+            })}
+            {useCanvasViewport && document.roofs.filter((roof) => roof.layerId === layer.id).map((roof) => {
+              if (roof.vertices.length < 3) return null;
+              const minX = Math.min(...roof.vertices.map(p => p.x));
+              const minY = Math.min(...roof.vertices.map(p => p.y));
+              const maxX = Math.max(...roof.vertices.map(p => p.x));
+              const maxY = Math.max(...roof.vertices.map(p => p.y));
+              return <rect key={roof.id} data-eid={roof.id} className="entity-hit" x={minX} y={minY} width={maxX - minX} height={maxY - minY} onPointerDown={(event) => entityPointerDown(roof.id, event)} />;
+            })}
           </g>)}
           {/* Guide lines */}
           {!useCanvasViewport && document.guideLines.filter((gl) => gl.layerId === activeLayerId).map((gl) => {
@@ -2255,6 +2283,23 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           if (!polyline) return null;
           return <div className="property-grid"><strong>Wiring polyline</strong><small>{polyline.points.length} points · {formatLength(polyline.points.slice(0, -1).reduce((sum, p, i) => sum + distance(p, polyline.points[i + 1]), 0), document.settings.displayUnit)}</small><label className="check-row"><input type="checkbox" checked={polyline.routed} onChange={(event) => store.getState().updateWiringPolyline(polyline.id, { routed: event.target.checked })} /> Routed</label></div>;
         })()}
+        {(() => {
+          const roof = document.roofs.find((r) => r.id === selected);
+          if (!roof) return null;
+          const area = Math.abs(roof.vertices.reduce((s, p, i, arr) => {
+            const j = (i + 1) % arr.length;
+            return s + p.x * arr[j].y - arr[j].x * p.y;
+          }, 0)) / 2;
+          return <div className="property-grid"><strong>Roof · {roof.roofType}</strong><small>{formatArea(area, document.settings.displayUnit)} footprint</small>
+            <label className="property-field"><span>Type</span><select disabled={!selectedEditable} value={roof.roofType} onChange={(event) => { try { store.getState().updateRoof(roof.id, { roofType: event.target.value as import('../domain/model').RoofType }); } catch (error) { reportError(error); } }}><option value="flat">Flat</option><option value="shed">Shed</option><option value="gable">Gable</option><option value="hip">Hip</option></select></label>
+            <PropertyField disabled={!selectedEditable} label="Pitch" value={roof.pitch} suffix="°" onCommit={(value) => { if (value >= 0 && value <= 89) store.getState().updateRoof(roof.id, { pitch: value }); }} />
+            <PropertyField disabled={!selectedEditable} label="Overhang" value={roof.overhang} suffix="m" onCommit={(value) => { if (value >= 0) store.getState().updateRoof(roof.id, { overhang: value }); }} />
+            <PropertyField disabled={!selectedEditable} label="Thickness" value={roof.thickness} suffix="m" onCommit={(value) => { if (value > 0) store.getState().updateRoof(roof.id, { thickness: value }); }} />
+            <PropertyField disabled={!selectedEditable} label="Elevation" value={roof.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateRoof(roof.id, { elevation: value }); }} />
+            <PropertyField disabled={!selectedEditable} label="Fascia depth" value={roof.fasciaDepth} suffix="m" onCommit={(value) => { if (value >= 0) store.getState().updateRoof(roof.id, { fasciaDepth: value }); }} />
+            {roof.roofType !== 'flat' && <PropertyField disabled={!selectedEditable} label="Ridge dir." value={roof.ridgeDirection * 180 / Math.PI} suffix="°" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateRoof(roof.id, { ridgeDirection: value * Math.PI / 180 }); }} />}
+          </div>;
+        })()}
         {selected && <CommandButton commandId="selection.delete" className="danger-button" />}
       </section>
       <section className="entity-section"><span className="eyebrow">Accessible selection</span><h2>Entities</h2><div className="entity-list">{([
@@ -2276,6 +2321,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         ...document.slabs.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Slab ${index + 1}` })),
         ...document.stairs.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Stair ${index + 1}` })),
         ...document.railings.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Railing ${index + 1}` })),
+        ...document.roofs.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Roof ${index + 1} (${entry.roofType})` })),
       ]).map((entry) => <button key={entry.id} className={selectedIds.includes(entry.id) ? 'is-selected' : ''} aria-pressed={selectedIds.includes(entry.id)} onClick={(event) => select(event.shiftKey ? [...selectedIds.filter((id) => id !== entry.id), ...(selectedIds.includes(entry.id) ? [] : [entry.id])] : [entry.id])}>{entry.label}</button>)}</div></section>
       {useMemo(() => {
         if (document.vertices.length === 0 && document.walls.length === 0) return null;

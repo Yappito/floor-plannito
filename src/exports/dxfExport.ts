@@ -320,6 +320,17 @@ export function exportToDxf(document: ProjectDocument): string {
     }
   }
 
+  // Roofs
+  for (const roof of document.roofs) {
+    if (roof.vertices.length < 2) continue;
+    for (let i = 0; i < roof.vertices.length; i++) {
+      const next = (i + 1) % roof.vertices.length;
+      p('0', 'LINE', '8', 'ROOFS');
+      p('10', n(roof.vertices[i].x), '20', n(roof.vertices[i].y), '30', n(roof.elevation));
+      p('11', n(roof.vertices[next].x), '21', n(roof.vertices[next].y), '31', n(roof.elevation));
+    }
+  }
+
   // Wiring polylines
   for (const wire of document.wiringPolylines) {
     for (let i = 0; i < wire.points.length - 1; i++) {

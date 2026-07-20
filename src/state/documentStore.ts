@@ -21,6 +21,7 @@ import type {
   ProjectDocument,
   Railing,
   RevisionCloud,
+  Roof,
   SectionLine,
   Sheet,
   Slab,
@@ -130,6 +131,9 @@ export interface DocumentState {
   addRailing: (railing: Railing) => void;
   updateRailing: (id: string, changes: Partial<Omit<Railing, 'id'>>) => void;
   deleteRailing: (id: string) => void;
+  addRoof: (roof: Roof) => void;
+  updateRoof: (id: string, changes: Partial<Omit<Roof, 'id'>>) => void;
+  deleteRoof: (id: string) => void;
   addLevel: (level: Level) => void;
   updateLevel: (id: string, changes: Partial<Omit<Level, 'id'>>) => void;
   deleteLevel: (id: string) => void;
@@ -446,6 +450,7 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       draft.slabs = draft.slabs.filter((entry) => entry.layerId !== id);
       draft.stairs = draft.stairs.filter((entry) => entry.layerId !== id);
       draft.railings = draft.railings.filter((entry) => entry.layerId !== id);
+      draft.roofs = draft.roofs.filter((entry) => entry.layerId !== id);
       draft.leaders = draft.leaders.filter((entry) => entry.layerId !== id);
       draft.markers = draft.markers.filter((entry) => entry.layerId !== id);
       draft.revisionClouds = draft.revisionClouds.filter((entry) => entry.layerId !== id);
@@ -582,6 +587,16 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
     deleteRailing: (id) => get().execute('Delete railing', (draft) => {
       if (!draft.railings.some((entry) => entry.id === id)) throw new Error(`Railing not found: ${id}`);
       draft.railings = draft.railings.filter((entry) => entry.id !== id);
+    }),
+    addRoof: (roof) => get().execute('Add roof', (draft) => { draft.roofs.push(roof); }),
+    updateRoof: (id, changes) => get().execute('Update roof', (draft) => {
+      const roof = draft.roofs.find((entry) => entry.id === id);
+      if (!roof) throw new Error(`Roof not found: ${id}`);
+      Object.assign(roof, changes);
+    }),
+    deleteRoof: (id) => get().execute('Delete roof', (draft) => {
+      if (!draft.roofs.some((entry) => entry.id === id)) throw new Error(`Roof not found: ${id}`);
+      draft.roofs = draft.roofs.filter((entry) => entry.id !== id);
     }),
     addLevel: (level) => get().execute('Add level', (draft) => { draft.levels.push(level); }),
     updateLevel: (id, changes) => get().execute('Update level', (draft) => {

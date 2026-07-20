@@ -1,6 +1,6 @@
 import type { ProjectDocument } from './model';
 
-const entityCollections = ['vertices', 'walls', 'openings', 'items', 'labels', 'dimensions', 'backgrounds', 'leaders', 'markers', 'revisionClouds', 'columns', 'beams', 'wiringPolylines', 'slabs', 'stairs', 'railings', 'guideLines', 'guidePoints'] as const;
+const entityCollections = ['vertices', 'walls', 'openings', 'items', 'labels', 'dimensions', 'backgrounds', 'leaders', 'markers', 'revisionClouds', 'columns', 'beams', 'wiringPolylines', 'slabs', 'stairs', 'railings', 'roofs', 'guideLines', 'guidePoints'] as const;
 
 export function entityLayerId(document: ProjectDocument, entityId: string): string | null {
   for (const collection of entityCollections) {

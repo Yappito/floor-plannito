@@ -173,6 +173,22 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
       layerMarkup.push(`<polygon class="slab" points="${pts}"/>`);
       for (const p of slab.vertices) points.push(p);
     }
+    /* Roofs */
+    for (const roof of document.roofs.filter((entry) => entry.layerId === layer.id)) {
+      const pts = roof.vertices.map(p => `${n(p.x)},${n(p.y)}`).join(' ');
+      const dash = roof.roofType === 'flat' ? '' : ` stroke-dasharray="${n(0.1)} ${n(0.05)}"`;
+      layerMarkup.push(`<polygon class="roof" points="${pts}"${dash}/>`);
+      for (const p of roof.vertices) points.push(p);
+      if (roof.roofType !== 'flat') {
+        const cx = roof.vertices.reduce((s, p) => s + p.x, 0) / roof.vertices.length;
+        const cy = roof.vertices.reduce((s, p) => s + p.y, 0) / roof.vertices.length;
+        const arrowLen = 0.5;
+        const adx = Math.cos(roof.ridgeDirection) * arrowLen;
+        const ady = Math.sin(roof.ridgeDirection) * arrowLen;
+        layerMarkup.push(`<line x1="${n(cx - adx)}" y1="${n(cy - ady)}" x2="${n(cx + adx)}" y2="${n(cy + ady)}" stroke="#666" stroke-width="${n(0.02)}" marker-end="url(#arrowhead)"/>`);
+        layerMarkup.push(`<text x="${n(cx + adx + 0.1)}" y="${n(cy + ady)}" fill="#666" font-size="${n(0.2)}">${roof.pitch}°</text>`);
+      }
+    }
     /* Stairs */
     for (const stair of document.stairs.filter((entry) => entry.layerId === layer.id)) {
       const dx = stair.endX - stair.startX;
@@ -276,7 +292,7 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
   if (![minX, minY, maxX, maxY].every(Number.isFinite) || maxX - minX > MAX_EXPORT_EXTENT || maxY - minY > MAX_EXPORT_EXTENT) throw new Error('The plan bounds are too large to export safely.');
   const margin = Math.max(.25, Math.max(maxX - minX, maxY - minY) * .04); const viewBox: [number, number, number, number] = [minX - margin, minY - margin, Math.max(.5, maxX - minX + margin * 2), Math.max(.5, maxY - minY + margin * 2)];
   const width = Math.ceil(viewBox[2] * 100); const height = Math.ceil(viewBox[3] * 100);
-  const style = '.wall{stroke:#263d34;stroke-linecap:square}.opening{fill:none;stroke:#375449;stroke-width:.025}.door path{stroke-dasharray:.08 .05}.furniture rect,.furniture circle{fill:#e1e7e2;stroke:#557064;stroke-width:.02}.furniture line{stroke:#71887d;stroke-width:.018}.label{fill:#24312c;font-family:serif}.dimension{fill:none;stroke:#46715e;stroke-width:.015}.dimension text{fill:#345245;stroke:none;font-family:sans-serif;font-size:.16px;text-anchor:middle}.column{fill:#b8c4bc;stroke:#6b7d73;stroke-width:.02}.beam{stroke:#8a9a90;fill:none;stroke-linecap:square}.beam-overhead{stroke:#6b7d73;fill:none;stroke-dasharray:.1 .1}.wiring{stroke:#a07050;stroke-width:.04}.slab{fill:rgba(200,200,200,0.5);stroke:#999;stroke-width:.02}.stair{fill:#e8e0d0;stroke:#8a7a60;stroke-width:.02}.railing{stroke:#8a7a60;stroke-width:.06;fill:none}.phase-demolition{stroke:#d4a017;stroke-dasharray:.15 .08}.phase-new{stroke:#1a7a3a}.leader-line{stroke:#5a7a6a;stroke-width:.015;fill:none}.leader-text{fill:#24312c;font-family:sans-serif;font-size:.16px}.marker{stroke:#263d34}.revision-cloud{stroke:#c0392b;stroke-width:.02;fill:none;stroke-dasharray:0}.revision-cloud-text{fill:#c0392b;font-family:sans-serif;font-size:.14px;text-anchor:middle}';
+  const style = '.wall{stroke:#263d34;stroke-linecap:square}.opening{fill:none;stroke:#375449;stroke-width:.025}.door path{stroke-dasharray:.08 .05}.furniture rect,.furniture circle{fill:#e1e7e2;stroke:#557064;stroke-width:.02}.furniture line{stroke:#71887d;stroke-width:.018}.label{fill:#24312c;font-family:serif}.dimension{fill:none;stroke:#46715e;stroke-width:.015}.dimension text{fill:#345245;stroke:none;font-family:sans-serif;font-size:.16px;text-anchor:middle}.column{fill:#b8c4bc;stroke:#6b7d73;stroke-width:.02}.beam{stroke:#8a9a90;fill:none;stroke-linecap:square}.beam-overhead{stroke:#6b7d73;fill:none;stroke-dasharray:.1 .1}.wiring{stroke:#a07050;stroke-width:.04}.slab{fill:rgba(200,200,200,0.5);stroke:#999;stroke-width:.02}.roof{fill:rgba(200,200,200,0.35);stroke:#888;stroke-width:.02;stroke-dasharray:0}.stair{fill:#e8e0d0;stroke:#8a7a60;stroke-width:.02}.railing{stroke:#8a7a60;stroke-width:.06;fill:none}.phase-demolition{stroke:#d4a017;stroke-dasharray:.15 .08}.phase-new{stroke:#1a7a3a}.leader-line{stroke:#5a7a6a;stroke-width:.015;fill:none}.leader-text{fill:#24312c;font-family:sans-serif;font-size:.16px}.marker{stroke:#263d34}.revision-cloud{stroke:#c0392b;stroke-width:.02;fill:none;stroke-dasharray:0}.revision-cloud-text{fill:#c0392b;font-family:sans-serif;font-size:.14px;text-anchor:middle}';
   const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewBox.map(n).join(' ')}"><title>${escapeXml(document.metadata.name)}</title><style>${style}</style>${markup.join('')}</svg>`;
   return { svg, width, height, viewBox };
 }

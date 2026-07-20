@@ -169,6 +169,7 @@ async function viewportMarkup(
       slabs: document.slabs.filter((s) => visibleLayerIds.has(s.layerId)),
       stairs: document.stairs.filter((s) => visibleLayerIds.has(s.layerId)),
       railings: document.railings.filter((r) => visibleLayerIds.has(r.layerId)),
+      roofs: document.roofs.filter((r) => visibleLayerIds.has(r.layerId)),
       leaders: document.leaders.filter((l) => visibleLayerIds.has(l.layerId)),
       markers: document.markers.filter((m) => visibleLayerIds.has(m.layerId)),
       revisionClouds: document.revisionClouds.filter((r) => visibleLayerIds.has(r.layerId)),
