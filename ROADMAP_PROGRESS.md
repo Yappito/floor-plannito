@@ -3,7 +3,7 @@ roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-20
 next_package: "W11 P3.3 done. Continue to P3.5 (Design options)"
-p3_3_commit: 8f2bb95
+p3_3_commit: 97a1971
 p3_7_commit: edd6a29
 p3_2_commit: 333d019
 p3_1_commit: 7f24db7
