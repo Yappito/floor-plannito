@@ -4,6 +4,8 @@ import type {
   Background,
   Beam,
   Column,
+  DesignOptionEntity,
+  DesignOptionSet,
   Dimension,
   DimensionStyle,
   Elevation,
@@ -159,6 +161,12 @@ export interface DocumentState {
   chamferWalls: (wallId1: string, wallId2: string, distance1: number, distance2: number) => void;
   linearArrayWalls: (wallIds: string[], direction: Vec2, spacing: number, count: number) => void;
   polarArrayWalls: (wallIds: string[], center: Vec2, angleStepDeg: number, count: number) => void;
+  addDesignOptionSet: (set: DesignOptionSet) => void;
+  updateDesignOptionSet: (id: string, changes: Partial<Omit<DesignOptionSet, 'id'>>) => void;
+  deleteDesignOptionSet: (id: string) => void;
+  setActiveOption: (optionSetId: string, optionId: string) => void;
+  addDesignOptionEntity: (entity: DesignOptionEntity) => void;
+  removeDesignOptionEntity: (entityId: string) => void;
 }
 
 const MAX_HISTORY = 100;
@@ -739,6 +747,34 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
     deleteElevation: (id) => get().execute('Delete elevation', (draft) => {
       if (!draft.elevations.some((e) => e.id === id)) throw new Error(`Elevation not found: ${id}`);
       draft.elevations = draft.elevations.filter((e) => e.id !== id);
+    }),
+    addDesignOptionSet: (set) => get().execute('Add design option set', (draft) => {
+      draft.designOptionSets.push(set);
+    }),
+    updateDesignOptionSet: (id, changes) => get().execute('Update design option set', (draft) => {
+      const entry = draft.designOptionSets.find((s) => s.id === id);
+      if (!entry) throw new Error(`Design option set not found: ${id}`);
+      Object.assign(entry, changes);
+    }),
+    deleteDesignOptionSet: (id) => get().execute('Delete design option set', (draft) => {
+      if (!draft.designOptionSets.some((s) => s.id === id)) throw new Error(`Design option set not found: ${id}`);
+      draft.designOptionSets = draft.designOptionSets.filter((s) => s.id !== id);
+      draft.designOptionEntities = draft.designOptionEntities.filter((e) => e.optionSetId !== id);
+    }),
+    setActiveOption: (optionSetId, optionId) => get().execute('Set active option', (draft) => {
+      const set = draft.designOptionSets.find((s) => s.id === optionSetId);
+      if (!set) throw new Error(`Design option set not found: ${optionSetId}`);
+      if (!set.options.some((o) => o.id === optionId)) throw new Error(`Option not found: ${optionId}`);
+      for (const option of set.options) {
+        option.isActive = option.id === optionId;
+      }
+    }),
+    addDesignOptionEntity: (entity) => get().execute('Assign entity to option', (draft) => {
+      draft.designOptionEntities.push(entity);
+    }),
+    removeDesignOptionEntity: (entityId) => get().execute('Unassign entity from option', (draft) => {
+      if (!draft.designOptionEntities.some((e) => e.entityId === entityId)) throw new Error(`Entity assignment not found: ${entityId}`);
+      draft.designOptionEntities = draft.designOptionEntities.filter((e) => e.entityId !== entityId);
     }),
     });
   });

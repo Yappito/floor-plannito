@@ -2,7 +2,8 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-20
-next_package: "W11 P3.3 done. Continue to P3.5 (Design options)"
+next_package: "W11 P3.5 done. Continue to P4.5 (Snapshots + compare)"
+p3_5_commit: 4ecb709
 p3_3_commit: 97a1971
 p3_7_commit: edd6a29
 p3_2_commit: 333d019
@@ -97,7 +98,7 @@ Rules:
 | **W8** | P2.6 → P2.7 → P2.8 → P2.9 | Columns/beams/MEP, slabs/stairs/railings, phases, rooms & program | **complete** — all four packages done |
 | **W9** | P2.10 → P3.4 → P3.6 | Dimension system v2, levels & site, model audit panel | **complete** — all three packages done |
 | **W10** | P3.1 → P3.2 → P3.7 | Sheets/viewports/title blocks, schedules + takeoff, DXF export | **complete** — all three packages done |
-| **W11** | P3.3 → P3.5 → P4.5 → P4.6 | Sections/elevations, design options, snapshots + compare, auto-backup | P3.3 done |
+| **W11** | P3.3 → P3.5 → P4.5 → P4.6 | Sections/elevations, design options, snapshots + compare, auto-backup | P3.3 + P3.5 done |
 | **W12** | P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8 | Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision | pending |
 
 ## Batch session protocol
@@ -121,6 +122,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### State
 
+- **P3.5 is done.** `DesignOptionSet`/`DesignOption`/`DesignOptionEntity` schemas added (20 sets, 500 entity mappings, `.default([])` backward-compatible). `filterDocumentByActiveOptions` and `optionsForCompare` utilities provide filtering logic. 6 store CRUD methods. 7 focused tests. No schema version bump, no new dependencies, no Dexie/archive change.
 - **P3.3 is done.** `SectionLine` and `Elevation` schemas added with 50-item bounded collections (`.default([])` backward-compatible). Section generation module (`src/exports/sectionExport.ts`) provides `deriveSectionCut` (calculates wall/slab/stair/column/beam intersections with the cut plane), `renderSectionToSvg` (hatched wall cuts, opening voids, level datum lines, scale bar), and `deriveElevationView` (facade projection SVG). Store CRUD methods with undo/redo. Sheet viewports extended with `viewType` (plan/section/elevation) for placing section/elevation drawings on sheets. 6 focused tests. 725/725 unit tests, 5/5 e2e. No schema version bump, no new dependencies, no Dexie/archive change.
 - **P3.7 is done.** ASCII DXF writer exports walls (LINE/ARC), doors (LINE+ARC), windows (LINE), items (LINE rectangle), labels (TEXT), columns (CIRCLE/LINE), beams (LINE), slabs (LINE), stairs (body+tread), railings (LINE), wiring (LINE) onto standard named layers (WALLS, DOORS, WINDOWS, FURNITURE, ANNOTATIONS, COLUMNS, BEAMS, SLABS, STAIRS, RAILINGS). DXF structure includes HEADER, TABLES (LTYPE with CONTINUOUS/DASHED/DOT, LAYER), BLOCKS (door-swing symbol), and ENTITIES sections. ExportDialog integration as "DXF drawing" option. 16 focused tests. No schema version bump, no new dependencies, no Dexie/archive change.
 - **P3.1 is done.** Sheet schema with ISO/US sizes (A4-A0, Letter/Tabloid) and portrait/landscape orientation, 50-sheet collection cap, backward-compatible via `.default([])`. Viewport schema (model camera rect, display scale, layer visibility control, up to 20 per sheet). Title block schema (project name/address, sheet number/title, date, revision, designed/checked by). Revision table schema (up to 50 entries). Store methods with undo/redo. SVG sheet renderer renders border frame, title block, revision table, and scaled viewports that use `generatePlanSvg` with layer filtering and camera cropping. Multi-sheet PDF export via `pdf-lib` (CSP-safe, bundled same-origin, no eval). Sheet manager UI in pro-mode inspector sidebar with add/remove. 22 focused tests across schema validation, SVG rendering, store CRUD, and undo/redo. Performance corpus version bumped to v3 for `sheets: []` addition. No schema version bump, no Dexie/archive change.
@@ -153,7 +155,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W11** (P3.3 → P3.5 → P4.5 → P4.6: Sections/elevations, design options, snapshots + compare, auto-backup). **P3.3 is done.** Continue to **P3.5** (Design options: named design-option sets, entity assignment, one active option per set, side-by-side compare export).
+Current wave: **W11** (P3.3 → P3.5 → P4.5 → P4.6: Sections/elevations, design options, snapshots + compare, auto-backup). **P3.3 and P3.5 are done.** Continue to **P4.5** (Snapshots + compare: named snapshots, restore/branch, summary diffs, red/green compare overlay).
 
 ## Work packages
 
@@ -214,7 +216,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P3.2** | **done** | P1.5, P1.6, P2.5, P2.6, P2.7, P2.9, P3.1 | Generate synchronized door/window, furniture/equipment, and quantity schedules; place them on sheets and export bounded CSV. | Complete. Schedule generators in `src/exports/schedules.ts` produce door/window/furniture schedules (grouped by type+size) and quantity takeoff (wall length/area by type, slab areas, room finish areas). CSV export with proper escaping. SVG table rendering for sheet placement. ExportDialog has CSV schedule option. 14 focused tests covering grouping, empty cases, and CSV formatting. |
 | **P3.3** | **done** | P2.5, P2.6, P2.7, P2.10, P3.1, P3.4 | Derive live section/elevation drawings from the model with annotation overlays and sheet placement. | Complete. `SectionLine` and `Elevation` schemas added with 50-item bounded collections (`.default([])` backward-compatible). Section generation module (`src/exports/sectionExport.ts`) provides `deriveSectionCut` (wall/slab/stair/column/beam intersection) and `renderSectionToSvg` (hatched wall cuts, opening voids, level datums, scale bar, title). `deriveElevationView` generates facade projection SVG. Store CRUD methods with undo/redo. Sheet viewport integration (viewType: plan/section/elevation). 6 focused tests. No schema version bump, no new dependencies, no Dexie/archive change. |
 | **P3.4** | **done** | P2.4, P2.7 | Add datum-based level management, copy-to-level, underlays/background sets, site boundary/setbacks, flat pads, and metes-and-bounds input. | Complete with all gates passed — levels collection, site settings with boundary/setback/pads, metes-and-bounds parser, copy-entities-to-level store method, level manager UI. |
-| **P3.5** | **backlog** | P2.1, P2.8 | Add named design-option sets, entity assignment, one active option per set, and side-by-side compare export. | Define option visibility, references, phases interaction, and standard-mode behavior. |
+| **P3.5** | **done** | P2.1, P2.8 | Add named design-option sets, entity assignment, one active option per set, and side-by-side compare export. | Complete. `DesignOptionSet`/`DesignOption`/`DesignOptionEntity` schemas added (20 sets, 500 entity mappings, `.default([])` backward-compatible). `filterDocumentByActiveOptions` utility filters entities based on active option per set. `optionsForCompare` produces two filtered documents for side-by-side comparison. 6 store CRUD methods. 7 focused tests. 732/732 unit tests, 5/5 e2e. No schema version bump, no new dependencies, no Dexie/archive change. |
 | **P3.6** | **done** | P0.3, P0.4, P1.2, P1.6, P2.7 | Add bounded model audits for duplicates/overlaps, invalid rooms/loops, orphan vertices, near-ortho walls, and opening/join collisions with explicit fix previews. | Complete with all gates passed — audit utility in `src/editor2d/modelAudit.ts` with 6 check types, inspector panel, 7 focused tests. Fix descriptions are advisory; actual fix commands are follow-up. |
 | **P3.7** | **done** | P2.4, P2.5, P2.10 | Export a documented layered subset of ASCII DXF with unit, line/arc, annotation, and wall-type mapping tests. | Complete. ASCII DXF writer in `src/exports/dxfExport.ts` exports walls (LINE/ARC), doors (LINE+ARC), windows (LINE), items (LINE rectangle), labels (TEXT), columns (CIRCLE/LINE), beams (LINE on DASHED layer), slabs (LINE), stairs (body+tread lines), railings (LINE), wiring (LINE). DXF structure includes HEADER, TABLES (LTYPE/LAYER), BLOCKS (door swing), ENTITIES sections. All entity-layer mapping with standard layer names. ExportDialog integration. 16 focused tests covering all entity types and empty document. |
 
@@ -611,3 +613,10 @@ All founding constraints satisfied: browser-local, zero backend, no new dependen
 | 2026-07-20 | `npm run build` for P3.3 | **Pass** | Production build passed with 376 modules transformed. No new chunks beyond expected. |
 | 2026-07-20 | `git diff --check` for P3.3 | **Pass** | No whitespace errors across 10 modified files and 2 new files. |
 | 2026-07-20 | P3.3 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (no new dependencies, no eval, no fetch). SectionLine/Elevation collections use `.default([])` for backward compatibility — no schema version bump, no Dexie/archive change. Sheet viewport viewType defaults to 'plan' for backward compatibility. All collections bounded at 50. One document format preserved. |
+| 2026-07-20 | P3.5 focused design options schema and filter tests | **Pass** | 7/7 tests pass in `src/exports/designOptions.test.ts`: filter keeps entities assigned to active option, excludes entities assigned to non-active option, returns unchanged doc when no option sets exist, returns unchanged doc when no entities assigned, optionsForCompare produces correct filtered documents, and 2 store CRUD regression tests. |
+| 2026-07-20 | `npm run typecheck` for P3.5 | **Pass** | `tsc -b` passes with 0 errors. |
+| 2026-07-20 | `npm run test:unit` for P3.5 | **Pass** | 732/732 tests pass across 58 files (7 new P3.5 tests, 725 existing). Performance corpus checksums updated for designOptionSets/Entities addition. |
+| 2026-07-20 | `npm run test:e2e` for P3.5 | **Pass** | Playwright Chromium passed 5/5 tests in 6.0s with no CSP violations or external requests. |
+| 2026-07-20 | `npm run build` for P3.5 | **Pass** | Production build passed with 376 modules transformed. |
+| 2026-07-20 | `git diff --check` for P3.5 | **Pass** | No whitespace errors. |
+| 2026-07-20 | P3.5 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (no new dependencies, no eval, no fetch). Design option collections use `.default([])` for backward compatibility — no schema version bump, no Dexie/archive change. One document format preserved. All collections bounded (20 sets, 500 entity mappings). |

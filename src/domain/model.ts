@@ -32,6 +32,8 @@ export const PROJECT_COLLECTION_LIMITS = {
   slabs: 200,
   stairs: 200,
   railings: 500,
+  designOptionSets: 20,
+  designOptionEntities: 500,
   zones: 50,
   levels: 50,
   dimensionStyles: 50,
@@ -386,6 +388,24 @@ const elevationSchema = z.object({
   viewHeight: positive.max(10).default(5),
 }).strict();
 
+const designOptionSchema = z.object({
+  id,
+  name: z.string().trim().min(1).max(80),
+  isActive: z.boolean().default(false),
+}).strict();
+
+const designOptionSetSchema = z.object({
+  id,
+  name: z.string().trim().min(1).max(80),
+  options: z.array(designOptionSchema).min(1).max(20).default([]),
+}).strict();
+
+const designOptionEntitySchema = z.object({
+  entityId: id,
+  optionSetId: id,
+  optionId: id,
+}).strict();
+
 export const sheetSizeSchema = z.enum(['a4', 'a3', 'a2', 'a1', 'a0', 'letter', 'legal', 'tabloid']);
 
 export const sheetOrientationSchema = z.enum(['portrait', 'landscape']);
@@ -614,6 +634,8 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
     sheets: z.array(sheetSchema).max(PROJECT_COLLECTION_LIMITS.sheets).default([]),
     sectionLines: z.array(sectionLineSchema).max(PROJECT_COLLECTION_LIMITS.sectionLines).default([]),
     elevations: z.array(elevationSchema).max(PROJECT_COLLECTION_LIMITS.elevations).default([]),
+    designOptionSets: z.array(designOptionSetSchema).max(PROJECT_COLLECTION_LIMITS.designOptionSets).default([]),
+    designOptionEntities: z.array(designOptionEntitySchema).max(PROJECT_COLLECTION_LIMITS.designOptionEntities).default([]),
   })
   .strict()
   .superRefine((document, context) => {
@@ -623,7 +645,8 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       + document.slabs.length + document.stairs.length + document.railings.length + document.zones.length
       + document.levels.length
       + document.dimensionStyles.length + document.leaders.length + document.markers.length + document.revisionClouds.length
-      + document.sheets.length + document.sectionLines.length + document.elevations.length;
+      + document.sheets.length + document.sectionLines.length + document.elevations.length
+      + document.designOptionSets.length + document.designOptionEntities.length;
     if (totalEntities > MAX_PROJECT_ENTITIES) {
       context.addIssue({ code: 'custom', message: `Project exceeds the ${MAX_PROJECT_ENTITIES.toLocaleString('en-US')} total entity limit` });
       return;
@@ -658,6 +681,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       ['sheet', document.sheets],
       ['section line', document.sectionLines],
       ['elevation', document.elevations],
+      ['design option set', document.designOptionSets],
     ] as const;
 
     const idOwners = new Map<string, string>();
@@ -770,6 +794,14 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
         context.addIssue({ code: 'custom', message: `Item ${item.id} has a missing custom furniture definition: ${item.customItemId}` });
       }
     }
+    for (const mapping of document.designOptionEntities) {
+      const set = document.designOptionSets.find((s) => s.id === mapping.optionSetId);
+      if (!set) {
+        context.addIssue({ code: 'custom', message: `Design option entity references missing option set: ${mapping.optionSetId}` });
+      } else if (!set.options.some((o) => o.id === mapping.optionId)) {
+        context.addIssue({ code: 'custom', message: `Design option entity references missing option: ${mapping.optionId} in set ${mapping.optionSetId}` });
+      }
+    }
   });
 }
 
@@ -820,7 +852,10 @@ export type TitleBlock = z.infer<typeof titleBlockSchema>;
 export type RevisionEntry = z.infer<typeof revisionEntrySchema>;
 export type SectionLine = z.infer<typeof sectionLineSchema>;
 export type Elevation = z.infer<typeof elevationSchema>;
-export { sectionLineSchema, elevationSchema, columnShapeSchema, columnSchema, beamSchema, wiringPolylineSchema, slabSchema, stairSchema, stairTypeSchema, railingSchema, zoneSchema, levelSchema, levelTypeSchema };
+export type DesignOptionSet = z.infer<typeof designOptionSetSchema>;
+export type DesignOption = z.infer<typeof designOptionSchema>;
+export type DesignOptionEntity = z.infer<typeof designOptionEntitySchema>;
+export { sectionLineSchema, elevationSchema, columnShapeSchema, columnSchema, beamSchema, wiringPolylineSchema, slabSchema, stairSchema, stairTypeSchema, railingSchema, zoneSchema, levelSchema, levelTypeSchema, designOptionSetSchema, designOptionSchema, designOptionEntitySchema };
 
 export function assertProjectCollectionLimits(input: unknown): void {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Project document collections are invalid.');
@@ -828,7 +863,7 @@ export function assertProjectCollectionLimits(input: unknown): void {
   // Collections added in schema v3 may be absent in v1/v2 documents before migration.
   // guideLines and guidePoints were added as optional (default []) collections in schema v2.
   // columns, beams, and wiringPolylines were added as optional (default []) collections in schema v2.
-    const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints', 'wallTypes', 'columns', 'beams', 'wiringPolylines', 'slabs', 'stairs', 'railings', 'zones', 'levels', 'dimensionStyles', 'leaders', 'markers', 'revisionClouds', 'sheets', 'sectionLines', 'elevations']);
+    const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints', 'wallTypes', 'columns', 'beams', 'wiringPolylines', 'slabs', 'stairs', 'railings', 'zones', 'levels', 'dimensionStyles', 'leaders', 'markers', 'revisionClouds', 'sheets', 'sectionLines', 'elevations', 'designOptionSets', 'designOptionEntities']);
   let totalEntities = 0;
   for (const [name, limit] of Object.entries(PROJECT_COLLECTION_LIMITS)) {
     const collection = candidate[name];

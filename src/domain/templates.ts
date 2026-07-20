@@ -232,5 +232,7 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     sheets: [],
     sectionLines: [],
     elevations: [],
+    designOptionSets: [],
+    designOptionEntities: [],
   };
 }

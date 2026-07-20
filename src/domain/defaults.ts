@@ -77,5 +77,7 @@ export function createDefaultProject(name = 'Untitled plan', displayUnit: Displa
     sheets: [],
     sectionLines: [],
     elevations: [],
+    designOptionSets: [],
+    designOptionEntities: [],
   };
 }
