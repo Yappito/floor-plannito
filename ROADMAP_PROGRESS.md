@@ -3,6 +3,7 @@ roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-20
 next_package: "W11 complete. Continue to W12 (P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8: Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision)"
+p4_6_commit: b901255
 p4_5_commit: b06793a
 p3_5_commit: bf91888
 p3_3_commit: 97a1971
