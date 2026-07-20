@@ -5,6 +5,7 @@ last_updated: 2026-07-20
 next_package: "W9 complete. Continue to W10 (P3.1 → P3.2 → P3.7: Sheets/viewports/title blocks, schedules + takeoff, DXF export)"
 p2_10_commit: 11ac9d0
 p3_4_commit: 796dc39
+p3_6_commit: 69e0917
 p2_9_commit: 5f6f403
 p2_8_commit: e4ec868
 p2_7_commit: c077648
