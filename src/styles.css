@@ -653,3 +653,20 @@ image.is-selected { filter: drop-shadow(0 0 4px #b95f43); }
 .railing-line.is-selected {
   stroke: #c15e3e;
 }
+
+/* P2.8 - Renovation phases */
+.phase-demolition {
+  stroke: #d4a017 !important;
+  stroke-dasharray: 0.15 0.08;
+  opacity: 0.85;
+}
+.phase-demolition.is-selected {
+  stroke: #c15e3e !important;
+}
+.phase-new {
+  stroke: #1a7a3a !important;
+  stroke-width: 1.2;
+}
+.phase-new.is-selected {
+  stroke: #c15e3e !important;
+}
