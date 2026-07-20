@@ -230,5 +230,7 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     markers: [],
     revisionClouds: [],
     sheets: [],
+    sectionLines: [],
+    elevations: [],
   };
 }

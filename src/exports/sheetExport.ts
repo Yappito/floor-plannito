@@ -1,5 +1,6 @@
 import type { ProjectDocument, Sheet } from '../domain/model';
 import { generatePlanSvg } from './planExport';
+import { deriveSectionCut, renderSectionToSvg, deriveElevationView } from './sectionExport';
 
 /** Standard sheet dimensions in mm. */
 export const SHEET_DIMENSIONS: Record<string, { widthMm: number; heightMm: number }> = {
@@ -101,7 +102,50 @@ async function viewportMarkup(
 
   for (const viewport of sheet.viewports) {
     const scale = viewport.scale;
+    const vpId = `vp-${escapeXml(viewport.id)}`;
 
+    const viewType = viewport.viewType ?? 'plan';
+
+    // Section viewport
+    if (viewType === 'section' && viewport.sectionLineId) {
+      const sectionLine = document.sectionLines.find((s) => s.id === viewport.sectionLineId);
+      if (sectionLine) {
+        const cutResult = deriveSectionCut(document, sectionLine);
+        const sectionSvg = renderSectionToSvg(cutResult);
+        parts.push(`<g class="viewport" transform="translate(${n(viewport.sheetX)}, ${n(viewport.sheetY)})">
+          <clipPath id="${vpId}">
+            <rect x="0" y="0" width="${n(viewport.sheetWidth)}" height="${n(viewport.sheetHeight)}"/>
+          </clipPath>
+          <g clip-path="url(#${vpId})">
+            ${sectionSvg.replace(/^<svg[^>]*>/i, '').replace(/<\/svg>$/i, '')}
+          </g>
+          <rect x="0" y="0" width="${n(viewport.sheetWidth)}" height="${n(viewport.sheetHeight)}" fill="none" stroke="black" stroke-width="0.3"/>
+          <text x="${n(2)}" y="${n(10)}" font-family="sans-serif" font-size="3" fill="black">${escapeXml(viewport.name)}</text>
+        </g>`);
+      }
+      continue;
+    }
+
+    // Elevation viewport
+    if (viewType === 'elevation' && viewport.elevationId) {
+      const elevation = document.elevations.find((e) => e.id === viewport.elevationId);
+      if (elevation) {
+        const elevResult = deriveElevationView(document, elevation);
+        parts.push(`<g class="viewport" transform="translate(${n(viewport.sheetX)}, ${n(viewport.sheetY)})">
+          <clipPath id="${vpId}">
+            <rect x="0" y="0" width="${n(viewport.sheetWidth)}" height="${n(viewport.sheetHeight)}"/>
+          </clipPath>
+          <g clip-path="url(#${vpId})">
+            ${elevResult.svg.replace(/^<svg[^>]*>/i, '').replace(/<\/svg>$/i, '')}
+          </g>
+          <rect x="0" y="0" width="${n(viewport.sheetWidth)}" height="${n(viewport.sheetHeight)}" fill="none" stroke="black" stroke-width="0.3"/>
+          <text x="${n(2)}" y="${n(10)}" font-family="sans-serif" font-size="3" fill="black">${escapeXml(viewport.name)}</text>
+        </g>`);
+      }
+      continue;
+    }
+
+    // Plan viewport (default)
     // Filter layers for this viewport
     const visibleLayerIds = viewport.layerIds.length > 0
       ? new Set(viewport.layerIds)
@@ -143,8 +187,6 @@ async function viewportMarkup(
     // Camera region in model metres
     const regionX = viewport.cameraX;
     const regionY = viewport.cameraY;
-
-    const vpId = `vp-${escapeXml(viewport.id)}`;
 
     parts.push(`<g class="viewport" transform="translate(${n(viewport.sheetX)}, ${n(viewport.sheetY)})">
       <clipPath id="${vpId}">

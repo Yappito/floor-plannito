@@ -6,6 +6,7 @@ import type {
   Column,
   Dimension,
   DimensionStyle,
+  Elevation,
   GuideLine,
   GuidePoint,
   Label,
@@ -18,6 +19,7 @@ import type {
   ProjectDocument,
   Railing,
   RevisionCloud,
+  SectionLine,
   Sheet,
   Slab,
   Stair,
@@ -132,6 +134,12 @@ export interface DocumentState {
   addSheet: (sheet: Sheet) => void;
   updateSheet: (id: string, changes: Partial<Omit<Sheet, 'id'>>) => void;
   deleteSheet: (id: string) => void;
+  addSectionLine: (sectionLine: SectionLine) => void;
+  updateSectionLine: (id: string, changes: Partial<Omit<SectionLine, 'id'>>) => void;
+  deleteSectionLine: (id: string) => void;
+  addElevation: (elevation: Elevation) => void;
+  updateElevation: (id: string, changes: Partial<Omit<Elevation, 'id'>>) => void;
+  deleteElevation: (id: string) => void;
   addDimensionStyle: (style: DimensionStyle) => void;
   updateDimensionStyle: (id: string, changes: Partial<Omit<DimensionStyle, 'id'>>) => void;
   deleteDimensionStyle: (id: string) => void;
@@ -711,6 +719,26 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
     deleteSheet: (id) => get().execute('Delete sheet', (draft) => {
       if (!draft.sheets.some((entry) => entry.id === id)) throw new Error(`Sheet not found: ${id}`);
       draft.sheets = draft.sheets.filter((entry) => entry.id !== id);
+    }),
+    addSectionLine: (sectionLine) => get().execute('Add section line', (draft) => { draft.sectionLines.push(sectionLine); }),
+    updateSectionLine: (id, changes) => get().execute('Update section line', (draft) => {
+      const entry = draft.sectionLines.find((s) => s.id === id);
+      if (!entry) throw new Error(`Section line not found: ${id}`);
+      Object.assign(entry, changes);
+    }),
+    deleteSectionLine: (id) => get().execute('Delete section line', (draft) => {
+      if (!draft.sectionLines.some((s) => s.id === id)) throw new Error(`Section line not found: ${id}`);
+      draft.sectionLines = draft.sectionLines.filter((s) => s.id !== id);
+    }),
+    addElevation: (elevation) => get().execute('Add elevation', (draft) => { draft.elevations.push(elevation); }),
+    updateElevation: (id, changes) => get().execute('Update elevation', (draft) => {
+      const entry = draft.elevations.find((e) => e.id === id);
+      if (!entry) throw new Error(`Elevation not found: ${id}`);
+      Object.assign(entry, changes);
+    }),
+    deleteElevation: (id) => get().execute('Delete elevation', (draft) => {
+      if (!draft.elevations.some((e) => e.id === id)) throw new Error(`Elevation not found: ${id}`);
+      draft.elevations = draft.elevations.filter((e) => e.id !== id);
     }),
     });
   });

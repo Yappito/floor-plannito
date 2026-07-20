@@ -68,6 +68,9 @@ describe('Sheet schema', () => {
       scale: 50,
       layerIds: [],
       sheetX: 10, sheetY: 10, sheetWidth: 100, sheetHeight: 100,
+      viewType: 'plan' as const,
+      sectionLineId: null,
+      elevationId: null,
     }));
     const sheet = sampleSheet({ viewports });
     expect(() => sheetSchema.parse(sheet)).toThrow();
@@ -173,6 +176,9 @@ describe('Sheet SVG rendering', () => {
         scale: 50,
         layerIds: [],
         sheetX: 20, sheetY: 20, sheetWidth: 200, sheetHeight: 150,
+        viewType: 'plan' as const,
+        sectionLineId: null,
+        elevationId: null,
       }],
     });
     const doc = projectWithSheets([sheet]);
