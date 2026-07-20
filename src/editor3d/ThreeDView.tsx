@@ -4,6 +4,7 @@ import type { StoreApi } from 'zustand';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { XRButton } from 'three/addons/webxr/XRButton.js';
 import type { DoorSubtype, PlanItem, ProjectDocument } from '../domain/model';
 import { indexProjectDocument } from '../domain/documentIndexes';
 import { doorLocalGeometry } from '../geometry/doors';
@@ -363,15 +364,26 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
   const [clipHeight, setClipHeight] = useState(3); // metres above floor
   const [measure3dActive, setMeasure3dActive] = useState(false);
   const [measure3dPoints, setMeasure3dPoints] = useState<THREE.Vector3[]>([]);
+  const [sunAzimuth, setSunAzimuth] = useState(135); // degrees (0 = north)
+  const [sunElevation, setSunElevation] = useState(45); // degrees above horizon
+  const [walkMode, setWalkMode] = useState(false);
+  const [xrSupported, setXrSupported] = useState(false);
+  useEffect(() => {
+    if (typeof navigator !== 'undefined' && navigator.xr) {
+      navigator.xr.isSessionSupported('immersive-vr').then((supported) => setXrSupported(supported));
+    }
+  }, []);
   const resetCameraRef = useRef<(() => void) | null>(null);
   const presetCameraRef = useRef<((preset: 'top' | 'front' | 'isometric') => void) | null>(null);
   const screenshotRef = useRef<(() => void) | null>(null);
+  const directionalLightRef = useRef<THREE.DirectionalLight | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const measureLabelsRef = useRef<THREE.Sprite[]>([]);
   const workerClientRef = useRef<GeometryWorkerClient | null>(null);
+  const walkKeysRef = useRef<Set<string>>(new Set());
 
   const takeScreenshot = useCallback(() => {
     const renderer = rendererRef.current;
@@ -417,6 +429,20 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
     controls.update();
   }, []);
 
+  const enterXR = useCallback(async () => {
+    const renderer = rendererRef.current;
+    if (!renderer || !renderer.xr.enabled) return;
+    try {
+      const session = await navigator.xr?.requestSession('immersive-vr');
+      if (session) {
+        renderer.xr.setSession(session);
+        // Disable OrbitControls during XR
+        const controls = controlsRef.current;
+        if (controls) controls.enabled = false;
+      }
+    } catch { /* WebXR session request declined */ }
+  }, []);
+
   const clearMeasure3d = useCallback(() => {
     setMeasure3dPoints([]);
     const scene = sceneRef.current;
@@ -453,11 +479,22 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
     let renderer: THREE.WebGLRenderer;
     try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false }); }
     catch { setError('3D preview is unavailable because WebGL could not start. Your plan is safe—return to 2D to continue editing.'); return; }
-    setError(null); renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); renderer.shadowMap.enabled = true; renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.setClearColor('#e9ece7'); mount.append(renderer.domElement);
+    setError(null); renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); renderer.shadowMap.enabled = true; renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.setClearColor('#e9ece7');
+    try { renderer.xr.enabled = true; } catch { /* WebXR not available */ }
+    mount.append(renderer.domElement);
     rendererRef.current = renderer;
     const scene = new THREE.Scene(); scene.fog = new THREE.Fog('#e9ece7', 24, 70);
     sceneRef.current = scene;
-    scene.add(new THREE.HemisphereLight('#fff8e5', '#8b9b91', 2.2)); const sun = new THREE.DirectionalLight('#fff5df', 2.4); sun.position.set(-8, 14, 7); sun.castShadow = true; scene.add(sun);
+    scene.add(new THREE.HemisphereLight('#fff8e5', '#8b9b91', 2.2));
+    const sun = new THREE.DirectionalLight('#fff5df', 2.4);
+    sun.position.set(-8, 14, 7); sun.castShadow = true;
+    sun.shadow.mapSize.width = 2048; sun.shadow.mapSize.height = 2048;
+    sun.shadow.camera.near = 0.5; sun.shadow.camera.far = 60;
+    sun.shadow.camera.left = -30; sun.shadow.camera.right = 30;
+    sun.shadow.camera.top = 30; sun.shadow.camera.bottom = -30;
+    sun.shadow.bias = -0.0005;
+    directionalLightRef.current = sun;
+    scene.add(sun);
     const grid = new THREE.GridHelper(60, 60, '#9eaaa3', '#cbd1cc'); grid.position.y = -.01; scene.add(grid);
     const camera = new THREE.PerspectiveCamera(42, 1, .05, 150); cameraRef.current = camera;
     const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = false; controls.maxPolarAngle = Math.PI * .49; controls.minDistance = 2; controls.maxDistance = 80; controlsRef.current = controls;
@@ -576,8 +613,81 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
       sceneRef.current = null;
       cameraRef.current = null;
       controlsRef.current = null;
+      directionalLightRef.current = null;
     };
   }, [activeLayerId, clipHeight, cutaway, document, levelMode, measure3dActive, selectedIds, setPresetCamera, takeScreenshot]);
+
+  // Update directional light position when sun azimuth/elevation changes
+  useEffect(() => {
+    const sun = directionalLightRef.current;
+    if (!sun) return;
+    const azRad = sunAzimuth * Math.PI / 180;
+    const elRad = sunElevation * Math.PI / 180;
+    const dist = 20;
+    sun.position.set(
+      Math.cos(azRad) * Math.cos(elRad) * dist,
+      Math.sin(elRad) * dist,
+      Math.sin(azRad) * Math.cos(elRad) * dist,
+    );
+    // Update target to scene center
+    const renderer = rendererRef.current;
+    const scene = sceneRef.current;
+    if (renderer && scene && cameraRef.current) {
+      renderer.render(scene, cameraRef.current);
+    }
+  }, [sunAzimuth, sunElevation]);
+
+  // Walk mode keyboard handler
+  useEffect(() => {
+    if (!walkMode) { walkKeysRef.current.clear(); return; }
+    const keys = walkKeysRef.current;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      keys.add(event.key.toLowerCase());
+      if (['w', 'a', 's', 'd', ' '].includes(event.key.toLowerCase())) event.preventDefault();
+    };
+    const handleKeyUp = (event: KeyboardEvent) => {
+      keys.delete(event.key.toLowerCase());
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+
+    const speed = 0.08;
+    let animFrame = 0;
+    const tick = () => {
+      animFrame = requestAnimationFrame(tick);
+      const controls = controlsRef.current;
+      const camera = cameraRef.current;
+      const scene = sceneRef.current;
+      const renderer = rendererRef.current;
+      if (!controls || !camera || !scene || !renderer) return;
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+      forward.y = 0; forward.normalize();
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+      right.y = 0; right.normalize();
+      let moved = false;
+      if (keys.has('w') || keys.has('arrowup')) { controls.target.add(forward.clone().multiplyScalar(speed)); moved = true; }
+      if (keys.has('s') || keys.has('arrowdown')) { controls.target.add(forward.clone().multiplyScalar(-speed)); moved = true; }
+      if (keys.has('a') || keys.has('arrowleft')) { controls.target.add(right.clone().multiplyScalar(-speed)); moved = true; }
+      if (keys.has('d') || keys.has('arrowright')) { controls.target.add(right.clone().multiplyScalar(speed)); moved = true; }
+      // Move camera to match target
+      if (moved) {
+        const offset = camera.position.clone().sub(controls.target);
+        const dist = offset.length();
+        // Keep camera looking at target from same distance
+        camera.position.copy(controls.target).add(forward.clone().multiplyScalar(dist));
+        camera.position.y += 1.6; // eye height
+        controls.update();
+        renderer.render(scene, camera);
+      }
+    };
+    animFrame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(animFrame);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      keys.clear();
+    };
+  }, [walkMode]);
 
   return <section className="three-view" aria-label="Interactive 3D floor plan preview">
     <div className="three-toolbar" aria-label="3D view controls">
@@ -602,6 +712,16 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
         Clip: {clipHeight}m
         <input type="range" min="0.5" max="10" step="0.5" value={clipHeight} onChange={(e) => setClipHeight(Number(e.target.value))} aria-label="Clip wall height" />
       </label>
+      <label className="sun-label">
+        ☀ {sunAzimuth}°<input type="range" min="0" max="360" step="5" value={sunAzimuth} onChange={(e) => setSunAzimuth(Number(e.target.value))} aria-label="Sun azimuth" title="Sun azimuth (direction)" />
+      </label>
+      <label className="sun-label">
+        ↑ {sunElevation}°<input type="range" min="5" max="80" step="5" value={sunElevation} onChange={(e) => setSunElevation(Number(e.target.value))} aria-label="Sun elevation" title="Sun elevation (angle above horizon)" />
+      </label>
+      <button type="button" className={`toolbar-button ${walkMode ? 'is-active' : ''}`} onClick={() => setWalkMode((v) => !v)} aria-label="Toggle first-person walk mode" title={walkMode ? 'Exit walk mode (WASD to move)' : 'Walk mode — WASD to move'}>
+        {walkMode ? '🚶 Exit walk' : '🚶 Walk'}
+      </button>
+      {xrSupported && <button type="button" className="toolbar-button" onClick={enterXR} aria-label="Enter VR walkthrough (experimental)">🥽 VR</button>}
       <button type="button" className={`toolbar-button ${measure3dActive ? 'is-active' : ''}`} onClick={() => { setMeasure3dActive((v) => !v); if (measure3dActive) clearMeasure3d(); }} aria-label="Toggle 3D measure">
         {measure3dActive ? '⏹ Stop measure' : '📏 Measure'}
       </button>
