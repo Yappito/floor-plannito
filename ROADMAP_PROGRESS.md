@@ -3,7 +3,7 @@ roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-20
 next_package: "W11 P4.5 done. Continue to P4.6 (Auto-backup)"
-p4_5_commit: 7c790c4
+p4_5_commit: b06793a
 p3_5_commit: bf91888
 p3_3_commit: 97a1971
 p3_7_commit: edd6a29
