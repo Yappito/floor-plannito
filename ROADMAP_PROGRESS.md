@@ -4,7 +4,7 @@ baseline_commit: c325f99
 last_updated: 2026-07-20
 next_package: "P3.4 done. W9 current. Resume at P3.6 (model audit panel for duplicates/overlaps/invalid rooms/orphan vertices)"
 p2_10_commit: 11ac9d0
-p3_4_commit: PLACEHOLDER
+p3_4_commit: 796dc39
 p2_9_commit: 5f6f403
 p2_8_commit: e4ec868
 p2_7_commit: c077648
