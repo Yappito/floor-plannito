@@ -3,6 +3,7 @@ roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-20
 next_package: "W10 complete. Continue to W11 (P3.3 → P3.5 → P4.5 → P4.6: Sections/elevations, design options, snapshots + compare, auto-backup)"
+p3_7_commit: edd6a29
 p3_2_commit: 333d019
 p3_1_commit: 7f24db7
 p2_10_commit: 11ac9d0
