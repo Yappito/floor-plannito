@@ -3,6 +3,7 @@ roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-20
 next_package: "P3.1 and P3.2 done. Continue to P3.7: DXF export"
+p3_2_commit: 333d019
 p3_1_commit: 7f24db7
 p2_10_commit: 11ac9d0
 p3_4_commit: 796dc39
