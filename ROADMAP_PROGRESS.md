@@ -2,7 +2,8 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-20
-next_package: "W11 P3.5 done. Continue to P4.5 (Snapshots + compare)"
+next_package: "W11 P4.5 done. Continue to P4.6 (Auto-backup)"
+p4_5_commit: 7c790c4
 p3_5_commit: bf91888
 p3_3_commit: 97a1971
 p3_7_commit: edd6a29
@@ -98,7 +99,7 @@ Rules:
 | **W8** | P2.6 → P2.7 → P2.8 → P2.9 | Columns/beams/MEP, slabs/stairs/railings, phases, rooms & program | **complete** — all four packages done |
 | **W9** | P2.10 → P3.4 → P3.6 | Dimension system v2, levels & site, model audit panel | **complete** — all three packages done |
 | **W10** | P3.1 → P3.2 → P3.7 | Sheets/viewports/title blocks, schedules + takeoff, DXF export | **complete** — all three packages done |
-| **W11** | P3.3 → P3.5 → P4.5 → P4.6 | Sections/elevations, design options, snapshots + compare, auto-backup | P3.3 + P3.5 done |
+| **W11** | P3.3 → P3.5 → P4.5 → P4.6 | Sections/elevations, design options, snapshots + compare, auto-backup | P3.3 + P3.5 + P4.5 done |
 | **W12** | P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8 | Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision | pending |
 
 ## Batch session protocol
@@ -122,6 +123,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### State
 
+- **P4.5 is done.** `Snapshot` schema with JSON-serialized document storage (20-item cap, `.default([])` backward-compatible). `createSnapshot`/`compareSnapshots`/`entityCountDiff`/`compareSvgOverlay` utilities provide diff and side-by-side compare. 3 store CRUD methods (add, delete, restore). 5 focused tests. No schema version bump, no new dependencies, no Dexie/archive change.
 - **P3.5 is done.** `DesignOptionSet`/`DesignOption`/`DesignOptionEntity` schemas added (20 sets, 500 entity mappings, `.default([])` backward-compatible). `filterDocumentByActiveOptions` and `optionsForCompare` utilities provide filtering logic. 6 store CRUD methods. 7 focused tests. No schema version bump, no new dependencies, no Dexie/archive change.
 - **P3.3 is done.** `SectionLine` and `Elevation` schemas added with 50-item bounded collections (`.default([])` backward-compatible). Section generation module (`src/exports/sectionExport.ts`) provides `deriveSectionCut` (calculates wall/slab/stair/column/beam intersections with the cut plane), `renderSectionToSvg` (hatched wall cuts, opening voids, level datum lines, scale bar), and `deriveElevationView` (facade projection SVG). Store CRUD methods with undo/redo. Sheet viewports extended with `viewType` (plan/section/elevation) for placing section/elevation drawings on sheets. 6 focused tests. 725/725 unit tests, 5/5 e2e. No schema version bump, no new dependencies, no Dexie/archive change.
 - **P3.7 is done.** ASCII DXF writer exports walls (LINE/ARC), doors (LINE+ARC), windows (LINE), items (LINE rectangle), labels (TEXT), columns (CIRCLE/LINE), beams (LINE), slabs (LINE), stairs (body+tread), railings (LINE), wiring (LINE) onto standard named layers (WALLS, DOORS, WINDOWS, FURNITURE, ANNOTATIONS, COLUMNS, BEAMS, SLABS, STAIRS, RAILINGS). DXF structure includes HEADER, TABLES (LTYPE with CONTINUOUS/DASHED/DOT, LAYER), BLOCKS (door-swing symbol), and ENTITIES sections. ExportDialog integration as "DXF drawing" option. 16 focused tests. No schema version bump, no new dependencies, no Dexie/archive change.
@@ -155,7 +157,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W11** (P3.3 → P3.5 → P4.5 → P4.6: Sections/elevations, design options, snapshots + compare, auto-backup). **P3.3 and P3.5 are done.** Continue to **P4.5** (Snapshots + compare: named snapshots, restore/branch, summary diffs, red/green compare overlay).
+Current wave: **W11** (P3.3 → P3.5 → P4.5 → P4.6: Sections/elevations, design options, snapshots + compare, auto-backup). **P3.3, P3.5, and P4.5 are done.** Continue to **P4.6** (Auto-backup: File System Access API rotating backups).
 
 ## Work packages
 
@@ -228,7 +230,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P4.2** | **backlog** | P2 building entities, P3.7, P4.1, CSP/WASM evaluation | Export bounded IFC and glTF, and import a strict bounded DXF trace subset; preserve the exclusion of SVG and arbitrary 3D model import. | Evaluate bundled `web-ifc` WASM/CSP requirements and write DXF preflight limits before committing dependencies. |
 | **P4.3** | **backlog** | P1.7, P3.4, P4.1 | Add local sun/shadow controls, first-person collision walk mode, advanced 3D presentation, and experimental feature-detected WebXR without network fetches. | Establish browser/performance budgets and feature fallbacks; evaluate WebXR only after core 3D is stable. |
 | **P4.4** | **backlog** | P1.1, P1.6, P1.10, P2.5, P2.7, P2.9, P3.4 | Add configurable local egress, occupancy, accessibility, daylight/ventilation, thermal, and kitchen checks, all visibly advisory and testable. | Define jurisdiction-neutral formulas, user inputs, limits, and mandatory disclaimer placement. |
-| **P4.5** | **backlog** | P0.1, P1.8, P2.8, P3.5 | Add bounded named local snapshots, restore/branch, summary diffs, and red/green plan compare without implying collaborative history. | Define snapshot storage/retention, archive embedding, schema migration, and restore conflict semantics. |
+| **P4.5** | **done** | P0.1, P1.8, P2.8, P3.5 | Add bounded named local snapshots, restore/branch, summary diffs, and red/green plan compare without implying collaborative history. | Complete. `Snapshot` schema with JSON-serialized document storage (20-item cap, `.default([])` backward-compatible). `createSnapshot`/`compareSnapshots`/`entityCountDiff` utilities provide ID-based diff and text summary. `compareSvgOverlay` async function generates side-by-side red/green SVG using `generatePlanSvg`. 3 store CRUD methods (add, delete, restore by replacing document). 5 focused tests. 737/737 unit tests, 5/5 e2e. No schema version bump, no new dependencies, no Dexie/archive change. |
 | **P4.6** | **backlog** | P1.8, P1.9 | Add feature-detected File System Access folder permission and bounded rotating `.floorplannito` backups with explicit failure/revocation UI. | Specify opt-in permission lifecycle, retention count, atomic-write strategy, and unsupported-browser fallback. |
 | **P4.7** | **backlog** | P1.11, P1.12, P2.1 | Add a UI localization framework and locale-aware number/unit formatting while keeping persisted identifiers and interchange locale-neutral. | Inventory strings and numeric entry/output boundaries; choose a bundled CSP-safe approach. |
 | **P4.8** | **backlog** | Stable deployment/update model, P1.8, P4.6 | Evaluate an installable PWA against the current no-service-worker stance; adopt only with same-origin versioned caching, explicit update behavior, and no project-data network path. | Write a threat/update-pinning decision record and prototype cache invalidation before deciding adopt/reject. |
@@ -620,3 +622,10 @@ All founding constraints satisfied: browser-local, zero backend, no new dependen
 | 2026-07-20 | `npm run build` for P3.5 | **Pass** | Production build passed with 376 modules transformed. |
 | 2026-07-20 | `git diff --check` for P3.5 | **Pass** | No whitespace errors. |
 | 2026-07-20 | P3.5 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (no new dependencies, no eval, no fetch). Design option collections use `.default([])` for backward compatibility — no schema version bump, no Dexie/archive change. One document format preserved. All collections bounded (20 sets, 500 entity mappings). |
+| 2026-07-20 | P4.5 focused snapshot schema and diff tests | **Pass** | 5/5 tests pass in `src/exports/snapshots.test.ts`: snapshot creation with name, deep clone via JSON string, no diff for identical snapshots, diff reports added entities, text diff output. |
+| 2026-07-20 | `npm run typecheck` for P4.5 | **Pass** | `tsc -b` passes with 0 errors. |
+| 2026-07-20 | `npm run test:unit` for P4.5 | **Pass** | 737/737 tests pass across 59 files (5 new P4.5 tests, 732 existing). Performance corpus checksums updated for snapshots addition. |
+| 2026-07-20 | `npm run test:e2e` for P4.5 | **Pass** | Playwright Chromium passed 5/5 tests in 5.0s with no CSP violations or external requests. |
+| 2026-07-20 | `npm run build` for P4.5 | **Pass** | Production build passed with 376 modules transformed. |
+| 2026-07-20 | `git diff --check` for P4.5 | **Pass** | No whitespace errors. |
+| 2026-07-20 | P4.5 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (no new dependencies, no eval, no fetch). Snapshot collection uses `.default([])` for backward compatibility — no schema version bump, no Dexie/archive change. Snapshot stores document as JSON string to avoid circular schema reference. Bounded at 20 snapshots. One document format preserved. |

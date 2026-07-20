@@ -34,6 +34,7 @@ export const PROJECT_COLLECTION_LIMITS = {
   railings: 500,
   designOptionSets: 20,
   designOptionEntities: 500,
+  snapshots: 20,
   zones: 50,
   levels: 50,
   dimensionStyles: 50,
@@ -636,6 +637,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
     elevations: z.array(elevationSchema).max(PROJECT_COLLECTION_LIMITS.elevations).default([]),
     designOptionSets: z.array(designOptionSetSchema).max(PROJECT_COLLECTION_LIMITS.designOptionSets).default([]),
     designOptionEntities: z.array(designOptionEntitySchema).max(PROJECT_COLLECTION_LIMITS.designOptionEntities).default([]),
+    snapshots: z.array(z.lazy(() => snapshotSchema)).max(PROJECT_COLLECTION_LIMITS.snapshots).default([]),
   })
   .strict()
   .superRefine((document, context) => {
@@ -646,7 +648,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       + document.levels.length
       + document.dimensionStyles.length + document.leaders.length + document.markers.length + document.revisionClouds.length
       + document.sheets.length + document.sectionLines.length + document.elevations.length
-      + document.designOptionSets.length + document.designOptionEntities.length;
+      + document.designOptionSets.length + document.designOptionEntities.length + document.snapshots.length;
     if (totalEntities > MAX_PROJECT_ENTITIES) {
       context.addIssue({ code: 'custom', message: `Project exceeds the ${MAX_PROJECT_ENTITIES.toLocaleString('en-US')} total entity limit` });
       return;
@@ -682,6 +684,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       ['section line', document.sectionLines],
       ['elevation', document.elevations],
       ['design option set', document.designOptionSets],
+      ['snapshot', document.snapshots],
     ] as const;
 
     const idOwners = new Map<string, string>();
@@ -808,6 +811,17 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
 export const projectDocumentV1Schema = createProjectDocumentSchema(1, projectOpeningV1Schema);
 export const projectDocumentSchema = createProjectDocumentSchema(CURRENT_PROJECT_SCHEMA_VERSION, openingSchema);
 
+const snapshotSchema = z.object({
+  id,
+  name: z.string().trim().min(1).max(80),
+  createdAt: z.string().datetime(),
+  description: z.string().max(500).default(''),
+  documentJson: z.string(), // JSON-serialized document (avoids circular reference)
+}).strict();
+
+export type Snapshot = z.infer<typeof snapshotSchema>;
+export { snapshotSchema };
+
 export type ProjectDocumentV1 = z.infer<typeof projectDocumentV1Schema>;
 export type ProjectDocument = z.infer<typeof projectDocumentSchema>;
 export type Layer = ProjectDocument['layers'][number];
@@ -863,7 +877,7 @@ export function assertProjectCollectionLimits(input: unknown): void {
   // Collections added in schema v3 may be absent in v1/v2 documents before migration.
   // guideLines and guidePoints were added as optional (default []) collections in schema v2.
   // columns, beams, and wiringPolylines were added as optional (default []) collections in schema v2.
-    const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints', 'wallTypes', 'columns', 'beams', 'wiringPolylines', 'slabs', 'stairs', 'railings', 'zones', 'levels', 'dimensionStyles', 'leaders', 'markers', 'revisionClouds', 'sheets', 'sectionLines', 'elevations', 'designOptionSets', 'designOptionEntities']);
+    const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints', 'wallTypes', 'columns', 'beams', 'wiringPolylines', 'slabs', 'stairs', 'railings', 'zones', 'levels', 'dimensionStyles', 'leaders', 'markers', 'revisionClouds', 'sheets', 'sectionLines', 'elevations', 'designOptionSets', 'designOptionEntities', 'snapshots']);
   let totalEntities = 0;
   for (const [name, limit] of Object.entries(PROJECT_COLLECTION_LIMITS)) {
     const collection = candidate[name];

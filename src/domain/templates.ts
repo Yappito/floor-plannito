@@ -234,5 +234,6 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     elevations: [],
     designOptionSets: [],
     designOptionEntities: [],
+    snapshots: [],
   };
 }

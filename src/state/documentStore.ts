@@ -24,6 +24,7 @@ import type {
   SectionLine,
   Sheet,
   Slab,
+  Snapshot,
   Stair,
   Vertex,
   Wall,
@@ -167,6 +168,9 @@ export interface DocumentState {
   setActiveOption: (optionSetId: string, optionId: string) => void;
   addDesignOptionEntity: (entity: DesignOptionEntity) => void;
   removeDesignOptionEntity: (entityId: string) => void;
+  addSnapshot: (snapshot: Snapshot) => void;
+  deleteSnapshot: (id: string) => void;
+  restoreSnapshot: (snapshotId: string) => void;
 }
 
 const MAX_HISTORY = 100;
@@ -776,6 +780,24 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       if (!draft.designOptionEntities.some((e) => e.entityId === entityId)) throw new Error(`Entity assignment not found: ${entityId}`);
       draft.designOptionEntities = draft.designOptionEntities.filter((e) => e.entityId !== entityId);
     }),
+    addSnapshot: (snapshot) => get().execute('Add snapshot', (draft) => {
+      draft.snapshots.push(snapshot);
+    }),
+    deleteSnapshot: (id) => get().execute('Delete snapshot', (draft) => {
+      if (!draft.snapshots.some((s) => s.id === id)) throw new Error(`Snapshot not found: ${id}`);
+      draft.snapshots = draft.snapshots.filter((s) => s.id !== id);
+    }),
+    restoreSnapshot: (snapshotId) => {
+      const current = get();
+      const snapshot = current.document.snapshots.find((s) => s.id === snapshotId);
+      if (!snapshot) throw new Error(`Snapshot not found: ${snapshotId}`);
+      // Restore by replacing the entire document from the JSON string
+      current.execute(`Restore snapshot: ${snapshot.name}`, (draft) => {
+        const restored = JSON.parse(snapshot.documentJson) as typeof draft;
+        Object.assign(draft, restored);
+        draft.metadata.updatedAt = new Date().toISOString();
+      });
+    },
     });
   });
 }
