@@ -2,7 +2,8 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-20
-next_package: "W9 complete. Continue to W10 (P3.1 → P3.2 → P3.7: Sheets/viewports/title blocks, schedules + takeoff, DXF export)"
+next_package: "P3.1 done. Continue to P3.2: schedules + takeoff"
+p3_1_commit: 7f24db7
 p2_10_commit: 11ac9d0
 p3_4_commit: 796dc39
 p3_6_commit: 69e0917
