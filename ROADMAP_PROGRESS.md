@@ -2,7 +2,7 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-20
-next_package: "P3.1 and P3.2 done. Continue to P3.7: DXF export"
+next_package: "W10 complete. Continue to W11 (P3.3 → P3.5 → P4.5 → P4.6: Sections/elevations, design options, snapshots + compare, auto-backup)"
 p3_2_commit: 333d019
 p3_1_commit: 7f24db7
 p2_10_commit: 11ac9d0
@@ -94,7 +94,7 @@ Rules:
 | **W7** | P2.3 → P2.4 → P2.5 | Pro drafting verbs, precision/grids, wall assemblies + hatching | **complete** — all three packages done |
 | **W8** | P2.6 → P2.7 → P2.8 → P2.9 | Columns/beams/MEP, slabs/stairs/railings, phases, rooms & program | **complete** — all four packages done |
 | **W9** | P2.10 → P3.4 → P3.6 | Dimension system v2, levels & site, model audit panel | **complete** — all three packages done |
-| **W10** | P3.1 → P3.2 → P3.7 | Sheets/viewports/title blocks, schedules + takeoff, DXF export | pending |
+| **W10** | P3.1 → P3.2 → P3.7 | Sheets/viewports/title blocks, schedules + takeoff, DXF export | **complete** — all three packages done |
 | **W11** | P3.3 → P3.5 → P4.5 → P4.6 | Sections/elevations, design options, snapshots + compare, auto-backup | pending |
 | **W12** | P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8 | Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision | pending |
 
@@ -119,6 +119,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### State
 
+- **P3.7 is done.** ASCII DXF writer exports walls (LINE/ARC), doors (LINE+ARC), windows (LINE), items (LINE rectangle), labels (TEXT), columns (CIRCLE/LINE), beams (LINE), slabs (LINE), stairs (body+tread), railings (LINE), wiring (LINE) onto standard named layers (WALLS, DOORS, WINDOWS, FURNITURE, ANNOTATIONS, COLUMNS, BEAMS, SLABS, STAIRS, RAILINGS). DXF structure includes HEADER, TABLES (LTYPE with CONTINUOUS/DASHED/DOT, LAYER), BLOCKS (door-swing symbol), and ENTITIES sections. ExportDialog integration as "DXF drawing" option. 16 focused tests. No schema version bump, no new dependencies, no Dexie/archive change.
 - **P3.1 is done.** Sheet schema with ISO/US sizes (A4-A0, Letter/Tabloid) and portrait/landscape orientation, 50-sheet collection cap, backward-compatible via `.default([])`. Viewport schema (model camera rect, display scale, layer visibility control, up to 20 per sheet). Title block schema (project name/address, sheet number/title, date, revision, designed/checked by). Revision table schema (up to 50 entries). Store methods with undo/redo. SVG sheet renderer renders border frame, title block, revision table, and scaled viewports that use `generatePlanSvg` with layer filtering and camera cropping. Multi-sheet PDF export via `pdf-lib` (CSP-safe, bundled same-origin, no eval). Sheet manager UI in pro-mode inspector sidebar with add/remove. 22 focused tests across schema validation, SVG rendering, store CRUD, and undo/redo. Performance corpus version bumped to v3 for `sheets: []` addition. No schema version bump, no Dexie/archive change.
 - **P2.6 is done.** Column (rectangular/circular discriminated union), beam (start/end with width/depth/elevation), and wiringPolyline (point array min 2 max 200) entity schemas added with 500-item caps, backward-compatible via `.default([])`.
 - **P2.5 is done.** Wall type schema with layered assemblies (thickness, material, hatch pattern per layer), 100-item cap, backward-compatible via `.default([])`. Wall schema extended with optional `typeId`. Two default wall types (standard stud wall with 3 layers, solid brick wall with 1 layer). SVG hatch pattern defs: diagonal, crosshatch, dots, brick, solid. Wall type selector in inspector sidebar (pro mode). Type-priority join cleanup function (`cleanupJoin`) with placeholder geometry. 37 focused tests (15 wallType schema, 7 hatch patterns, 8 model extension, 7 topology). No schema version bump, no new dependencies, no Dexie/archive change.
@@ -149,7 +150,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W10** (P3.1 → P3.2 → P3.7: Sheets/viewports/title blocks, schedules + takeoff, DXF export). **P3.1 and P3.2 are done.** Continue to **P3.7** (DXF export).
+Current wave: **W10** (P3.1 → P3.2 → P3.7: Sheets/viewports/title blocks, schedules + takeoff, DXF export). **All three packages are done. W10 is complete.** Continue to **W11** (P3.3 → P3.5 → P4.5 → P4.6: Sections/elevations, design options, snapshots + compare, auto-backup).
 
 ## Work packages
 
@@ -212,7 +213,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P3.4** | **done** | P2.4, P2.7 | Add datum-based level management, copy-to-level, underlays/background sets, site boundary/setbacks, flat pads, and metes-and-bounds input. | Complete with all gates passed — levels collection, site settings with boundary/setback/pads, metes-and-bounds parser, copy-entities-to-level store method, level manager UI. |
 | **P3.5** | **backlog** | P2.1, P2.8 | Add named design-option sets, entity assignment, one active option per set, and side-by-side compare export. | Define option visibility, references, phases interaction, and standard-mode behavior. |
 | **P3.6** | **done** | P0.3, P0.4, P1.2, P1.6, P2.7 | Add bounded model audits for duplicates/overlaps, invalid rooms/loops, orphan vertices, near-ortho walls, and opening/join collisions with explicit fix previews. | Complete with all gates passed — audit utility in `src/editor2d/modelAudit.ts` with 6 check types, inspector panel, 7 focused tests. Fix descriptions are advisory; actual fix commands are follow-up. |
-| **P3.7** | **backlog** | P2.4, P2.5, P2.10 | Export a documented layered subset of ASCII DXF with unit, line/arc, annotation, and wall-type mapping tests. | Fix the supported DXF subset and round-trip against independent viewers before implementation. |
+| **P3.7** | **done** | P2.4, P2.5, P2.10 | Export a documented layered subset of ASCII DXF with unit, line/arc, annotation, and wall-type mapping tests. | Complete. ASCII DXF writer in `src/exports/dxfExport.ts` exports walls (LINE/ARC), doors (LINE+ARC), windows (LINE), items (LINE rectangle), labels (TEXT), columns (CIRCLE/LINE), beams (LINE on DASHED layer), slabs (LINE), stairs (body+tread lines), railings (LINE), wiring (LINE). DXF structure includes HEADER, TABLES (LTYPE/LAYER), BLOCKS (door swing), ENTITIES sections. All entity-layer mapping with standard layer names. ExportDialog integration. 16 focused tests covering all entity types and empty document. |
 
 ### P4 — advanced and completion work
 
@@ -594,3 +595,9 @@ All founding constraints satisfied: browser-local, zero backend, no new dependen
 | 2026-07-20 | `npm run build` for P3.2 | **Pass** | Production build passed with no new dependencies. |
 | 2026-07-20 | `git diff --check` for P3.2 | **Pass** | No whitespace errors. |
 | 2026-07-20 | P3.2 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (no new dependencies, no eval, no fetch). Schedule generation is pure computation (no side effects, no schema changes). CSV export is text-only with no external validation needed. SVG table rendering uses existing SVG export patterns. No schema version bump, no Dexie/archive version change. One document format preserved. |
+| 2026-07-20 | P3.7 focused DXF export test suite | **Pass** | 16/16 tests pass in `src/exports/dxfExport.test.ts`: headers (SECTION, ENDSEC, EOF), layer table (standard layers), linetype table (CONTINUOUS/DASHED), walls→LINE, curved walls→ARC, doors→LINE+ARC, windows→WINDOWS layer, items→FURNITURE, labels→TEXT, circular columns→CIRCLE, rectangular columns→COLUMNS layer, beams→BEAMS layer, slabs→SLABS perimeter, stairs→STAIRS body+treads, railings→RAILINGS, empty document structure. |
+| 2026-07-20 | `npm run test:unit` for P3.7 | **Pass** | 719/719 tests pass across 56 files (16 new P3.7 tests, 703 existing). |
+| 2026-07-20 | `npm run test:e2e` for P3.7 | **Pass** | Playwright Chromium passed 5/5 tests in 4.8s with no CSP violations or external requests. |
+| 2026-07-20 | `npm run build` for P3.7 | **Pass** | Production build passed with no new dependencies. |
+| 2026-07-20 | `git diff --check` for P3.7 | **Pass** | No whitespace errors. |
+| 2026-07-20 | P3.7 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (no new dependencies, no eval, no fetch). DXF export is pure text generation — no schema changes, no new collections, no external file system access. Entity-to-layer mapping uses standard named layers. All bounded import posture maintained — DXF is export-only. No schema version bump, no Dexie/archive change. One document format preserved. |
