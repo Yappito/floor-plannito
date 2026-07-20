@@ -40,7 +40,11 @@ export interface PerformanceCorpusCounts {
   slabs: number;
   stairs: number;
   railings: number;
-  zones: number;
+    zones: number;
+    dimensionStyles: number;
+    leaders: number;
+    markers: number;
+    revisionClouds: number;
   totalEntities: number;
 }
 
@@ -101,13 +105,17 @@ function countsFor(document: ProjectDocument): PerformanceCorpusCounts {
     stairs: document.stairs.length,
     railings: document.railings.length,
     zones: document.zones.length,
+    dimensionStyles: document.dimensionStyles.length,
+    leaders: document.leaders.length,
+    markers: document.markers.length,
+    revisionClouds: document.revisionClouds.length,
   };
   return {
     ...counts,
     totalEntities: counts.layers + counts.vertices + counts.walls + counts.openings + counts.items
       + counts.customFurnitureDefinitions + counts.labels + counts.dimensions + counts.backgrounds + counts.assets + counts.rooms
       + counts.wallTypes + counts.guideLines + counts.guidePoints + counts.columns + counts.beams + counts.wiringPolylines
-      + counts.slabs + counts.stairs + counts.railings,
+      + counts.slabs + counts.stairs + counts.railings + counts.zones + counts.dimensionStyles + counts.leaders + counts.markers + counts.revisionClouds,
   };
 }
 
@@ -133,6 +141,7 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
       snap: { enabled: true, grid: true, vertices: true, walls: true, tolerance: .12 },
       plotPreview: false,
       phaseFilter: 'all',
+      lineWeights: { wall: 0.02, dimension: 0.015, leader: 0.015, hatch: 0.01, marker: 0.02, revisionCloud: 0.015, annotation: 0.015 },
     },
     layers: [{ id: layerId, levelId, name: 'Benchmark active layer', elevation: 0, height: 2.7, visible: true, locked: false }],
     vertices: [],
@@ -155,6 +164,10 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     stairs: [],
     railings: [],
     zones: [],
+    dimensionStyles: [],
+    leaders: [],
+    markers: [],
+    revisionClouds: [],
   };
   const doorOrientations = [
     { hingeSide: 'start' as const, swingSide: 'positive' as const },
@@ -203,6 +216,7 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     });
     document.dimensions.push({
       id: nextId(), layerId, start: { x, y }, end: { x: x + ROOM_WIDTH, y }, offset: -.18, labelOverride: null,
+      kind: 'linear', vertex: null, chainGroupId: null, chainType: null, styleId: null,
     });
   }
 

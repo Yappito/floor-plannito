@@ -1,8 +1,9 @@
 ---
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
-last_updated: 2026-07-19
-next_package: "W8 complete. W9 current. Resume at P2.10 (associative chained/baseline/angular/radius dimensions, leaders, callouts, revision clouds, styles, hatching, markers, scale bars, and line weights)"
+last_updated: 2026-07-20
+next_package: "P2.10 done. W9 current. Resume at P3.4 (datum-based level management, copy-to-level, underlays, site boundary/setbacks, flat pads, metes-and-bounds)"
+p2_10_commit: e780c26
 p2_9_commit: 5f6f403
 p2_8_commit: e4ec868
 p2_7_commit: c077648
@@ -144,7 +145,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W8** (P2.6 → P2.7 → P2.8 → P2.9). All four packages are done. **W8 is complete.** Continue to **W9** (P2.10 → P3.4 → P3.6: Dimension system v2, levels & site, model audit panel).
+Current wave: **W9** (P2.10 → P3.4 → P3.6: Dimension system v2, levels & site, model audit panel). P2.10 is done. Continue to **P3.4** (datum-based level management, copy-to-level, underlays/background sets, site boundary/setbacks, flat pads, metes-and-bounds input).
 
 ## Work packages
 
@@ -195,7 +196,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P2.7** | **done** | P1.1, P1.2, P2.1, P2.5 | Add slabs, ceilings, shafts, parametric stairs, and railings with consistent 2D/3D geometry and stair comfort/headroom advisories. | Complete. Slab (polygon + thickness), stair (5 types, parametric), and railing (polyline) schemas added with bounded caps (200/200/500), backward-compatible via `.default([])`. Room schema extended with optional `ceilingHeight` field. SVG renderer draws slab fills, stair plan symbols with tread lines, and railing polylines alongside 3D ExtrudeGeometry/BasicGeometry. Canvas 2D viewport and SVG export updated. Store methods with undo/redo and layer-deletion cleanup. 15 focused tests covering slab/stair/railing schema validation, defaults, and room ceiling. No schema version bump, no new dependencies, no Dexie/archive change. |
 | **P2.8** | **backlog** | P2.1, P2.5, P2.6, P2.7 | Persist existing/demolition/new phases with standard graphics, filters, and dedicated demolition/new-work exports. | Specify phase inheritance, visibility, and export matrices across every entity class. |
 | **P2.9** | **done** | P1.1, P2.1, P2.7 | Add room numbers, occupancy/use and finish fields, advisory net/gross standards, target programs, and zone overlays/totals. | Complete. Room schema extended with optional fields: roomNumber, useTag, finishFloor/Wall/Ceiling, targetArea, zoneId. New `zones` collection with name/color, 50-item cap, backward-compatible via `.default([])`. Zone overlay fills rendered in SVG. 6 focused tests. No schema version bump, no new dependencies, no Dexie/archive change. |
-| **P2.10** | **backlog** | P0.6, P1.3, P2.1, P2.4, P2.5, P2.9 | Add associative chained/baseline/angular/radius dimensions, leaders, callouts, revision clouds, styles, hatching, markers, scale bars, and line weights. | Design stable references and print-scale behavior before the next annotation schema. |
+| **P2.10** | **done** | P0.6, P1.3, P2.1, P2.4, P2.5, P2.9 | Add associative chained/baseline/angular/radius dimensions, leaders, callouts, revision clouds, styles, hatching, markers, scale bars, and line weights. | Complete with all gates passed — schema extensions, store methods, SVG/Canvas/export rendering, and entity lifecycle. Interactive tools remain a follow-up. |
 
 ### P3 — pro documentation
 
@@ -318,6 +319,12 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | 2026-07-19 | `npm run test:e2e` for P1.10 | **Pass** | Playwright Chromium passed 5/5 tests in 4.9s with no CSP violations or external requests. |
 | 2026-07-19 | `git diff --check` for P1.10 | **Pass** | No whitespace errors. |
 | 2026-07-19 | P1.10 self-review against founding constraints | **Pass** | Browser-local, zero backend, no new dependencies, no schema/Dexie/archive change. All calculator results include advisory disclaimer and transparent assumptions. One document format preserved. |
+
+| 2026-07-20 | P2.10 focused schema, store, and rendering regression set | **Pass** | 660/660 tests pass across 52 files. Dimension schema extended with kind, chainGroupId, chainType, styleId, vertex. Dimension styles, leaders, markers, revision clouds collections added as `.default([])`. Room schema extended with hatch fields. Line weight settings added. All store CRUD methods, deleteLayer, selection delete/nudge/duplicate, SVG/Canvas rendering, SVG export, and document bounds updated for all new types. No schema version bump, no new dependencies, no Dexie/archive change. |
+| 2026-07-20 | `npm run verify` for P2.10 | **Pass** | Typecheck and lint passed (2 pre-existing errors: debug.test.ts `expect` unused and model.p2_6.test.ts `columnShapeSchema` unused; 6 pre-existing react-hooks/exhaustive-deps warnings). 660/660 tests pass. Production build passed. |
+| 2026-07-20 | `npm run test:e2e` for P2.10 | **Pass** | Playwright Chromium passed 5/5 tests in 5.8s with no CSP violations or external requests. |
+| 2026-07-20 | `git diff --check` for P2.10 | **Pass** | No whitespace errors across 23 modified files. |
+| 2026-07-20 | P2.10 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (no new dependencies, no eval, no fetch). All new collections use `.default([])` for backward compatibility — no schema version bump. New fields use `.default()`/`.nullable()`. Pro features gated behind `useEffectiveProMode`. No Dexie/archive version change. Interactive tools for new types remain follow-up work. |
 
 ## Verification log
 

@@ -25,6 +25,7 @@ describe('P2.9 room extended fields', () => {
     const room: Room = {
       id: createId(), layerId: doc.layers[0].id, name: 'Office',
       fill: null, materialTag: null, wallIds: [], labelPosition: null,
+      hatchPattern: 'none' as const, hatchScale: 1, hatchColor: null,
     };
     doc.rooms.push(room);
     expect(() => validateProjectDocument(doc)).not.toThrow();
@@ -40,6 +41,7 @@ describe('P2.9 room extended fields', () => {
       useTag: 'office', finishFloor: 'carpet', finishWall: 'paint', finishCeiling: 'suspended',
       targetArea: 20, wallIds: [], labelPosition: null,
       zoneId: zone.id,
+      hatchPattern: 'none' as const, hatchScale: 1, hatchColor: null,
     };
     doc.rooms.push(room);
     const validated = validateProjectDocument(doc);

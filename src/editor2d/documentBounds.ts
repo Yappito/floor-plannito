@@ -47,6 +47,9 @@ export function boundsForDocument(document: ProjectDocument): WorldBounds {
   document.items.forEach((item) => points.push(...rotatedItemCorners(item)));
   document.labels.forEach((label) => points.push(...conservativeTextCorners({ text: label.text, position: label.position, rotation: label.rotation, fontSize: label.fontSize })));
   document.dimensions.forEach((dimension) => points.push(dimension.start, dimension.end));
+  document.leaders.forEach((leader) => { for (const p of leader.points) points.push(p); });
+  document.markers.forEach((marker) => points.push(marker.position));
+  document.revisionClouds.forEach((cloud) => { for (const v of cloud.vertices) points.push(v); });
   document.backgrounds.forEach((background) => {
     points.push(...[
       { x: 0, y: 0 },

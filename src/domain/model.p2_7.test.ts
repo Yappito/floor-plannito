@@ -180,6 +180,9 @@ describe('P2.7 room ceiling height', () => {
       ceilingHeight: null,
       wallIds: [],
       labelPosition: null,
+      hatchPattern: 'none' as const,
+      hatchScale: 1,
+      hatchColor: null,
     };
     doc.rooms.push(room);
     const validated = validateProjectDocument(doc);

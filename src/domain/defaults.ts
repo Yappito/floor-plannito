@@ -40,6 +40,7 @@ export function createDefaultProject(name = 'Untitled plan', displayUnit: Displa
       snap: { enabled: true, grid: true, vertices: true, walls: true, tolerance: 0.12 },
       plotPreview: false,
       phaseFilter: 'all',
+      lineWeights: { wall: 0.02, dimension: 0.015, leader: 0.015, hatch: 0.01, marker: 0.02, revisionCloud: 0.015, annotation: 0.015 },
     },
     layers: [
       { id: layerId, levelId: createId(), name: 'Ground floor', elevation: 0, height: 2.7, visible: true, locked: false },
@@ -64,5 +65,9 @@ export function createDefaultProject(name = 'Untitled plan', displayUnit: Displa
     stairs: [],
     railings: [],
     zones: [],
+    dimensionStyles: [],
+    leaders: [],
+    markers: [],
+    revisionClouds: [],
   };
 }

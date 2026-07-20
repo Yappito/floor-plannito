@@ -201,7 +201,7 @@ describe('project V2 model', () => {
     document.items = Array.from({ length: PROJECT_COLLECTION_LIMITS.items }, () => ({ id: createId(), layerId, category: 'chair', catalogItemId: 'chair-1', customItemId: null, transform: { x: 0, y: 0, elevation: 0, rotation: 0 }, width: 0.6, depth: 0.6, height: 0.9, locked: false, color: null, materialTag: null }));
     document.customFurnitureDefinitions = Array.from({ length: PROJECT_COLLECTION_LIMITS.customFurnitureDefinitions }, () => ({ id: createId(), name: 'test', category: 'chair', width: 0.6, depth: 0.6, height: 0.9, color: null }));
     document.labels = Array.from({ length: PROJECT_COLLECTION_LIMITS.labels }, () => ({ id: createId(), layerId, text: 'test', position: { x: 0, y: 0 }, rotation: 0, fontSize: 0.2 }));
-    document.dimensions = Array.from({ length: PROJECT_COLLECTION_LIMITS.dimensions }, () => ({ id: createId(), layerId, start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, offset: 0.5, labelOverride: null }));
+    document.dimensions = Array.from({ length: PROJECT_COLLECTION_LIMITS.dimensions }, () => ({ id: createId(), layerId, kind: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, offset: 0.5, labelOverride: null, vertex: null, chainGroupId: null, chainType: null, styleId: null }));
     // Add one guide line and one guide point, bringing total over the 25,000 limit
     document.guideLines.push({ id: createId(), layerId, x: 0, y: 0, dx: 1, dy: 0, locked: false });
     document.guidePoints.push({ id: createId(), layerId, x: 1, y: 1, locked: false });
@@ -325,7 +325,7 @@ describe('project V2 model', () => {
       document.items = Array.from({ length: PROJECT_COLLECTION_LIMITS.items }, () => ({ id: createId(), layerId: document.layers[0].id, category: 'chair', catalogItemId: 'chair-1', customItemId: null, transform: { x: 0, y: 0, elevation: 0, rotation: 0 }, width: 0.6, depth: 0.6, height: 0.9, locked: false, color: null, materialTag: null }));
       document.customFurnitureDefinitions = Array.from({ length: PROJECT_COLLECTION_LIMITS.customFurnitureDefinitions }, () => ({ id: createId(), name: 'test', category: 'chair', width: 0.6, depth: 0.6, height: 0.9, color: null }));
       document.labels = Array.from({ length: PROJECT_COLLECTION_LIMITS.labels }, () => ({ id: createId(), layerId: document.layers[0].id, text: 'test', position: { x: 0, y: 0 }, rotation: 0, fontSize: 0.2 }));
-      document.dimensions = Array.from({ length: PROJECT_COLLECTION_LIMITS.dimensions }, () => ({ id: createId(), layerId: document.layers[0].id, start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, offset: 0.5, labelOverride: null }));
+      document.dimensions = Array.from({ length: PROJECT_COLLECTION_LIMITS.dimensions }, () => ({ id: createId(), layerId: document.layers[0].id, kind: 'linear', start: { x: 0, y: 0 }, end: { x: 1, y: 0 }, offset: 0.5, labelOverride: null, vertex: null, chainGroupId: null, chainType: null, styleId: null }));
       // Add wall type pushing total over limit
       document.wallTypes.push({ id: createId(), name: 'Extra', layers: [{ thickness: 0.1, material: null, hatchPattern: 'none', hatchScale: 1 }], priority: 0 });
       expect(() => validateProjectDocument(document)).toThrow(/total entity limit/);

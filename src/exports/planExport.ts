@@ -194,6 +194,80 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
       layerMarkup.push(`<path class="railing" d="${d}" fill="none"/>`);
       for (const p of railing.vertices) points.push(p);
     }
+    /* Leaders */
+    for (const leader of document.leaders.filter((entry) => entry.layerId === layer.id)) {
+      if (leader.points.length < 2) continue;
+      const d = leader.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${n(p.x)} ${n(p.y)}`).join(' ');
+      layerMarkup.push(`<path class="leader-line" d="${d}" fill="none"/>`);
+      if (leader.text && leader.textPosition) {
+        layerMarkup.push(`<text class="leader-text" x="${n(leader.textPosition.x)}" y="${n(leader.textPosition.y)}" transform="rotate(${n(leader.textRotation * 180 / Math.PI)} ${n(leader.textPosition.x)} ${n(leader.textPosition.y)})">${escapeXml(leader.text)}</text>`);
+        points.push(...conservativeTextCorners({ text: leader.text, position: leader.textPosition, rotation: leader.textRotation, fontSize: 0.16 }));
+      }
+      for (const p of leader.points) points.push(p);
+    }
+    /* Markers */
+    for (const marker of document.markers.filter((entry) => entry.layerId === layer.id)) {
+      if (marker.kind === 'north-arrow') {
+        const s = marker.size;
+        layerMarkup.push(`<g class="marker north-arrow" transform="translate(${n(marker.position.x)} ${n(marker.position.y)}) rotate(${n(marker.rotation * 180 / Math.PI)})"><polygon points="0,${n(s)} ${n(s * 0.4)},${n(-s)} 0,${n(-s * 0.6)} ${n(-s * 0.4)},${n(-s)}" fill="#263d34"/><text x="0" y="${n(-s - 0.04)}" text-anchor="middle" font-size="0.12" fill="#263d34">N</text></g>`);
+      } else if (marker.kind === 'scale-bar') {
+        const segLen = marker.length / marker.segments;
+
+        const barY = 0;
+        const barHeight = 0.04;
+        let barMarkup = `<line x1="0" y1="${n(barY)}" x2="${n(marker.length)}" y2="${n(barY)}" stroke="#263d34" stroke-width="0.02"/>`;
+        for (let i = 0; i <= marker.segments; i += 1) {
+          const x = i * segLen;
+          const tickHeight = i === 0 || i === marker.segments ? 0.08 : 0.06;
+          barMarkup += `<line x1="${n(x)}" y1="${n(barY)}" x2="${n(x)}" y2="${n(barY + tickHeight)}" stroke="#263d34" stroke-width="0.02"/>`;
+          if (i < marker.segments) {
+            const fillColor = i % 2 === 0 ? '#263d34' : '#fffdf8';
+            barMarkup += `<rect x="${n(x)}" y="${n(barY)}" width="${n(segLen)}" height="${n(barHeight)}" fill="${fillColor}" stroke="none"/>`;
+          }
+        }
+        barMarkup += `<text x="${n(marker.length / 2)}" y="${n(barY + 0.14)}" text-anchor="middle" font-size="0.12" fill="#263d34">${escapeXml(`${marker.length} m`)}</text>`;
+        layerMarkup.push(`<g class="marker scale-bar" transform="translate(${n(marker.position.x)} ${n(marker.position.y)}) rotate(${n(marker.rotation * 180 / Math.PI)})">${barMarkup}</g>`);
+      } else if (marker.kind === 'section-mark') {
+        const label = marker.label ?? marker.sectionId;
+        const s = 0.15;
+        layerMarkup.push(`<g class="marker section-mark" transform="translate(${n(marker.position.x)} ${n(marker.position.y)}) rotate(${n(marker.rotation * 180 / Math.PI)})"><line x1="0" y1="${n(-s)}" x2="0" y2="${n(s)}" stroke="#263d34" stroke-width="0.03"/><line x1="0" y1="${n(-s)}" x2="${n(s * 0.6)}" y2="${n(-s)}" stroke="#263d34" stroke-width="0.02"/><line x1="0" y1="${n(s)}" x2="${n(s * 0.6)}" y2="${n(s)}" stroke="#263d34" stroke-width="0.02"/><text x="${n(s * 0.7)}" y="${n(-s + 0.05)}" font-size="0.12" fill="#263d34">${escapeXml(label)}</text><text x="${n(s * 0.7)}" y="${n(s + 0.05)}" font-size="0.1" fill="#263d34">A</text></g>`);
+      } else if (marker.kind === 'elevation-marker') {
+        const label = marker.label ?? `${n(marker.elevation)} m`;
+        const s = 0.15;
+        layerMarkup.push(`<g class="marker elevation-marker" transform="translate(${n(marker.position.x)} ${n(marker.position.y)}) rotate(${n(marker.rotation * 180 / Math.PI)})"><circle cx="0" cy="0" r="${n(s)}" fill="none" stroke="#263d34" stroke-width="0.02"/><line x1="0" y1="${n(-s)}" x2="0" y2="${n(s)}" stroke="#263d34" stroke-width="0.02"/><text x="${n(s + 0.04)}" y="0.04" font-size="0.12" fill="#263d34">${escapeXml(label)}</text></g>`);
+      }
+      points.push(marker.position);
+    }
+    /* Revision clouds */
+    for (const cloud of document.revisionClouds.filter((entry) => entry.layerId === layer.id)) {
+      if (cloud.vertices.length < 3) continue;
+      const r = cloud.arcRadius;
+      let d = '';
+      for (let i = 0; i < cloud.vertices.length; i += 1) {
+        const p = cloud.vertices[i];
+        const pNext = cloud.vertices[(i + 1) % cloud.vertices.length];
+        const midX = (p.x + pNext.x) / 2;
+        const midY = (p.y + pNext.y) / 2;
+        const dx = pNext.x - p.x;
+        const dy = pNext.y - p.y;
+        const len = Math.hypot(dx, dy);
+        if (len < 0.001) continue;
+        const nx = -dy / len;
+        const ny = dx / len;
+        const bumpX = midX + nx * r;
+        const bumpY = midY + ny * r;
+        d += `${i === 0 ? 'M' : ''} ${n(p.x)} ${n(p.y)} Q ${n(bumpX)} ${n(bumpY)} ${n(pNext.x)} ${n(pNext.y)}`;
+      }
+      if (d) {
+        layerMarkup.push(`<path class="revision-cloud" d="${d}" fill="none"/>`);
+        if (cloud.revision) {
+          const cx = cloud.vertices.reduce((s, v) => s + v.x, 0) / cloud.vertices.length;
+          const cy = cloud.vertices.reduce((s, v) => s + v.y, 0) / cloud.vertices.length;
+          layerMarkup.push(`<text class="revision-cloud-text" x="${n(cx)}" y="${n(cy)}" text-anchor="middle">${escapeXml(cloud.revision)}</text>`);
+        }
+      }
+      for (const v of cloud.vertices) points.push(v);
+    }
     markup.push(`<g class="layer" data-layer="${escapeXml(layer.id)}">${layerMarkup.join('')}</g>`);
   }
   if (!points.length) points.push({ x: -1, y: -1 }, { x: 1, y: 1 });
@@ -202,7 +276,7 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
   if (![minX, minY, maxX, maxY].every(Number.isFinite) || maxX - minX > MAX_EXPORT_EXTENT || maxY - minY > MAX_EXPORT_EXTENT) throw new Error('The plan bounds are too large to export safely.');
   const margin = Math.max(.25, Math.max(maxX - minX, maxY - minY) * .04); const viewBox: [number, number, number, number] = [minX - margin, minY - margin, Math.max(.5, maxX - minX + margin * 2), Math.max(.5, maxY - minY + margin * 2)];
   const width = Math.ceil(viewBox[2] * 100); const height = Math.ceil(viewBox[3] * 100);
-  const style = '.wall{stroke:#263d34;stroke-linecap:square}.opening{fill:none;stroke:#375449;stroke-width:.025}.door path{stroke-dasharray:.08 .05}.furniture rect,.furniture circle{fill:#e1e7e2;stroke:#557064;stroke-width:.02}.furniture line{stroke:#71887d;stroke-width:.018}.label{fill:#24312c;font-family:serif}.dimension{fill:none;stroke:#46715e;stroke-width:.015}.dimension text{fill:#345245;stroke:none;font-family:sans-serif;font-size:.16px;text-anchor:middle}.column{fill:#b8c4bc;stroke:#6b7d73;stroke-width:.02}.beam{stroke:#8a9a90;fill:none;stroke-linecap:square}.beam-overhead{stroke:#6b7d73;fill:none;stroke-dasharray:.1 .1}.wiring{stroke:#a07050;stroke-width:.04}.slab{fill:rgba(200,200,200,0.5);stroke:#999;stroke-width:.02}.stair{fill:#e8e0d0;stroke:#8a7a60;stroke-width:.02}.railing{stroke:#8a7a60;stroke-width:.06;fill:none}.phase-demolition{stroke:#d4a017;stroke-dasharray:.15 .08}.phase-new{stroke:#1a7a3a}';
+  const style = '.wall{stroke:#263d34;stroke-linecap:square}.opening{fill:none;stroke:#375449;stroke-width:.025}.door path{stroke-dasharray:.08 .05}.furniture rect,.furniture circle{fill:#e1e7e2;stroke:#557064;stroke-width:.02}.furniture line{stroke:#71887d;stroke-width:.018}.label{fill:#24312c;font-family:serif}.dimension{fill:none;stroke:#46715e;stroke-width:.015}.dimension text{fill:#345245;stroke:none;font-family:sans-serif;font-size:.16px;text-anchor:middle}.column{fill:#b8c4bc;stroke:#6b7d73;stroke-width:.02}.beam{stroke:#8a9a90;fill:none;stroke-linecap:square}.beam-overhead{stroke:#6b7d73;fill:none;stroke-dasharray:.1 .1}.wiring{stroke:#a07050;stroke-width:.04}.slab{fill:rgba(200,200,200,0.5);stroke:#999;stroke-width:.02}.stair{fill:#e8e0d0;stroke:#8a7a60;stroke-width:.02}.railing{stroke:#8a7a60;stroke-width:.06;fill:none}.phase-demolition{stroke:#d4a017;stroke-dasharray:.15 .08}.phase-new{stroke:#1a7a3a}.leader-line{stroke:#5a7a6a;stroke-width:.015;fill:none}.leader-text{fill:#24312c;font-family:sans-serif;font-size:.16px}.marker{stroke:#263d34}.revision-cloud{stroke:#c0392b;stroke-width:.02;fill:none;stroke-dasharray:0}.revision-cloud-text{fill:#c0392b;font-family:sans-serif;font-size:.14px;text-anchor:middle}';
   const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewBox.map(n).join(' ')}"><title>${escapeXml(document.metadata.name)}</title><style>${style}</style>${markup.join('')}</svg>`;
   return { svg, width, height, viewBox };
 }

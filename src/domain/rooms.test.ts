@@ -84,6 +84,9 @@ describe('room utilities', () => {
         ceilingHeight: null,
         wallIds: [w1.id, w2.id, w3.id, w4.id],
         labelPosition: { x: 2, y: 1.5 },
+        hatchPattern: 'none',
+        hatchScale: 1,
+        hatchColor: null,
       };
 
       const rooms = reconcileRooms([persistedRoom], doc);
@@ -131,6 +134,9 @@ describe('room utilities', () => {
         ceilingHeight: null,
         wallIds: ['nonexistent'],
         labelPosition: { x: 0, y: 0 },
+        hatchPattern: 'none',
+        hatchScale: 1,
+        hatchColor: null,
       };
 
       const rooms = reconcileRooms([orphan], doc);
@@ -167,6 +173,9 @@ describe('room utilities', () => {
         ceilingHeight: null,
         wallIds: [w1.id, w2.id, w3.id, w4.id],
         labelPosition: null,
+        hatchPattern: 'none',
+        hatchScale: 1,
+        hatchColor: null,
       };
 
       const result = computeRoomGeometry(room, doc);
@@ -187,6 +196,9 @@ describe('room utilities', () => {
         ceilingHeight: null,
         wallIds: ['nonexistent'],
         labelPosition: null,
+        hatchPattern: 'none',
+        hatchScale: 1,
+        hatchColor: null,
       };
       expect(computeRoomGeometry(room, doc)).toBeNull();
     });

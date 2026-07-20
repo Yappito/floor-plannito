@@ -33,6 +33,10 @@ export const PROJECT_COLLECTION_LIMITS = {
   stairs: 200,
   railings: 500,
   zones: 50,
+  dimensionStyles: 50,
+  leaders: 500,
+  markers: 200,
+  revisionClouds: 100,
 } as const;
 
 export const displayUnitSchema = z.enum(['metric', 'imperial']);
@@ -127,6 +131,9 @@ const roomSchema = z.object({
   labelPosition: point.nullable(),
   ceilingHeight: positive.nullable().optional(),
   zoneId: z.string().max(80).nullable().optional(),
+  hatchPattern: z.enum(['none', 'solid', 'crosshatch', 'diagonal', 'dots', 'brick']).default('none'),
+  hatchScale: positive.default(1),
+  hatchColor: z.string().regex(/^#[0-9a-f]{6}$/i).nullable().default(null),
 }).strict();
 
 const zoneSchema = z.object({
@@ -165,6 +172,103 @@ export const guidePointSchema = z.object({
   x: finite,
   y: finite,
   locked: z.boolean(),
+}).strict();
+
+export const dimensionKindSchema = z.enum(['linear', 'angular', 'radius']);
+
+export const dimensionSchema = z.object({
+  id,
+  layerId: id,
+  kind: dimensionKindSchema.default('linear'),
+  start: point,
+  end: point,
+  offset: finite.default(0),
+  labelOverride: z.string().max(100).nullable().default(null),
+  vertex: point.nullable().default(null),
+  chainGroupId: z.string().max(80).nullable().default(null),
+  chainType: z.enum(['chain', 'baseline']).nullable().default(null),
+  styleId: z.string().nullable().default(null),
+}).strict();
+
+export const dimensionStyleSchema = z.object({
+  id,
+  name: z.string().trim().min(1).max(80),
+  fontFamily: z.enum(['sans-serif', 'serif']).default('sans-serif'),
+  fontSize: positive.default(0.16),
+  textColor: z.string().regex(/^#[0-9a-f]{6}$/i).default('#345245'),
+  lineColor: z.string().regex(/^#[0-9a-f]{6}$/i).default('#46715e'),
+  lineWeight: positive.default(0.015),
+  arrowStyle: z.enum(['none', 'arrow', 'dot', 'tick']).default('arrow'),
+  arrowSize: positive.default(0.08),
+  unitDisplay: z.enum(['auto', 'metric', 'imperial']).default('auto'),
+  precision: z.number().int().min(0).max(6).default(2),
+  prefix: z.string().max(20).default(''),
+  suffix: z.string().max(20).default(''),
+}).strict();
+
+export const leaderSchema = z.object({
+  id,
+  layerId: id,
+  points: z.array(point).min(2).max(50),
+  text: z.string().max(500).nullable().default(null),
+  textPosition: point.nullable().default(null),
+  textRotation: finite.default(0),
+  styleId: z.string().nullable().default(null),
+}).strict();
+
+export const markerKindSchema = z.enum(['north-arrow', 'scale-bar', 'section-mark', 'elevation-marker']);
+
+const northArrowMarkerSchema = z.object({
+  id, layerId: id,
+  kind: z.literal('north-arrow'),
+  position: point,
+  rotation: finite.default(0),
+  size: positive.default(0.3),
+  styleId: z.string().nullable().default(null),
+}).strict();
+
+const scaleBarMarkerSchema = z.object({
+  id, layerId: id,
+  kind: z.literal('scale-bar'),
+  position: point,
+  rotation: finite.default(0),
+  length: positive,
+  segments: z.number().int().min(1).max(10).default(4),
+  styleId: z.string().nullable().default(null),
+}).strict();
+
+const sectionMarkSchema = z.object({
+  id, layerId: id,
+  kind: z.literal('section-mark'),
+  position: point,
+  rotation: finite.default(0),
+  sectionId: z.string().max(20),
+  label: z.string().max(20).nullable().default(null),
+  styleId: z.string().nullable().default(null),
+}).strict();
+
+const elevationMarkerSchema = z.object({
+  id, layerId: id,
+  kind: z.literal('elevation-marker'),
+  position: point,
+  rotation: finite.default(0),
+  elevation: finite,
+  label: z.string().max(40).nullable().default(null),
+  styleId: z.string().nullable().default(null),
+}).strict();
+
+export const markerSchema = z.discriminatedUnion('kind', [
+  northArrowMarkerSchema, scaleBarMarkerSchema, sectionMarkSchema, elevationMarkerSchema,
+]);
+
+export const revisionCloudSchema = z.object({
+  id,
+  layerId: id,
+  vertices: z.array(point).min(3).max(200),
+  arcRadius: positive.default(0.3),
+  revision: z.string().max(40).default(''),
+  date: z.string().max(20).default(''),
+  description: z.string().max(200).default(''),
 }).strict();
 
 const columnShapeSchema = z.enum(['rectangular', 'circular']);
@@ -283,6 +387,15 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
         proMode: z.boolean().optional(),
         plotPreview: z.boolean().default(false),
         phaseFilter: z.enum(['all', 'existing', 'demolition', 'new']).default('all'),
+        lineWeights: z.object({
+          wall: positive.default(0.02),
+          dimension: positive.default(0.015),
+          leader: positive.default(0.015),
+          hatch: positive.default(0.01),
+          marker: positive.default(0.02),
+          revisionCloud: positive.default(0.015),
+          annotation: positive.default(0.015),
+        }).strict().default({ wall: 0.02, dimension: 0.015, leader: 0.015, hatch: 0.01, marker: 0.02, revisionCloud: 0.015, annotation: 0.015 }),
       })
       .strict(),
     layers: z.array(
@@ -352,11 +465,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
         .object({ id, layerId: id, text: z.string().max(500), position: point, rotation: finite, fontSize: positive })
         .strict(),
     ).max(PROJECT_COLLECTION_LIMITS.labels),
-    dimensions: z.array(
-      z
-        .object({ id, layerId: id, start: point, end: point, offset: finite, labelOverride: z.string().max(100).nullable() })
-        .strict(),
-    ).max(PROJECT_COLLECTION_LIMITS.dimensions),
+    dimensions: z.array(dimensionSchema).max(PROJECT_COLLECTION_LIMITS.dimensions),
     backgrounds: z.array(
       z
         .object({
@@ -392,13 +501,18 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
     stairs: z.array(stairSchema).max(PROJECT_COLLECTION_LIMITS.stairs).default([]),
     railings: z.array(railingSchema).max(PROJECT_COLLECTION_LIMITS.railings).default([]),
     zones: z.array(zoneSchema).max(PROJECT_COLLECTION_LIMITS.zones).default([]),
+    dimensionStyles: z.array(dimensionStyleSchema).max(PROJECT_COLLECTION_LIMITS.dimensionStyles).default([]),
+    leaders: z.array(leaderSchema).max(PROJECT_COLLECTION_LIMITS.leaders).default([]),
+    markers: z.array(markerSchema).max(PROJECT_COLLECTION_LIMITS.markers).default([]),
+    revisionClouds: z.array(revisionCloudSchema).max(PROJECT_COLLECTION_LIMITS.revisionClouds).default([]),
   })
   .strict()
   .superRefine((document, context) => {
     const totalEntities = document.layers.length + document.vertices.length + document.walls.length + document.openings.length + document.items.length
       + document.customFurnitureDefinitions.length + document.labels.length + document.dimensions.length + document.backgrounds.length + document.assets.length + document.rooms.length
       + document.guideLines.length + document.guidePoints.length + document.wallTypes.length + document.columns.length + document.beams.length + document.wiringPolylines.length
-      + document.slabs.length + document.stairs.length + document.railings.length + document.zones.length;
+      + document.slabs.length + document.stairs.length + document.railings.length + document.zones.length
+      + document.dimensionStyles.length + document.leaders.length + document.markers.length + document.revisionClouds.length;
     if (totalEntities > MAX_PROJECT_ENTITIES) {
       context.addIssue({ code: 'custom', message: `Project exceeds the ${MAX_PROJECT_ENTITIES.toLocaleString('en-US')} total entity limit` });
       return;
@@ -425,6 +539,10 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       ['stair', document.stairs],
       ['railing', document.railings],
       ['zone', document.zones],
+      ['dimension style', document.dimensionStyles],
+      ['leader', document.leaders],
+      ['marker', document.markers],
+      ['revision cloud', document.revisionClouds],
     ] as const;
 
     const idOwners = new Map<string, string>();
@@ -443,7 +561,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
     const walls = new Map(document.walls.map((wall) => [wall.id, wall]));
     const assets = new Set(document.assets.map((asset) => asset.id));
     const customFurnitureDefinitions = new Set(document.customFurnitureDefinitions.map((definition) => definition.id));
-    const layerEntries = [document.vertices, document.walls, document.openings, document.items, document.labels, document.dimensions, document.backgrounds, document.rooms, document.guideLines, document.guidePoints, document.columns, document.beams, document.wiringPolylines, document.slabs, document.stairs, document.railings];
+    const layerEntries = [document.vertices, document.walls, document.openings, document.items, document.labels, document.dimensions, document.backgrounds, document.rooms, document.guideLines, document.guidePoints, document.columns, document.beams, document.wiringPolylines, document.slabs, document.stairs, document.railings, document.leaders, document.markers, document.revisionClouds];
 
     for (const entries of layerEntries) {
       for (const entry of entries) {
@@ -574,6 +692,11 @@ export type StairType = z.infer<typeof stairTypeSchema>;
 export type Stair = z.infer<typeof stairSchema>;
 export type Railing = z.infer<typeof railingSchema>;
 export type Zone = z.infer<typeof zoneSchema>;
+export type DimensionKind = z.infer<typeof dimensionKindSchema>;
+export type DimensionStyle = z.infer<typeof dimensionStyleSchema>;
+export type Leader = z.infer<typeof leaderSchema>;
+export type Marker = z.infer<typeof markerSchema>;
+export type RevisionCloud = z.infer<typeof revisionCloudSchema>;
 export { columnShapeSchema, columnSchema, beamSchema, wiringPolylineSchema, slabSchema, stairSchema, stairTypeSchema, railingSchema, zoneSchema };
 
 export function assertProjectCollectionLimits(input: unknown): void {
@@ -582,7 +705,7 @@ export function assertProjectCollectionLimits(input: unknown): void {
   // Collections added in schema v3 may be absent in v1/v2 documents before migration.
   // guideLines and guidePoints were added as optional (default []) collections in schema v2.
   // columns, beams, and wiringPolylines were added as optional (default []) collections in schema v2.
-    const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints', 'wallTypes', 'columns', 'beams', 'wiringPolylines', 'slabs', 'stairs', 'railings', 'zones']);
+    const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints', 'wallTypes', 'columns', 'beams', 'wiringPolylines', 'slabs', 'stairs', 'railings', 'zones', 'dimensionStyles', 'leaders', 'markers', 'revisionClouds']);
   let totalEntities = 0;
   for (const [name, limit] of Object.entries(PROJECT_COLLECTION_LIMITS)) {
     const collection = candidate[name];

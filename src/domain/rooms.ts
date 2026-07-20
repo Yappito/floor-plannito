@@ -140,6 +140,9 @@ export function reconcileRooms(
         ceilingHeight: null,
         labelPosition: roomCentroid(face.points),
         wallIds: face.wallIds,
+        hatchPattern: 'none',
+        hatchScale: 1,
+        hatchColor: null,
       });
     }
   }

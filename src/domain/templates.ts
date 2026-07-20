@@ -122,6 +122,9 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     ceilingHeight: null,
       wallIds: [w1.id, w2.id, w3.id, w4.id, w5.id],
       labelPosition: { x: 5, y: 4 },
+      hatchPattern: 'none' as const,
+      hatchScale: 1,
+      hatchColor: null,
     },
     {
       id: createId(), layerId,
@@ -131,6 +134,9 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     ceilingHeight: null,
       wallIds: [w6.id, w7.id],
       labelPosition: { x: 0.8, y: 1.2 },
+      hatchPattern: 'none' as const,
+      hatchScale: 1,
+      hatchColor: null,
     },
   ];
 
@@ -192,6 +198,7 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
       snap: { enabled: true, grid: true, vertices: true, walls: true, tolerance: 0.12 },
       plotPreview: false,
       phaseFilter: 'all',
+      lineWeights: { wall: 0.02, dimension: 0.015, leader: 0.015, hatch: 0.01, marker: 0.02, revisionCloud: 0.015, annotation: 0.015 },
     },
     layers: [
       { id: layerId, levelId, name: 'Ground floor', elevation: 0, height: 2.7, visible: true, locked: false },
@@ -216,5 +223,9 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     stairs: [],
     railings: [],
     zones: [],
+    dimensionStyles: [],
+    leaders: [],
+    markers: [],
+    revisionClouds: [],
   };
 }

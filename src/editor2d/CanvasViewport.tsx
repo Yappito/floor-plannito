@@ -491,6 +491,153 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
         ctx.textAlign = 'left';
       }
 
+      // Leaders
+      for (const leader of document.leaders.filter((l) => l.layerId === layer.id)) {
+        const isLeaderSelected = selectedSet.has(leader.id);
+        ctx.strokeStyle = isLeaderSelected ? '#bc573b' : '#5a7a6a';
+        ctx.lineWidth = 1.5 / scale;
+        ctx.beginPath();
+        for (let i = 0; i < leader.points.length; i++) {
+          if (i === 0) ctx.moveTo(leader.points[i].x, leader.points[i].y);
+          else ctx.lineTo(leader.points[i].x, leader.points[i].y);
+        }
+        ctx.stroke();
+        // Arrowhead at first point (simple)
+        if (leader.points.length >= 2) {
+          const p0 = leader.points[0];
+          const p1 = leader.points[1];
+          const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+          const as = 0.08;
+          ctx.beginPath();
+          ctx.moveTo(p0.x + as * Math.cos(ang - 0.4), p0.y + as * Math.sin(ang - 0.4));
+          ctx.lineTo(p0.x, p0.y);
+          ctx.lineTo(p0.x + as * Math.cos(ang + 0.4), p0.y + as * Math.sin(ang + 0.4));
+          ctx.stroke();
+        }
+        if (leader.text && leader.textPosition) {
+          ctx.font = '12px sans-serif';
+          ctx.strokeStyle = '#fffdf8';
+          ctx.lineWidth = 3 / scale;
+          ctx.strokeText(leader.text, leader.textPosition.x, leader.textPosition.y);
+          ctx.fillStyle = isLeaderSelected ? '#bc573b' : '#24312c';
+          ctx.fillText(leader.text, leader.textPosition.x, leader.textPosition.y);
+        }
+      }
+
+      // Markers
+      for (const marker of document.markers.filter((m) => m.layerId === layer.id)) {
+        ctx.save();
+        ctx.translate(marker.position.x, marker.position.y);
+        ctx.rotate(marker.rotation);
+        ctx.strokeStyle = '#314a40';
+        ctx.fillStyle = selectedSet.has(marker.id) ? '#bc573b' : '#314a40';
+        ctx.lineWidth = 1.5 / scale;
+        if (marker.kind === 'north-arrow') {
+          const s = marker.size;
+          ctx.beginPath();
+          ctx.moveTo(0, s);
+          ctx.lineTo(s * 0.4, -s);
+          ctx.lineTo(0, -s * 0.6);
+          ctx.lineTo(-s * 0.4, -s);
+          ctx.closePath();
+          ctx.fill();
+          ctx.font = '10px sans-serif';
+          ctx.fillStyle = '#314a40';
+          ctx.fillText('N', 0, -s - 2 / scale);
+        } else if (marker.kind === 'scale-bar') {
+          const segLen = marker.length / marker.segments;
+          ctx.strokeStyle = '#314a40';
+          ctx.lineWidth = 1.5 / scale;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(marker.length, 0);
+          ctx.stroke();
+          for (let i = 0; i <= marker.segments; i++) {
+            const x = i * segLen;
+            const h = (i === 0 || i === marker.segments) ? 0.08 : 0.06;
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, h);
+            ctx.stroke();
+            if (i < marker.segments) {
+              ctx.fillStyle = i % 2 === 0 ? '#314a40' : '#fffdf8';
+              ctx.fillRect(x, 0, segLen, 0.04);
+            }
+          }
+          ctx.fillStyle = '#314a40';
+          ctx.font = '10px sans-serif';
+          ctx.fillText(`${marker.length} m`, marker.length / 2, 0.16);
+        } else if (marker.kind === 'section-mark') {
+          const ss = 0.15;
+          ctx.lineWidth = 2 / scale;
+          ctx.beginPath();
+          ctx.moveTo(0, -ss);
+          ctx.lineTo(0, ss);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(0, -ss);
+          ctx.lineTo(ss * 0.6, -ss);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(0, ss);
+          ctx.lineTo(ss * 0.6, ss);
+          ctx.stroke();
+          ctx.fillStyle = '#314a40';
+          ctx.font = '10px sans-serif';
+          ctx.fillText(marker.label ?? marker.sectionId, ss * 0.7, -ss + 4 / scale);
+          ctx.fillText('A', ss * 0.7, ss + 4 / scale);
+        } else if (marker.kind === 'elevation-marker') {
+          const ss = 0.15;
+          ctx.beginPath();
+          ctx.arc(0, 0, ss, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(0, -ss);
+          ctx.lineTo(0, ss);
+          ctx.stroke();
+          ctx.fillStyle = '#314a40';
+          ctx.font = '10px sans-serif';
+          ctx.fillText(marker.label ?? `${marker.elevation.toFixed(2)} m`, ss + 2 / scale, 3 / scale);
+        }
+        ctx.restore();
+      }
+
+      // Revision clouds
+      for (const cloud of document.revisionClouds.filter((c) => c.layerId === layer.id)) {
+        if (cloud.vertices.length < 3) continue;
+        const isCloudSelected = selectedSet.has(cloud.id);
+        ctx.strokeStyle = isCloudSelected ? '#c0392b' : '#c0392b';
+        ctx.lineWidth = 2 / scale;
+        ctx.beginPath();
+        for (let i = 0; i < cloud.vertices.length; i++) {
+          const p = cloud.vertices[i];
+          const pNext = cloud.vertices[(i + 1) % cloud.vertices.length];
+          const midX = (p.x + pNext.x) / 2;
+          const midY = (p.y + pNext.y) / 2;
+          const dx = pNext.x - p.x;
+          const dy = pNext.y - p.y;
+          const len = Math.hypot(dx, dy);
+          if (len < 0.001) continue;
+          const nx = -dy / len;
+          const ny = dx / len;
+          const cpX = midX + nx * cloud.arcRadius;
+          const cpY = midY + ny * cloud.arcRadius;
+          if (i === 0) ctx.moveTo(p.x, p.y);
+          ctx.quadraticCurveTo(cpX, cpY, pNext.x, pNext.y);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        if (cloud.revision && cloud.vertices.length > 0) {
+          const cx = cloud.vertices.reduce((s, v) => s + v.x, 0) / cloud.vertices.length;
+          const cy = cloud.vertices.reduce((s, v) => s + v.y, 0) / cloud.vertices.length;
+          ctx.fillStyle = '#c0392b';
+          ctx.font = '10px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(cloud.revision, cx, cy + 3 / scale);
+          ctx.textAlign = 'start';
+        }
+      }
+
       ctx.globalAlpha = 1;
     }
 

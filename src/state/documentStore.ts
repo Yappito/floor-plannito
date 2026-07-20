@@ -5,14 +5,18 @@ import type {
   Beam,
   Column,
   Dimension,
+  DimensionStyle,
   GuideLine,
   GuidePoint,
   Label,
   Layer,
+  Leader,
+  Marker,
   Opening,
   PlanItem,
   ProjectDocument,
   Railing,
+  RevisionCloud,
   Slab,
   Stair,
   Vertex,
@@ -41,6 +45,7 @@ type SettingsChanges = {
   proMode?: boolean;
   plotPreview?: boolean;
   phaseFilter?: 'all' | 'existing' | 'demolition' | 'new';
+  lineWeights?: Partial<ProjectDocument['settings']['lineWeights']>;
 };
 
 type EntityChanges<Entity> = Entity extends unknown ? Partial<Omit<Entity, 'id'>> : never;
@@ -117,6 +122,18 @@ export interface DocumentState {
   addRailing: (railing: Railing) => void;
   updateRailing: (id: string, changes: Partial<Omit<Railing, 'id'>>) => void;
   deleteRailing: (id: string) => void;
+  addDimensionStyle: (style: DimensionStyle) => void;
+  updateDimensionStyle: (id: string, changes: Partial<Omit<DimensionStyle, 'id'>>) => void;
+  deleteDimensionStyle: (id: string) => void;
+  addLeader: (leader: Leader) => void;
+  updateLeader: (id: string, changes: Partial<Omit<Leader, 'id'>>) => void;
+  deleteLeader: (id: string) => void;
+  addMarker: (marker: Marker) => void;
+  updateMarker: (id: string, changes: Record<string, unknown>) => void;
+  deleteMarker: (id: string) => void;
+  addRevisionCloud: (cloud: RevisionCloud) => void;
+  updateRevisionCloud: (id: string, changes: Partial<Omit<RevisionCloud, 'id'>>) => void;
+  deleteRevisionCloud: (id: string) => void;
   offsetWall: (wallId: string, distance: number) => void;
   trimWall: (wallToTrimId: string, cuttingWallId: string, trimEnd: 'start' | 'end') => void;
   extendWall: (wallToExtendId: string, targetWallId: string, extendEnd: 'start' | 'end') => void;
@@ -399,6 +416,9 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       draft.slabs = draft.slabs.filter((entry) => entry.layerId !== id);
       draft.stairs = draft.stairs.filter((entry) => entry.layerId !== id);
       draft.railings = draft.railings.filter((entry) => entry.layerId !== id);
+      draft.leaders = draft.leaders.filter((entry) => entry.layerId !== id);
+      draft.markers = draft.markers.filter((entry) => entry.layerId !== id);
+      draft.revisionClouds = draft.revisionClouds.filter((entry) => entry.layerId !== id);
     }, true),
     updateSettings: (changes) => get().execute('Update project settings', (draft) => {
       if (changes.displayUnit !== undefined) draft.settings.displayUnit = changes.displayUnit;
@@ -407,6 +427,47 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       if (changes.snap) Object.assign(draft.settings.snap, changes.snap);
       if (changes.proMode !== undefined) draft.settings.proMode = changes.proMode;
       if (changes.plotPreview !== undefined) draft.settings.plotPreview = changes.plotPreview;
+      if (changes.lineWeights) Object.assign(draft.settings.lineWeights, changes.lineWeights);
+    }),
+    addDimensionStyle: (style) => get().execute('Add dimension style', (draft) => { draft.dimensionStyles.push(style); }),
+    updateDimensionStyle: (id, changes) => get().execute('Update dimension style', (draft) => {
+      const entry = draft.dimensionStyles.find((s) => s.id === id);
+      if (!entry) throw new Error(`Dimension style not found: ${id}`);
+      Object.assign(entry, changes);
+    }),
+    deleteDimensionStyle: (id) => get().execute('Delete dimension style', (draft) => {
+      if (!draft.dimensionStyles.some((s) => s.id === id)) throw new Error(`Dimension style not found: ${id}`);
+      draft.dimensionStyles = draft.dimensionStyles.filter((s) => s.id !== id);
+    }),
+    addLeader: (leader) => get().execute('Add leader', (draft) => { draft.leaders.push(leader); }),
+    updateLeader: (id, changes) => get().execute('Update leader', (draft) => {
+      const entry = draft.leaders.find((l) => l.id === id);
+      if (!entry) throw new Error(`Leader not found: ${id}`);
+      Object.assign(entry, changes);
+    }),
+    deleteLeader: (id) => get().execute('Delete leader', (draft) => {
+      if (!draft.leaders.some((l) => l.id === id)) throw new Error(`Leader not found: ${id}`);
+      draft.leaders = draft.leaders.filter((l) => l.id !== id);
+    }),
+    addMarker: (marker) => get().execute('Add marker', (draft) => { draft.markers.push(marker); }),
+    updateMarker: (id, changes) => get().execute('Update marker', (draft) => {
+      const entry = draft.markers.find((m) => m.id === id);
+      if (!entry) throw new Error(`Marker not found: ${id}`);
+      Object.assign(entry, changes as Record<string, unknown>);
+    }),
+    deleteMarker: (id) => get().execute('Delete marker', (draft) => {
+      if (!draft.markers.some((m) => m.id === id)) throw new Error(`Marker not found: ${id}`);
+      draft.markers = draft.markers.filter((m) => m.id !== id);
+    }),
+    addRevisionCloud: (cloud) => get().execute('Add revision cloud', (draft) => { draft.revisionClouds.push(cloud); }),
+    updateRevisionCloud: (id, changes) => get().execute('Update revision cloud', (draft) => {
+      const entry = draft.revisionClouds.find((r) => r.id === id);
+      if (!entry) throw new Error(`Revision cloud not found: ${id}`);
+      Object.assign(entry, changes);
+    }),
+    deleteRevisionCloud: (id) => get().execute('Delete revision cloud', (draft) => {
+      if (!draft.revisionClouds.some((r) => r.id === id)) throw new Error(`Revision cloud not found: ${id}`);
+      draft.revisionClouds = draft.revisionClouds.filter((r) => r.id !== id);
     }),
     reconcileRooms: () => get().execute('Reconcile rooms', (draft) => {
       draft.rooms = reconcileRooms(draft.rooms, draft);

@@ -36,7 +36,7 @@ describe('clean plan SVG export', () => {
     const document = createDefaultProject(); const layerId = document.layers[0].id;
     const start = { id: createId(), layerId, x: 5, y: 3 }; const end = { id: createId(), layerId, x: 1, y: 3 };
     document.vertices.push(start, end); document.walls.push({ id: createId(), layerId, startVertexId: start.id, endVertexId: end.id, thickness: 2, height: 2.7 });
-    document.dimensions.push({ id: createId(), layerId, start: { x: 10, y: 0 }, end: { x: 10.1, y: 0 }, offset: 0, labelOverride: 'A very long dimension override' });
+    document.dimensions.push({ id: createId(), layerId, start: { x: 10, y: 0 }, end: { x: 10.1, y: 0 }, offset: 0, labelOverride: 'A very long dimension override', kind: 'linear', vertex: null, chainGroupId: null, chainType: null, styleId: null });
     const result = await generatePlanSvg(document, { layerMode: 'active', activeLayerId: layerId, includeBackground: false });
     expect(result.svg).toContain('text-anchor="middle"');
     expect(result.viewBox[0]).toBeLessThan(0);

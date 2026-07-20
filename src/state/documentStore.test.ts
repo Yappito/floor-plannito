@@ -382,7 +382,7 @@ describe('document command store', () => {
     const layerId = store.getState().document.layers[0].id;
 
     // Add a dimension
-    store.getState().addAnnotation({ kind: 'dimension', value: { id: createId(), layerId, start: { x: 0, y: 0 }, end: { x: 4, y: 0 }, offset: 0.5, labelOverride: null } });
+    store.getState().addAnnotation({ kind: 'dimension', value: { id: createId(), layerId, start: { x: 0, y: 0 }, end: { x: 4, y: 0 }, offset: 0.5, labelOverride: null, kind: 'linear', vertex: null, chainGroupId: null, chainType: null, styleId: null } });
     expect(store.getState().document.dimensions).toHaveLength(1);
 
     // Add a background (requires asset)

@@ -110,8 +110,13 @@ const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
   { tool: 'fillet', icon: '⌒', commandId: 'drafting.fillet' },
   { tool: 'chamfer', icon: '∠', commandId: 'drafting.chamfer' },
   { tool: 'array', icon: '⊞', commandId: 'drafting.array' },
+  // Pro-mode annotation tools (effectiveProMode check is applied at render)
+  { tool: 'leader', icon: '↗', commandId: 'tool.leader' },
+  { tool: 'north-arrow', icon: '↑', commandId: 'tool.north-arrow' },
+  { tool: 'scale-bar', icon: '⊞', commandId: 'tool.scale-bar' },
+  { tool: 'section-mark', icon: '⊕', commandId: 'tool.section-mark' },
 ];
-const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'dimension', 'label', 'calibrate', 'split', 'guide-line', 'guide-point', 'offset', 'trim', 'extend', 'fillet', 'chamfer', 'array']);
+const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'dimension', 'label', 'calibrate', 'split', 'guide-line', 'guide-point', 'offset', 'trim', 'extend', 'fillet', 'chamfer', 'array', 'leader', 'north-arrow', 'scale-bar', 'section-mark', 'elevation-marker', 'revision-cloud']);
 const MAX_TYPED_RECTANGLE_DIAGONAL_METRES = Math.SQRT2 * MAX_RECTANGLE_ROOM_SIDE_METRES;
 /**
  * Evidence-based threshold (P0.5) above which the interactive viewport switches
@@ -140,8 +145,8 @@ export function setCanvasViewportThresholdOverride(value: number | null): void {
  * label 1; each dimension 5; each background 1 image. Exported for tests.
  */
 // eslint-disable-next-line react-refresh/only-export-components -- exported for threshold tests.
-export function estimateSvgElementCount(document: Pick<ProjectDocument, 'walls' | 'openings' | 'items' | 'labels' | 'dimensions' | 'backgrounds' | 'columns' | 'beams' | 'wiringPolylines' | 'slabs' | 'stairs' | 'railings'>): number {
-  return document.walls.length * 4 + document.openings.length * 3 + document.items.length * 2 + document.labels.length + document.dimensions.length * 5 + document.backgrounds.length + document.columns.length * 2 + document.beams.length * 2 + document.wiringPolylines.length * 2 + document.slabs.length * 2 + document.stairs.length * 2 + document.railings.length * 2;
+export function estimateSvgElementCount(document: Pick<ProjectDocument, 'walls' | 'openings' | 'items' | 'labels' | 'dimensions' | 'backgrounds' | 'columns' | 'beams' | 'wiringPolylines' | 'slabs' | 'stairs' | 'railings' | 'leaders' | 'markers' | 'revisionClouds'>): number {
+  return document.walls.length * 4 + document.openings.length * 3 + document.items.length * 2 + document.labels.length + document.dimensions.length * 5 + document.backgrounds.length + document.columns.length * 2 + document.beams.length * 2 + document.wiringPolylines.length * 2 + document.slabs.length * 2 + document.stairs.length * 2 + document.railings.length * 2 + document.leaders.length * 4 + document.markers.length * 3 + document.revisionClouds.length * 6;
 }
 
 function RailCommandButton({ commandId, icon, active, dataTour }: { commandId: CommandId; icon: string; active?: boolean; dataTour?: string }) {
@@ -190,7 +195,7 @@ function useAssetUrls(db: FloorPlanDatabase, document: ProjectDocument): { urls:
   return { urls, error };
 }
 
-function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | 'guide-line' | 'guide-point' | 'column' | 'beam' | 'wiring-polyline' | 'slab' | 'stair' | 'railing' | null {
+function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | 'guide-line' | 'guide-point' | 'column' | 'beam' | 'wiring-polyline' | 'slab' | 'stair' | 'railing' | 'leader' | 'marker' | 'revision-cloud' | 'dimension-style' | null {
   if (document.rooms.some((entry) => entry.id === id)) return 'room';
   if (document.walls.some((entry) => entry.id === id)) return 'wall';
   if (document.openings.some((entry) => entry.id === id)) return 'opening';
@@ -206,6 +211,10 @@ function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' |
   if (document.slabs.some((entry) => entry.id === id)) return 'slab';
   if (document.stairs.some((entry) => entry.id === id)) return 'stair';
   if (document.railings.some((entry) => entry.id === id)) return 'railing';
+  if (document.leaders.some((entry) => entry.id === id)) return 'leader';
+  if (document.markers.some((entry) => entry.id === id)) return 'marker';
+  if (document.revisionClouds.some((entry) => entry.id === id)) return 'revision-cloud';
+  if (document.dimensionStyles.some((entry) => entry.id === id)) return 'dimension-style';
   return null;
 }
 
@@ -633,7 +642,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       setLabelPoint(point); setLabelText('');
     } else if (tool === 'dimension') {
       if (!draft) setDraft({ start: point, current: point, snap: { point, kind: 'none' } });
-      else { store.getState().addAnnotation({ kind: 'dimension', value: { id: createId(), layerId: activeLayerId, start: draft.start, end: point, offset: 0, labelOverride: null } }); setDraft(null); setTool('select'); }
+      else { store.getState().addAnnotation({ kind: 'dimension', value: { id: createId(), layerId: activeLayerId, start: draft.start, end: point, offset: 0, labelOverride: null, kind: 'linear', vertex: null, chainGroupId: null, chainType: null, styleId: null } }); setDraft(null); setTool('select'); }
     } else if (tool === 'measure') {
       if (measureMode === 'distance') {
         if (!measure || measureFixed) { setMeasure({ start: point, current: point, snap: { point, kind: 'none' } }); setMeasureFixed(false); }
@@ -676,6 +685,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           draftDocument.items.filter((item) => drag.ids.includes(item.id)).forEach((item) => { item.transform.x += delta.x; item.transform.y += delta.y; });
           draftDocument.labels.filter((label) => drag.ids.includes(label.id)).forEach((label) => { label.position.x += delta.x; label.position.y += delta.y; });
           draftDocument.backgrounds.filter((background) => drag.ids.includes(background.id)).forEach((background) => { background.transform.x += delta.x; background.transform.y += delta.y; });
+          draftDocument.leaders.filter((leader) => drag.ids.includes(leader.id)).forEach((leader) => { leader.points.forEach((p) => { p.x += delta.x; p.y += delta.y; }); if (leader.textPosition) { leader.textPosition.x += delta.x; leader.textPosition.y += delta.y; } });
+          draftDocument.markers.filter((marker) => drag.ids.includes(marker.id)).forEach((marker) => { marker.position.x += delta.x; marker.position.y += delta.y; });
+          draftDocument.revisionClouds.filter((cloud) => drag.ids.includes(cloud.id)).forEach((cloud) => { cloud.vertices.forEach((v) => { v.x += delta.x; v.y += delta.y; }); });
         });
       } catch (error) { reportError(error); }
     }
@@ -704,6 +716,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.slabs = draftDocument.slabs.filter((slab) => !selectedIdSet.has(slab.id));
         draftDocument.stairs = draftDocument.stairs.filter((stair) => !selectedIdSet.has(stair.id));
         draftDocument.railings = draftDocument.railings.filter((railing) => !selectedIdSet.has(railing.id));
+        draftDocument.leaders = draftDocument.leaders.filter((entry) => !selectedIdSet.has(entry.id));
+        draftDocument.markers = draftDocument.markers.filter((entry) => !selectedIdSet.has(entry.id));
+        draftDocument.revisionClouds = draftDocument.revisionClouds.filter((entry) => !selectedIdSet.has(entry.id));
         const usedVertices = new Set(draftDocument.walls.flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
         const endpointCandidateSet = new Set(endpointCandidates);
         draftDocument.vertices = draftDocument.vertices.filter((vertex) => !endpointCandidateSet.has(vertex.id) || usedVertices.has(vertex.id));
@@ -730,6 +745,16 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.stairs.filter((stair) => selectedIdSet.has(stair.id)).forEach((stair) => { stair.startX += delta.x; stair.startY += delta.y; stair.endX += delta.x; stair.endY += delta.y; });
         draftDocument.railings.filter((railing) => selectedIdSet.has(railing.id)).forEach((railing) => { railing.vertices.forEach((p) => { p.x += delta.x; p.y += delta.y; }); });
         draftDocument.dimensions.filter((dimension) => selectedIdSet.has(dimension.id)).forEach((dimension) => { dimension.start.x += delta.x; dimension.start.y += delta.y; dimension.end.x += delta.x; dimension.end.y += delta.y; });
+        draftDocument.leaders.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => {
+          for (const p of entry.points) { p.x += delta.x; p.y += delta.y; }
+          if (entry.textPosition) { entry.textPosition.x += delta.x; entry.textPosition.y += delta.y; }
+        });
+        draftDocument.markers.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => {
+          entry.position.x += delta.x; entry.position.y += delta.y;
+        });
+        draftDocument.revisionClouds.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => {
+          for (const v of entry.vertices) { v.x += delta.x; v.y += delta.y; }
+        });
         const vertexIds = new Set(draftDocument.walls.filter((wall) => selectedIdSet.has(wall.id)).flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
         draftDocument.vertices.filter((vertex) => vertexIds.has(vertex.id)).forEach((vertex) => { vertex.x += delta.x; vertex.y += delta.y; });
         draftDocument.openings.filter((opening) => selectedIdSet.has(opening.id)).forEach((opening) => {
@@ -781,6 +806,21 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.slabs.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), vertices: entry.vertices.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.slabs.push(copy); newIds.push(copy.id); });
         draftDocument.stairs.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), startX: entry.startX + shift, startY: entry.startY + shift, endX: entry.endX + shift, endY: entry.endY + shift }; draftDocument.stairs.push(copy); newIds.push(copy.id); });
         draftDocument.railings.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), vertices: entry.vertices.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.railings.push(copy); newIds.push(copy.id); });
+        draftDocument.leaders.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => {
+          const copy = { ...entry, id: createId(), points: entry.points.map((p) => ({ x: p.x + shift, y: p.y + shift })), textPosition: entry.textPosition ? { x: entry.textPosition.x + shift, y: entry.textPosition.y + shift } : null };
+          draftDocument.leaders.push(copy);
+          newIds.push(copy.id);
+        });
+        draftDocument.markers.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => {
+          const copy = { ...entry, id: createId(), position: { x: entry.position.x + shift, y: entry.position.y + shift } };
+          draftDocument.markers.push(copy);
+          newIds.push(copy.id);
+        });
+        draftDocument.revisionClouds.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => {
+          const copy = { ...entry, id: createId(), vertices: entry.vertices.map((v) => ({ x: v.x + shift, y: v.y + shift })) };
+          draftDocument.revisionClouds.push(copy);
+          newIds.push(copy.id);
+        });
         const selectedWallIds = new Set(draftDocument.walls.filter((entry) => selectedIdSet.has(entry.id)).map((entry) => entry.id));
         for (const opening of [...draftDocument.openings].filter((entry) => selectedIdSet.has(entry.id) && !selectedWallIds.has(entry.wallId))) {
           const wall = wallsById.get(opening.wallId);
@@ -875,7 +915,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     event.stopPropagation();
     const next = event.shiftKey ? (selectedIds.includes(id) ? selectedIds.filter((entry) => entry !== id) : [...selectedIds, id]) : selectedIds.includes(id) ? selectedIds : [id];
     select(next);
-    if (kind === 'item' || kind === 'label' || kind === 'background') {
+    if (kind === 'item' || kind === 'label' || kind === 'background' || kind === 'leader' || kind === 'marker' || kind === 'revision-cloud') {
       if (!areEntitiesEditable(document, next)) { reportLockedLayer(); return; }
       setDrag({ start: worldPoint(event.clientX, event.clientY), current: worldPoint(event.clientX, event.clientY), ids: next });
     } else if (kind === 'wall' && next.length === 1) {
@@ -1114,6 +1154,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const selectedItem = document.items.find((item) => item.id === selected);
   const selectedLabel = document.labels.find((label) => label.id === selected);
   const selectedDimension = document.dimensions.find((dimension) => dimension.id === selected);
+  const selectedLeader = selectedIds.length === 1 ? document.leaders.find((l) => l.id === selectedIds[0]) ?? null : null;
+  const selectedMarker = selectedIds.length === 1 ? document.markers.find((m) => m.id === selectedIds[0]) ?? null : null;
+  const selectedRevisionCloud = selectedIds.length === 1 ? document.revisionClouds.find((r) => r.id === selectedIds[0]) ?? null : null;
   const selectedEditable = selected !== null && isEntityEditable(document, selected);
   const dragDelta = drag ? { x: drag.current.x - drag.start.x, y: drag.current.y - drag.start.y } : { x: 0, y: 0 };
   const gridMinor = document.settings.grid.spacing / document.settings.grid.subdivisions;
@@ -1608,6 +1651,10 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     ['drafting.fillet', { handler: () => activateTool('fillet'), active: tool === 'fillet', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['drafting.chamfer', { handler: () => activateTool('chamfer'), active: tool === 'chamfer', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['drafting.array', { handler: () => activateTool('array'), active: tool === 'array', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
+    ['tool.leader', { handler: () => activateTool('leader'), active: tool === 'leader', disabledReason: !effectiveProMode ? 'Pro mode only' : null }],
+    ['tool.north-arrow', { handler: () => activateTool('north-arrow'), active: tool === 'north-arrow', disabledReason: !effectiveProMode ? 'Pro mode only' : null }],
+    ['tool.scale-bar', { handler: () => activateTool('scale-bar'), active: tool === 'scale-bar', disabledReason: !effectiveProMode ? 'Pro mode only' : null }],
+    ['tool.section-mark', { handler: () => activateTool('section-mark'), active: tool === 'section-mark', disabledReason: !effectiveProMode ? 'Pro mode only' : null }],
   ]);
 
   const contextMenuItems: ContextMenuItem[] = [];
@@ -1836,6 +1883,102 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
             })}
             {!useCanvasViewport && document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => <g key={dimension.id} data-eid={dimension.id} className={`dimension ${selectedIds.includes(dimension.id) ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(dimension.id, event)}><line x1={dimension.start.x} y1={dimension.start.y} x2={dimension.end.x} y2={dimension.end.y} /><circle cx={dimension.start.x} cy={dimension.start.y} r={2.5 / camera.zoom} /><circle cx={dimension.end.x} cy={dimension.end.y} r={2.5 / camera.zoom} /><text x={(dimension.start.x + dimension.end.x) / 2} y={(dimension.start.y + dimension.end.y) / 2 - 8 / camera.zoom} fontSize={12 / camera.zoom}>{dimension.labelOverride ?? formatLength(distance(dimension.start, dimension.end), document.settings.displayUnit)}</text></g>)}
             {useCanvasViewport && document.dimensions.filter((dimension) => dimension.layerId === layer.id).map((dimension) => { const minX = Math.min(dimension.start.x, dimension.end.x); const minY = Math.min(dimension.start.y, dimension.end.y); const w = Math.abs(dimension.end.x - dimension.start.x); const h = Math.abs(dimension.end.y - dimension.start.y); return <rect key={dimension.id} data-eid={dimension.id} className="entity-hit" x={minX - 0.2} y={minY - 0.2} width={Math.max(0.4, w)} height={Math.max(0.4, h)} onPointerDown={(event) => entityPointerDown(dimension.id, event)} />; })}
+            {!useCanvasViewport && document.leaders.filter((leader) => leader.layerId === layer.id).map((leader) => {
+              const isLdrSelected = selectedIds.includes(leader.id);
+              return <g key={leader.id} data-eid={leader.id} className={`leader ${isLdrSelected ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(leader.id, event)}>
+                <polyline className="leader-line" points={leader.points.map((p) => `${p.x},${p.y}`).join(' ')} fill="none" />
+                {leader.text && leader.textPosition && <text className="leader-text" x={leader.textPosition.x} y={leader.textPosition.y} transform={`rotate(${leader.textRotation * 180 / Math.PI} ${leader.textPosition.x} ${leader.textPosition.y})`}>{leader.text}</text>}
+              </g>;
+            })}
+            {!useCanvasViewport && document.markers.filter((marker) => marker.layerId === layer.id).map((marker) => {
+              const isMkrSelected = selectedIds.includes(marker.id);
+              const markerSize = (marker.kind === 'north-arrow' ? marker.size : 0.3);
+              const s = markerSize;
+              let inner = null;
+              if (marker.kind === 'north-arrow') {
+                inner = <g transform={`rotate(${marker.rotation * 180 / Math.PI})`}>
+                  <polygon points={`0,${s} ${s * 0.4},${-s} 0,${-s * 0.6} ${-s * 0.4},${-s}`} fill="#314a40" stroke="none" />
+                  <text x={0} y={(-s - 0.04) / camera.zoom} textAnchor="middle" fontSize={0.12}>N</text>
+                </g>;
+              } else if (marker.kind === 'scale-bar') {
+                inner = <g transform={`rotate(${marker.rotation * 180 / Math.PI})`}>
+                  <line x1={0} y1={0} x2={marker.length} y2={0} stroke="#314a40" strokeWidth={0.02} />
+                  {Array.from({ length: marker.segments + 1 }, (_, i) => {
+                    const x = (i / marker.segments) * marker.length;
+                    const h = (i === 0 || i === marker.segments) ? 0.08 : 0.06;
+                    return <line key={i} x1={x} y1={0} x2={x} y2={h} stroke="#314a40" strokeWidth={0.02} />;
+                  })}
+                  {Array.from({ length: marker.segments }, (_, i) => {
+                    const segLen = marker.length / marker.segments;
+                    const sx = i * segLen;
+                    const fill = i % 2 === 0 ? '#314a40' : '#fffdf8';
+                    return <rect key={i} x={sx} y={0} width={segLen} height={0.04} fill={fill} stroke="none" />;
+                  })}
+                  <text x={marker.length / 2} y={0.14} textAnchor="middle" fontSize={0.12} fill="#314a40">{`${marker.length} m`}</text>
+                </g>;
+              } else if (marker.kind === 'section-mark') {
+                const label = marker.label ?? marker.sectionId;
+                const ss = 0.15;
+                inner = <g transform={`rotate(${marker.rotation * 180 / Math.PI})`}>
+                  <line x1={0} y1={-ss} x2={0} y2={ss} stroke="#314a40" strokeWidth={0.03} />
+                  <line x1={0} y1={-ss} x2={ss * 0.6} y2={-ss} stroke="#314a40" strokeWidth={0.02} />
+                  <line x1={0} y1={ss} x2={ss * 0.6} y2={ss} stroke="#314a40" strokeWidth={0.02} />
+                  <text x={ss * 0.7} y={-ss + 0.05} fontSize={0.12} fill="#314a40">{label}</text>
+                  <text x={ss * 0.7} y={ss + 0.05} fontSize={0.1} fill="#314a40">A</text>
+                </g>;
+              } else if (marker.kind === 'elevation-marker') {
+                const label = marker.label ?? `${marker.elevation.toFixed(2)} m`;
+                const ss = 0.15;
+                inner = <g transform={`rotate(${marker.rotation * 180 / Math.PI})`}>
+                  <circle cx={0} cy={0} r={ss} fill="none" stroke="#314a40" strokeWidth={0.02} />
+                  <line x1={0} y1={-ss} x2={0} y2={ss} stroke="#314a40" strokeWidth={0.02} />
+                  <text x={ss + 0.04} y={0.04} fontSize={0.12} fill="#314a40">{label}</text>
+                </g>;
+              }
+              return <g key={marker.id} data-eid={marker.id} className={`marker ${isMkrSelected ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(marker.id, event)} transform={`translate(${marker.position.x} ${marker.position.y})`}>
+                {inner}
+              </g>;
+            })}
+            {!useCanvasViewport && document.revisionClouds.filter((cloud) => cloud.layerId === layer.id).map((cloud) => {
+              const isCloudSelected = selectedIds.includes(cloud.id);
+              const r = cloud.arcRadius;
+              let d = '';
+              const verts = cloud.vertices;
+              for (let i = 0; i < verts.length; i++) {
+                const p = verts[i];
+                const pNext = verts[(i + 1) % verts.length];
+                const midX = (p.x + pNext.x) / 2;
+                const midY = (p.y + pNext.y) / 2;
+                const dx = pNext.x - p.x;
+                const dy = pNext.y - p.y;
+                const len = Math.hypot(dx, dy);
+                if (len < 0.001) continue;
+                const nx = -dy / len;
+                const ny = dx / len;
+                d += `${i === 0 ? 'M' : ''} ${p.x} ${p.y} Q ${midX + nx * r} ${midY + ny * r} ${pNext.x} ${pNext.y}`;
+              }
+              return <g key={cloud.id} data-eid={cloud.id} className={`revision-cloud ${isCloudSelected ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(cloud.id, event)}>
+                {d && <path d={d} fill="none" />}
+                {cloud.revision && <text x={verts.reduce((s, v) => s + v.x, 0) / verts.length} y={verts.reduce((s, v) => s + v.y, 0) / verts.length} textAnchor="middle" fontSize={0.12}>{cloud.revision}</text>}
+              </g>;
+            })}
+            {useCanvasViewport && document.leaders.filter((leader) => leader.layerId === layer.id).map((leader) => {
+              const minX = Math.min(...leader.points.map((p) => p.x));
+              const minY = Math.min(...leader.points.map((p) => p.y));
+              const maxX = Math.max(...leader.points.map((p) => p.x));
+              const maxY = Math.max(...leader.points.map((p) => p.y));
+              return <rect key={leader.id} data-eid={leader.id} className="entity-hit" x={minX - 0.1} y={minY - 0.1} width={Math.max(0.2, maxX - minX)} height={Math.max(0.2, maxY - minY)} onPointerDown={(event) => entityPointerDown(leader.id, event)} />;
+            })}
+            {useCanvasViewport && document.markers.filter((marker) => marker.layerId === layer.id).map((marker) => (
+              <circle key={marker.id} data-eid={marker.id} className="entity-hit" cx={marker.position.x} cy={marker.position.y} r={0.3} onPointerDown={(event) => entityPointerDown(marker.id, event)} />
+            ))}
+            {useCanvasViewport && document.revisionClouds.filter((cloud) => cloud.layerId === layer.id).map((cloud) => {
+              const minX = Math.min(...cloud.vertices.map((v) => v.x));
+              const minY = Math.min(...cloud.vertices.map((v) => v.y));
+              const maxX = Math.max(...cloud.vertices.map((v) => v.x));
+              const maxY = Math.max(...cloud.vertices.map((v) => v.y));
+              return <rect key={cloud.id} data-eid={cloud.id} className="entity-hit" x={minX - 0.2} y={minY - 0.2} width={Math.max(0.4, maxX - minX)} height={Math.max(0.4, maxY - minY)} onPointerDown={(event) => entityPointerDown(cloud.id, event)} />;
+            })}
             {useCanvasViewport && document.guideLines.filter((gl) => gl.layerId === layer.id).map((gl) => {
               const viewSize = 10000;
               return <line key={gl.id} data-eid={gl.id} className="entity-hit" x1={gl.x - gl.dx * viewSize} y1={gl.y - gl.dy * viewSize} x2={gl.x + gl.dx * viewSize} y2={gl.y + gl.dy * viewSize} onPointerDown={(event) => entityPointerDown(gl.id, event)} />;
@@ -2040,6 +2183,24 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         {selectedItem && <div className="property-grid"><strong>{furnitureName(selectedItem, document.customFurnitureDefinitions, ORIGINAL_CATALOG)}</strong><small>Type · {selectedItem.category}</small><PropertyField disabled={!selectedEditable} label="X" value={selectedItem.transform.x} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, x: value } }); }} /><PropertyField disabled={!selectedEditable} label="Y" value={selectedItem.transform.y} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, y: value } }); }} />{(['width', 'depth', 'height'] as const).map((key) => <LengthField key={key} disabled={!selectedEditable} label={key[0].toUpperCase() + key.slice(1)} value={selectedItem[key]} unit={document.settings.displayUnit} onCommit={(value) => { try { store.getState().updateItem(selectedItem.id, { [key]: value }); } catch (error) { reportError(error); } }} />)}<PropertyField disabled={!selectedEditable} label="Elevation" value={selectedItem.transform.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, elevation: value } }); }} /><PropertyField disabled={!selectedEditable} label="Rotation" value={selectedItem.transform.rotation * 180 / Math.PI} suffix="°" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateItem(selectedItem.id, { transform: { ...selectedItem.transform, rotation: value * Math.PI / 180 } }); }} /><CommandButton commandId="selection.duplicate" className="button button--secondary" /></div>}
         {selectedLabel && <div className="property-grid"><strong>Label</strong><label className="property-field"><span>Text</span><input disabled={!selectedEditable} defaultValue={selectedLabel.text} onBlur={(event) => store.getState().updateAnnotation('label', selectedLabel.id, { text: event.target.value })} /></label></div>}
         {selectedDimension && <div className="property-grid"><strong>Dimension · {formatLength(distance(selectedDimension.start, selectedDimension.end), document.settings.displayUnit)}</strong></div>}
+        {selectedLeader && <div className="property-grid">
+          <strong>Leader</strong>
+          {selectedLeader.text && <label className="property-field"><span>Text</span><input disabled={!selectedEditable} defaultValue={selectedLeader.text} /></label>}
+          <p className="property-note">Points: {selectedLeader.points.length}</p>
+        </div>}
+        {selectedMarker && <div className="property-grid">
+          <strong>Marker · {selectedMarker.kind.replace('-', ' ')}</strong>
+          <PropertyField label="X" value={selectedMarker.position.x} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateMarker(selectedMarker.id, { position: { ...selectedMarker.position, x: value } }); }} />
+          <PropertyField label="Y" value={selectedMarker.position.y} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateMarker(selectedMarker.id, { position: { ...selectedMarker.position, y: value } }); }} />
+          {'rotation' in selectedMarker && <PropertyField label="Rotation" value={selectedMarker.rotation * 180 / Math.PI} suffix="°" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateMarker(selectedMarker.id, { rotation: value * Math.PI / 180 }); }} />}
+        </div>}
+        {selectedRevisionCloud && <div className="property-grid">
+          <strong>Revision cloud</strong>
+          <PropertyField label="Revision" value={Number(selectedRevisionCloud.revision) || 0} onCommit={(value) => { store.getState().updateRevisionCloud(selectedRevisionCloud.id, { revision: String(value) }); }} />
+          <PropertyField label="Date" value={Number(selectedRevisionCloud.date) || 0} onCommit={(value) => { store.getState().updateRevisionCloud(selectedRevisionCloud.id, { date: String(value) }); }} />
+          <PropertyField label="Arc radius" value={selectedRevisionCloud.arcRadius} suffix="m" onCommit={(value) => { if (value > 0) store.getState().updateRevisionCloud(selectedRevisionCloud.id, { arcRadius: value }); }} />
+          <p className="property-note">Vertices: {selectedRevisionCloud.vertices.length}</p>
+        </div>}
         {(() => {
           const col = document.columns.find((c) => c.id === selected);
           if (!col) return null;
@@ -2067,6 +2228,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         ...document.items.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `${entry.category} ${index + 1}` })),
         ...document.labels.filter((entry) => entry.layerId === activeLayerId).map((entry) => ({ id: entry.id, label: `Label: ${entry.text}` })),
         ...document.dimensions.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Dimension ${index + 1}` })),
+        ...document.leaders.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Leader ${index + 1}${entry.text ? `: ${entry.text.substring(0, 20)}` : ''}` })),
+        ...document.markers.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Marker ${index + 1} (${entry.kind})` })),
+        ...document.revisionClouds.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Rev cloud ${index + 1}${entry.revision ? ` (${entry.revision})` : ''}` })),
         ...document.backgrounds.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Background ${index + 1}${entry.calibrated ? '' : ' (uncalibrated)'}` })),
         ...document.guideLines.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Guide line ${index + 1}` })),
         ...document.guidePoints.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Guide point ${index + 1}` })),
