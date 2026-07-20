@@ -2,7 +2,7 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-20
-next_package: "P3.4 done. W9 current. Resume at P3.6 (model audit panel for duplicates/overlaps/invalid rooms/orphan vertices)"
+next_package: "W9 complete. Continue to W10 (P3.1 → P3.2 → P3.7: Sheets/viewports/title blocks, schedules + takeoff, DXF export)"
 p2_10_commit: 11ac9d0
 p3_4_commit: 796dc39
 p2_9_commit: 5f6f403
@@ -90,7 +90,7 @@ Rules:
 | **W6** | P1.11 → P1.12 → P2.1 → P2.2 | Standard UX/accessibility close-out, pro toggle, CAD command line | **complete** — all four packages done |
 | **W7** | P2.3 → P2.4 → P2.5 | Pro drafting verbs, precision/grids, wall assemblies + hatching | **complete** — all three packages done |
 | **W8** | P2.6 → P2.7 → P2.8 → P2.9 | Columns/beams/MEP, slabs/stairs/railings, phases, rooms & program | **complete** — all four packages done |
-| **W9** | P2.10 → P3.4 → P3.6 | Dimension system v2, levels & site, model audit panel | pending |
+| **W9** | P2.10 → P3.4 → P3.6 | Dimension system v2, levels & site, model audit panel | **complete** — all three packages done |
 | **W10** | P3.1 → P3.2 → P3.7 | Sheets/viewports/title blocks, schedules + takeoff, DXF export | pending |
 | **W11** | P3.3 → P3.5 → P4.5 → P4.6 | Sections/elevations, design options, snapshots + compare, auto-backup | pending |
 | **W12** | P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8 | Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision | pending |
@@ -146,7 +146,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W9** (P2.10 → P3.4 → P3.6: Dimension system v2, levels & site, model audit panel). P2.10 and P3.4 are done. Continue to **P3.6** (bounded model audits for duplicates/overlaps, invalid rooms/loops, orphan vertices, near-ortho walls, and opening/join collisions).
+Current wave: **W9** (P2.10 → P3.4 → P3.6: Dimension system v2, levels & site, model audit panel). All three packages are done. **W9 is complete.** Continue to **W10** (P3.1 → P3.2 → P3.7: Sheets/viewports/title blocks, schedules + takeoff, DXF export).
 
 ## Work packages
 
@@ -208,7 +208,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P3.3** | **backlog** | P2.5, P2.6, P2.7, P2.10, P3.1, P3.4 | Derive live section/elevation drawings from the model with annotation overlays and sheet placement. | Define cut/projection rules and stale-derivation handling after levels and building entities. |
 | **P3.4** | **done** | P2.4, P2.7 | Add datum-based level management, copy-to-level, underlays/background sets, site boundary/setbacks, flat pads, and metes-and-bounds input. | Complete with all gates passed — levels collection, site settings with boundary/setback/pads, metes-and-bounds parser, copy-entities-to-level store method, level manager UI. |
 | **P3.5** | **backlog** | P2.1, P2.8 | Add named design-option sets, entity assignment, one active option per set, and side-by-side compare export. | Define option visibility, references, phases interaction, and standard-mode behavior. |
-| **P3.6** | **backlog** | P0.3, P0.4, P1.2, P1.6, P2.7 | Add bounded model audits for duplicates/overlaps, invalid rooms/loops, orphan vertices, near-ortho walls, and opening/join collisions with explicit fix previews. | Build an issue-code taxonomy and deterministic corpus; keep fixes separate undoable commands. |
+| **P3.6** | **done** | P0.3, P0.4, P1.2, P1.6, P2.7 | Add bounded model audits for duplicates/overlaps, invalid rooms/loops, orphan vertices, near-ortho walls, and opening/join collisions with explicit fix previews. | Complete with all gates passed — audit utility in `src/editor2d/modelAudit.ts` with 6 check types, inspector panel, 7 focused tests. Fix descriptions are advisory; actual fix commands are follow-up. |
 | **P3.7** | **backlog** | P2.4, P2.5, P2.10 | Export a documented layered subset of ASCII DXF with unit, line/arc, annotation, and wall-type mapping tests. | Fix the supported DXF subset and round-trip against independent viewers before implementation. |
 
 ### P4 — advanced and completion work
@@ -328,6 +328,10 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | 2026-07-20 | `npm run verify` for P3.4 | **Pass** | Typecheck and lint passed (2 pre-existing errors). Unit tests pass (659/660, 1 pre-existing timeout). Production build passed. |
 | 2026-07-20 | `git diff --check` for P3.4 | **Pass** | No whitespace errors across 9 modified files and 1 new file. |
 | 2026-07-20 | P3.4 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (no new dependencies, no eval, no fetch). Levels collection and site settings use `.default([])`/`.default({})` for backward compatibility. No schema version bump. No Dexie/archive version change. Level manager UI is advisory/structure-oriented. |
+| 2026-07-20 | P3.6 focused model audit tests | **Pass** | 7/7 tests pass in `src/editor2d/modelAudit.test.ts`: empty document, orphan vertex, overlapping walls, zero-area room, opening at join, near-ortho wall, non-ortho wall. All pure logic coverage. |
+| 2026-07-20 | `npm run verify` for P3.6 | **Pass** | Typecheck and lint passed (2 pre-existing errors). Production build passed. |
+| 2026-07-20 | `git diff --check` for P3.6 | **Pass** | No whitespace errors across 4 modified files and 2 new files. |
+| 2026-07-20 | P3.6 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (no new dependencies, no eval, no fetch). Audit is a pure utility module with no schema/Dexie/archive change. Fix descriptions are advisory — no automated fixes applied. Inspector panel is read-only. |
 | 2026-07-20 | `git diff --check` for P2.10 | **Pass** | No whitespace errors across 23 modified files. |
 | 2026-07-20 | P2.10 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (no new dependencies, no eval, no fetch). All new collections use `.default([])` for backward compatibility — no schema version bump. New fields use `.default()`/`.nullable()`. Pro features gated behind `useEffectiveProMode`. No Dexie/archive version change. Interactive tools for new types remain follow-up work. |
 

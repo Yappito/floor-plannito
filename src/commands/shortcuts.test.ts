@@ -99,6 +99,7 @@ describe('command definitions', () => {
       'layer.add': [],
       'layer.rename': [],
       'layer.delete': [],
+      'level.add': [],
       'view.3d.activeLevel': [],
       'view.3d.visibleLevels': [],
       'view.3d.autoCutaway': [],

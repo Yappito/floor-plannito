@@ -14,7 +14,7 @@ export function parseBearingDistance(input: string): { azimuthDeg: number; dista
   // Quadrant format: [N|S] angle°? [E|W] distance
   const quadrantMatch = trimmed.match(/^([NnSs])\s*(\d+(?:\.\d+)?)°?\s*([EeWw])\s+(\d+(?:\.\d+)?)$/);
   if (quadrantMatch) {
-    const [_, ns, angleStr, ew, distStr] = quadrantMatch;
+    const [, ns, angleStr, ew, distStr] = quadrantMatch;
     const angle = Number(angleStr);
     if (angle < 0 || angle > 90) return null;
     const distance = Number(distStr);
@@ -32,7 +32,7 @@ export function parseBearingDistance(input: string): { azimuthDeg: number; dista
   // Decimal format: "angle distance"
   const decimalMatch = trimmed.match(/^(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)$/);
   if (decimalMatch) {
-    const [_, angleStr, distStr] = decimalMatch;
+    const [, angleStr, distStr] = decimalMatch;
     const angle = Number(angleStr);
     const distance = Number(distStr);
     if (!Number.isFinite(angle) || distance <= 0 || !Number.isFinite(distance)) return null;

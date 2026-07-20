@@ -670,3 +670,15 @@ image.is-selected { filter: drop-shadow(0 0 4px #b95f43); }
 .phase-new.is-selected {
   stroke: #c15e3e !important;
 }
+
+/* P3.6 - Model audit panel */
+.audit-section { border-top: 1px solid var(--border-color, #d6ded8); padding-top: 0.5em; }
+.audit-section h2 small { font-weight: normal; font-size: 0.7em; color: var(--muted, #8a9a90); }
+.audit-list { max-height: 200px; overflow-y: auto; }
+.audit-item { display: flex; flex-direction: column; gap: 0.1em; padding: 0.25em 0; border-bottom: 1px solid var(--border-color, #d6ded8); font-size: 0.85em; }
+.audit-item .audit-icon { font-weight: bold; margin-right: 0.3em; }
+.audit-error .audit-icon { color: #d4392b; }
+.audit-warning .audit-icon { color: #d4a017; }
+.audit-info .audit-icon { color: #46715e; }
+.audit-item span { line-height: 1.3; }
+.audit-item small { color: var(--muted, #8a9a90); font-size: 0.85em; }

@@ -45,6 +45,7 @@ import {
 import { useEffectiveProMode } from '../state/proModeStore';
 import type { SnapKind } from './snapping';
 import { areWallsCollinear } from './topologyEditing';
+import { auditModel } from './modelAudit';
 import { CommandButton, useCommand, useCommandRegistrations } from '../commands/CommandProvider';
 import type { CommandId } from '../commands/definitions';
 import { ContextMenu, type ContextMenuItem } from '../ui/ContextMenu';
@@ -2248,6 +2249,20 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         ...document.stairs.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Stair ${index + 1}` })),
         ...document.railings.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Railing ${index + 1}` })),
       ]).map((entry) => <button key={entry.id} className={selectedIds.includes(entry.id) ? 'is-selected' : ''} aria-pressed={selectedIds.includes(entry.id)} onClick={(event) => select(event.shiftKey ? [...selectedIds.filter((id) => id !== entry.id), ...(selectedIds.includes(entry.id) ? [] : [entry.id])] : [entry.id])}>{entry.label}</button>)}</div></section>
+      {useMemo(() => {
+        if (document.vertices.length === 0 && document.walls.length === 0) return null;
+        const result = auditModel(document);
+        if (result.issues.length === 0) return null;
+        return <section className="audit-section"><span className="eyebrow">Model audit</span><h2>Issues <small>({result.totalErrors}E {result.totalWarnings}W {result.totalInfos}I)</small></h2>
+          <div className="audit-list">{result.issues.slice(0, 20).map((issue, index) =>
+            <div key={index} className={`audit-item audit-${issue.severity}`}>
+              <span className="audit-icon">{issue.severity === 'error' ? '\u2715' : issue.severity === 'warning' ? '\u26A0' : '\u2139'}</span>
+              <span>{issue.message}</span>
+              {issue.fix && <small>{issue.fix.description}</small>}
+            </div>
+          )}</div>
+        </section>;
+      }, [document])}
     </aside>
     {importOpen && <ImportDialog db={db} store={store} activeLayerId={activeLayerId} onActiveLayer={setActiveLayer} onCalibrate={(backgroundId, layerId) => { setActiveLayer(layerId); select([backgroundId]); setTool('calibrate'); setCalibrationPoints([]); setMessage('Click two points with a known real-world distance'); setImportOpen(false); }} onClose={() => setImportOpen(false)} />}
     {furnitureOpen && <FurnitureDialog displayUnit={document.settings.displayUnit} onChoose={(item: CatalogItem) => { setFurnitureChoice({ category: item.category, catalogItemId: item.id, customItemId: null, width: item.width, depth: item.depth, height: item.height }); setFurnitureOpen(false); setTool('item'); setMessage(`Click the plan to place ${item.name}.`); }} onCustom={(definition: Omit<CustomFurnitureDefinition, 'id'>) => { const fullDefinition = { ...definition, id: createId() }; store.getState().execute('Create custom furniture', (draftDocument) => { draftDocument.customFurnitureDefinitions.push(fullDefinition); }); setFurnitureChoice({ category: definition.category, catalogItemId: null, customItemId: fullDefinition.id, width: definition.width, depth: definition.depth, height: definition.height }); setFurnitureOpen(false); setTool('item'); setMessage(`Click the plan to place ${definition.name}.`); }} onClose={() => { setFurnitureOpen(false); if (!furnitureChoice) setTool('select'); }} />}
