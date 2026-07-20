@@ -3,6 +3,7 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import type { DoorSubtype, PlanItem, ProjectDocument } from '../domain/model';
 import { indexProjectDocument } from '../domain/documentIndexes';
 import { doorLocalGeometry } from '../geometry/doors';
@@ -13,6 +14,7 @@ import { createGeometryWorkerClient, type GeometryWorkerClient } from '../geomet
 import type { DocumentState } from '../state/documentStore';
 import { useWorkspaceStore } from '../state/workspaceStore';
 import { CommandButton, useCommandRegistrations } from '../commands/CommandProvider';
+import { downloadBlob } from '../exports/download';
 
 
 interface ThreeDViewProps { store: StoreApi<DocumentState> }
@@ -385,6 +387,19 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
     link.click();
   }, []);
 
+  const handleExportGltf = useCallback(async () => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    try {
+      const exporter = new GLTFExporter();
+      const glb = await exporter.parseAsync(scene, { binary: true });
+      const blob = new Blob([glb as ArrayBuffer], { type: 'model/gltf-binary' });
+      downloadBlob(blob, `floor-plan-3d-${Date.now()}.glb`);
+    } catch (err) {
+      console.error('glTF export failed', err);
+    }
+  }, []);
+
   const setPresetCamera = useCallback((preset: 'top' | 'front' | 'isometric') => {
     const controls = controlsRef.current;
     const camera = cameraRef.current;
@@ -421,6 +436,7 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
     ['view.3d.presetFront', { handler: () => setPresetCamera('front') }],
     ['view.3d.presetIsometric', { handler: () => setPresetCamera('isometric') }],
     ['view.3d.screenshot', { handler: () => takeScreenshot(), disabledReason: error }],
+    ['view.3d.exportGltf', { handler: () => { handleExportGltf(); }, disabledReason: error }],
     ['view.3d.clearMeasure', { handler: () => clearMeasure3d(), disabledReason: measure3dPoints.length === 0 ? 'No 3D measure points to clear' : null }],
   ]);
 
@@ -581,6 +597,7 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
       </div>
       <CommandButton commandId="view.3d.resetCamera" />
       <button type="button" className="toolbar-button" onClick={takeScreenshot} aria-label="Take 3D screenshot">📷 Screenshot</button>
+      <button type="button" className="toolbar-button" onClick={handleExportGltf} aria-label="Export 3D as glTF">⬇ glTF</button>
       <label className="clip-height-label">
         Clip: {clipHeight}m
         <input type="range" min="0.5" max="10" step="0.5" value={clipHeight} onChange={(e) => setClipHeight(Number(e.target.value))} aria-label="Clip wall height" />
