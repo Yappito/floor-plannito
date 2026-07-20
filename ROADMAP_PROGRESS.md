@@ -2,7 +2,7 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-20
-next_package: "P3.1 done. Continue to P3.2: schedules + takeoff"
+next_package: "P3.1 and P3.2 done. Continue to P3.7: DXF export"
 p3_1_commit: 7f24db7
 p2_10_commit: 11ac9d0
 p3_4_commit: 796dc39
@@ -148,7 +148,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W10** (P3.1 → P3.2 → P3.7: Sheets/viewports/title blocks, schedules + takeoff, DXF export). **P3.1 is done.** Continue to **P3.2** (schedules + takeoff).
+Current wave: **W10** (P3.1 → P3.2 → P3.7: Sheets/viewports/title blocks, schedules + takeoff, DXF export). **P3.1 and P3.2 are done.** Continue to **P3.7** (DXF export).
 
 ## Work packages
 
@@ -206,7 +206,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | ID | Status | Dependencies | Deliverable / acceptance summary | Next action |
 | --- | --- | --- | --- | --- |
 | **P3.1** | **done** | P2.1, P2.4, P2.10 | Add ISO/US sheets, scaled viewports with layer controls, title-block templates, revisions/index, and bounded multi-sheet vector PDF publishing. | Complete. Sheet schema (50-item cap, 8 sizes, viewports up to 20, revision table up to 50). Store add/update/delete with undo/redo. SVG sheet renderer with border, title block, revision table, and scaled viewports containing plan content. Multi-sheet PDF via pdf-lib (CSP-safe, bundled same-origin). Sheet manager UI in pro-mode inspector sidebar. 22 focused tests covering schema validation, SVG rendering dimensions, store CRUD, and undo/redo. |
-| **P3.2** | **backlog** | P1.5, P1.6, P2.5, P2.6, P2.7, P2.9, P3.1 | Generate synchronized door/window, furniture/equipment, and quantity schedules; place them on sheets and export bounded CSV. | Define mark stability, aggregation units, and reconciliation tests after source entities settle. |
+| **P3.2** | **done** | P1.5, P1.6, P2.5, P2.6, P2.7, P2.9, P3.1 | Generate synchronized door/window, furniture/equipment, and quantity schedules; place them on sheets and export bounded CSV. | Complete. Schedule generators in `src/exports/schedules.ts` produce door/window/furniture schedules (grouped by type+size) and quantity takeoff (wall length/area by type, slab areas, room finish areas). CSV export with proper escaping. SVG table rendering for sheet placement. ExportDialog has CSV schedule option. 14 focused tests covering grouping, empty cases, and CSV formatting. |
 | **P3.3** | **backlog** | P2.5, P2.6, P2.7, P2.10, P3.1, P3.4 | Derive live section/elevation drawings from the model with annotation overlays and sheet placement. | Define cut/projection rules and stale-derivation handling after levels and building entities. |
 | **P3.4** | **done** | P2.4, P2.7 | Add datum-based level management, copy-to-level, underlays/background sets, site boundary/setbacks, flat pads, and metes-and-bounds input. | Complete with all gates passed — levels collection, site settings with boundary/setback/pads, metes-and-bounds parser, copy-entities-to-level store method, level manager UI. |
 | **P3.5** | **backlog** | P2.1, P2.8 | Add named design-option sets, entity assignment, one active option per set, and side-by-side compare export. | Define option visibility, references, phases interaction, and standard-mode behavior. |
@@ -587,3 +587,9 @@ All founding constraints satisfied: browser-local, zero backend, no new dependen
 | 2026-07-20 | `npm run build` for P3.1 | **Pass** | Production build passed with pdf-lib bundled same-origin. |
 | 2026-07-20 | `git diff --check` for P3.1 | **Pass** | No whitespace errors across 10 modified files and 2 new files. |
 | 2026-07-20 | P3.1 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (pdf-lib bundled same-origin, no eval, no network fetch). Sheet schema uses `.default([])` for backward compatibility — no schema version bump, no Dexie/archive change. Sheet manager UI gated behind `effectiveProMode`. All features bounded by collection caps. pdf-lib dependency added to package.json; pure JS, no WASM, no native modules, CSP-compatible. |
+| 2026-07-20 | P3.2 focused schedule test suite | **Pass** | 14/14 tests pass in `src/exports/schedules.test.ts`: door schedule (grouping, columns, empty), window schedule (grouping, sillHeight column, empty), furniture schedule (grouping chairs, empty), quantity takeoff (wall takeoff, room finishes), CSV export (header, escaping), SVG rendering (name, data), generateAllSchedules. |
+| 2026-07-20 | `npm run test:unit` for P3.2 | **Pass** | 703/703 tests pass across 55 files (14 new P3.2 tests, 689 existing). |
+| 2026-07-20 | `npm run test:e2e` for P3.2 | **Pass** | Playwright Chromium passed 5/5 tests in 4.8s with no CSP violations or external requests. |
+| 2026-07-20 | `npm run build` for P3.2 | **Pass** | Production build passed with no new dependencies. |
+| 2026-07-20 | `git diff --check` for P3.2 | **Pass** | No whitespace errors. |
+| 2026-07-20 | P3.2 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (no new dependencies, no eval, no fetch). Schedule generation is pure computation (no side effects, no schema changes). CSV export is text-only with no external validation needed. SVG table rendering uses existing SVG export patterns. No schema version bump, no Dexie/archive version change. One document format preserved. |

@@ -3,6 +3,7 @@ import type { ProjectDocument } from '../domain/model';
 import { downloadBlob, sanitizeDownloadName } from '../exports/download';
 import { generatePlanSvg, rasterizePlanSvg, copyPlanToClipboard } from '../exports/planExport';
 import { renderSheetsToPdf } from '../exports/sheetExport';
+import { allSchedulesToCsv } from '../exports/schedules';
 import { createProjectArchive } from '../portable/projectArchive';
 import { getAssetForProject, type FloorPlanDatabase } from '../persistence/database';
 import { useFocusTrap } from './useFocusTrap';
@@ -18,7 +19,7 @@ interface ExportDialogProps {
 export function ExportDialog({ db, document, activeLayerId, flush, onClose }: ExportDialogProps) {
   const dialogRef = useFocusTrap<HTMLFormElement>(true);
   const hasSheets = document.sheets.length > 0;
-  const [format, setFormat] = useState<'project' | 'svg' | 'png' | 'pdf'>(hasSheets ? 'pdf' : 'project');
+  const [format, setFormat] = useState<'project' | 'svg' | 'png' | 'pdf' | 'csv'>(hasSheets ? 'pdf' : 'project');
   const [layerMode, setLayerMode] = useState<'active' | 'visible'>('active');
   const [includeBackground, setIncludeBackground] = useState(false);
   const [scale, setScale] = useState(2);
@@ -58,6 +59,11 @@ export function ExportDialog({ db, document, activeLayerId, flush, onClose }: Ex
         const blob = await renderSheetsToPdf(latest);
         downloadBlob(blob, `${baseName}.pdf`);
         setStatus('PDF export downloaded.');
+      } else if (format === 'csv') {
+        setStatus('Generating schedules…');
+        const csv = allSchedulesToCsv(latest);
+        downloadBlob(new Blob([csv], { type: 'text/csv' }), `${baseName}_schedules.csv`);
+        setStatus('Schedule CSV downloaded.');
       } else {
         const result = await getSvgResult(latest);
         if (format === 'svg') {
@@ -94,10 +100,11 @@ export function ExportDialog({ db, document, activeLayerId, flush, onClose }: Ex
       <label><input type="radio" checked={format === 'svg'} onChange={() => setFormat('svg')} /> Clean SVG</label>
       <label><input type="radio" checked={format === 'png'} onChange={() => setFormat('png')} /> PNG image</label>
       {hasSheets && <label><input type="radio" checked={format === 'pdf'} onChange={() => setFormat('pdf')} /> Multi-sheet PDF ({document.sheets.length} sheet{document.sheets.length !== 1 ? 's' : ''})</label>}
+      <label><input type="radio" checked={format === 'csv'} onChange={() => setFormat('csv')} /> Schedules CSV</label>
     </fieldset>
-    {format !== 'project' && format !== 'pdf' && <><fieldset><legend>Layers</legend><label><input type="radio" checked={layerMode === 'active'} onChange={() => setLayerMode('active')} /> Active layer</label><label><input type="radio" checked={layerMode === 'visible'} onChange={() => setLayerMode('visible')} /> All visible layers</label></fieldset><label className="check-row"><input type="checkbox" checked={includeBackground} onChange={(event) => setIncludeBackground(event.target.checked)} /> Include local raster backgrounds</label></>}
+    {format !== 'project' && format !== 'pdf' && format !== 'csv' && <><fieldset><legend>Layers</legend><label><input type="radio" checked={layerMode === 'active'} onChange={() => setLayerMode('active')} /> Active layer</label><label><input type="radio" checked={layerMode === 'visible'} onChange={() => setLayerMode('visible')} /> All visible layers</label></fieldset><label className="check-row"><input type="checkbox" checked={includeBackground} onChange={(event) => setIncludeBackground(event.target.checked)} /> Include local raster backgrounds</label></>}
     {format === 'png' && <div className="export-options"><label>PNG scale<select value={scale} onChange={(event) => setScale(Number(event.target.value))}><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></label><label>Background<select value={background} onChange={(event) => setBackground(event.target.value as typeof background)}><option value="white">White</option><option value="transparent">Transparent</option></select></label></div>}
-    {(format !== 'project' && format !== 'pdf') && <div className="dialog-actions"><button type="button" className="button button--secondary" disabled={busy} onClick={handleCopyClipboard}>{clipboardCopied ? '✓ Copied' : 'Copy to clipboard'}</button></div>}
+    {(format !== 'project' && format !== 'pdf' && format !== 'csv') && <div className="dialog-actions"><button type="button" className="button button--secondary" disabled={busy} onClick={handleCopyClipboard}>{clipboardCopied ? '✓ Copied' : 'Copy to clipboard'}</button></div>}
     <div className="import-progress" role="status">{status}</div>{error && <div className="form-error" role="alert">{error}</div>}
     <div className="dialog-actions"><button type="button" className="button button--secondary" disabled={busy} onClick={onClose}>Close</button><button className="button button--primary" disabled={busy}>{busy ? 'Exporting…' : 'Export'}</button></div>
   </form></div>;
