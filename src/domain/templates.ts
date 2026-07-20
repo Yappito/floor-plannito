@@ -199,6 +199,7 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
       plotPreview: false,
       phaseFilter: 'all',
       lineWeights: { wall: 0.02, dimension: 0.015, leader: 0.015, hatch: 0.01, marker: 0.02, revisionCloud: 0.015, annotation: 0.015 },
+      site: { boundary: [], setbackDistances: { front: 0, back: 0, left: 0, right: 0 }, flatPads: [] },
     },
     layers: [
       { id: layerId, levelId, name: 'Ground floor', elevation: 0, height: 2.7, visible: true, locked: false },
@@ -223,6 +224,7 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     stairs: [],
     railings: [],
     zones: [],
+    levels: [{ id: levelId, name: 'Ground floor', datumElevation: 0, type: 'floor' as const, aboveLevelId: null, backgroundColor: null, underlayOpacity: 0.2 }],
     dimensionStyles: [],
     leaders: [],
     markers: [],

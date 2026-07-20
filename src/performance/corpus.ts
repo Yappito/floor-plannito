@@ -45,6 +45,7 @@ export interface PerformanceCorpusCounts {
     leaders: number;
     markers: number;
     revisionClouds: number;
+    levels: number;
   totalEntities: number;
 }
 
@@ -109,13 +110,14 @@ function countsFor(document: ProjectDocument): PerformanceCorpusCounts {
     leaders: document.leaders.length,
     markers: document.markers.length,
     revisionClouds: document.revisionClouds.length,
+    levels: document.levels.length,
   };
   return {
     ...counts,
     totalEntities: counts.layers + counts.vertices + counts.walls + counts.openings + counts.items
       + counts.customFurnitureDefinitions + counts.labels + counts.dimensions + counts.backgrounds + counts.assets + counts.rooms
       + counts.wallTypes + counts.guideLines + counts.guidePoints + counts.columns + counts.beams + counts.wiringPolylines
-      + counts.slabs + counts.stairs + counts.railings + counts.zones + counts.dimensionStyles + counts.leaders + counts.markers + counts.revisionClouds,
+      + counts.slabs + counts.stairs + counts.railings + counts.zones + counts.dimensionStyles + counts.leaders + counts.markers + counts.revisionClouds + counts.levels,
   };
 }
 
@@ -142,6 +144,7 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
       plotPreview: false,
       phaseFilter: 'all',
       lineWeights: { wall: 0.02, dimension: 0.015, leader: 0.015, hatch: 0.01, marker: 0.02, revisionCloud: 0.015, annotation: 0.015 },
+      site: { boundary: [], setbackDistances: { front: 0, back: 0, left: 0, right: 0 }, flatPads: [] },
     },
     layers: [{ id: layerId, levelId, name: 'Benchmark active layer', elevation: 0, height: 2.7, visible: true, locked: false }],
     vertices: [],
@@ -168,6 +171,7 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     leaders: [],
     markers: [],
     revisionClouds: [],
+    levels: [],
   };
   const doorOrientations = [
     { hingeSide: 'start' as const, swingSide: 'positive' as const },

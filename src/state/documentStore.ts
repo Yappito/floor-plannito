@@ -10,6 +10,7 @@ import type {
   GuidePoint,
   Label,
   Layer,
+  Level,
   Leader,
   Marker,
   Opening,
@@ -46,6 +47,7 @@ type SettingsChanges = {
   plotPreview?: boolean;
   phaseFilter?: 'all' | 'existing' | 'demolition' | 'new';
   lineWeights?: Partial<ProjectDocument['settings']['lineWeights']>;
+  site?: Partial<ProjectDocument['settings']['site']>;
 };
 
 type EntityChanges<Entity> = Entity extends unknown ? Partial<Omit<Entity, 'id'>> : never;
@@ -122,6 +124,10 @@ export interface DocumentState {
   addRailing: (railing: Railing) => void;
   updateRailing: (id: string, changes: Partial<Omit<Railing, 'id'>>) => void;
   deleteRailing: (id: string) => void;
+  addLevel: (level: Level) => void;
+  updateLevel: (id: string, changes: Partial<Omit<Level, 'id'>>) => void;
+  deleteLevel: (id: string) => void;
+  copyEntitiesToLevel: (sourceLayerId: string, targetLevelId: string) => string;
   addDimensionStyle: (style: DimensionStyle) => void;
   updateDimensionStyle: (id: string, changes: Partial<Omit<DimensionStyle, 'id'>>) => void;
   deleteDimensionStyle: (id: string) => void;
@@ -428,6 +434,7 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       if (changes.proMode !== undefined) draft.settings.proMode = changes.proMode;
       if (changes.plotPreview !== undefined) draft.settings.plotPreview = changes.plotPreview;
       if (changes.lineWeights) Object.assign(draft.settings.lineWeights, changes.lineWeights);
+      if (changes.site) Object.assign(draft.settings.site, changes.site);
     }),
     addDimensionStyle: (style) => get().execute('Add dimension style', (draft) => { draft.dimensionStyles.push(style); }),
     updateDimensionStyle: (id, changes) => get().execute('Update dimension style', (draft) => {
@@ -552,6 +559,53 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       if (!draft.railings.some((entry) => entry.id === id)) throw new Error(`Railing not found: ${id}`);
       draft.railings = draft.railings.filter((entry) => entry.id !== id);
     }),
+    addLevel: (level) => get().execute('Add level', (draft) => { draft.levels.push(level); }),
+    updateLevel: (id, changes) => get().execute('Update level', (draft) => {
+      const level = draft.levels.find((entry) => entry.id === id);
+      if (!level) throw new Error(`Level not found: ${id}`);
+      Object.assign(level, changes);
+    }),
+    deleteLevel: (id) => get().execute('Delete level', (draft) => {
+      if (!draft.levels.some((entry) => entry.id === id)) throw new Error(`Level not found: ${id}`);
+      if (draft.layers.some((layer) => layer.levelId === id)) throw new Error('Cannot delete a level that has associated layers. Move or delete the layers first.');
+      draft.levels = draft.levels.filter((entry) => entry.id !== id);
+    }),
+    copyEntitiesToLevel: (sourceLayerId, targetLevelId) => {
+      const current = get();
+      const sourceLayer = current.document.layers.find((l) => l.id === sourceLayerId);
+      if (!sourceLayer) throw new Error(`Source layer not found: ${sourceLayerId}`);
+      if (!current.document.levels.some((l) => l.id === targetLevelId)) throw new Error(`Target level not found: ${targetLevelId}`);
+      if (current.document.layers.length >= PROJECT_COLLECTION_LIMITS.layers) throw new Error(`Project exceeds the ${PROJECT_COLLECTION_LIMITS.layers.toLocaleString('en-US')} layers limit.`);
+      const newLayerId = createId();
+      current.execute('Copy entities to level', (draft) => {
+        const newLayer = {
+          id: newLayerId, levelId: targetLevelId,
+          name: `${sourceLayer.name} (copy)`, elevation: 0,
+          height: sourceLayer.height, visible: true, locked: false,
+        };
+        draft.layers.push(newLayer);
+        const vertexMap = new Map<string, string>();
+        for (const v of draft.vertices.filter((entry) => entry.layerId === sourceLayerId)) {
+          const newId = createId(); vertexMap.set(v.id, newId);
+          draft.vertices.push({ ...v, id: newId, layerId: newLayerId });
+        }
+        const wallMap = new Map<string, string>();
+        for (const w of draft.walls.filter((entry) => entry.layerId === sourceLayerId)) {
+          const newId = createId(); wallMap.set(w.id, newId);
+          draft.walls.push({ ...w, id: newId, layerId: newLayerId,
+            startVertexId: vertexMap.get(w.startVertexId) ?? w.startVertexId,
+            endVertexId: vertexMap.get(w.endVertexId) ?? w.endVertexId });
+        }
+        for (const o of draft.openings.filter((entry) => entry.layerId === sourceLayerId)) {
+          draft.openings.push({ ...o, id: createId(), layerId: newLayerId,
+            wallId: wallMap.get(o.wallId) ?? o.wallId });
+        }
+        for (const item of draft.items.filter((entry) => entry.layerId === sourceLayerId)) {
+          draft.items.push({ ...item, id: createId(), layerId: newLayerId });
+        }
+      });
+      return newLayerId;
+    },
     offsetWall: (wallId, distance) => {
       const current = get();
       const wall = current.document.walls.find((w) => w.id === wallId);

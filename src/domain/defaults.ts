@@ -28,6 +28,7 @@ export function createDefaultWallTypes(): WallType[] {
 export function createDefaultProject(name = 'Untitled plan', displayUnit: DisplayUnit = 'metric'): ProjectDocument {
   const now = new Date().toISOString();
   const layerId = createId();
+  const levelId = createId();
 
   return {
     schemaVersion: CURRENT_PROJECT_SCHEMA_VERSION,
@@ -41,9 +42,13 @@ export function createDefaultProject(name = 'Untitled plan', displayUnit: Displa
       plotPreview: false,
       phaseFilter: 'all',
       lineWeights: { wall: 0.02, dimension: 0.015, leader: 0.015, hatch: 0.01, marker: 0.02, revisionCloud: 0.015, annotation: 0.015 },
+      site: { boundary: [], setbackDistances: { front: 0, back: 0, left: 0, right: 0 }, flatPads: [] },
     },
     layers: [
-      { id: layerId, levelId: createId(), name: 'Ground floor', elevation: 0, height: 2.7, visible: true, locked: false },
+      { id: layerId, levelId, name: 'Ground floor', elevation: 0, height: 2.7, visible: true, locked: false },
+    ],
+    levels: [
+      { id: levelId, name: 'Ground floor', datumElevation: 0, type: 'floor' as const, aboveLevelId: null, backgroundColor: null, underlayOpacity: 0.2 },
     ],
     vertices: [],
     walls: [],
