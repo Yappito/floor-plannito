@@ -4,6 +4,7 @@ import { createDefaultProject, createId } from '../domain/defaults';
 import { migrateProjectDocument } from '../domain/migrations';
 import { assetMetadataSchema, displayUnitSchema, validateProjectDocument, type AssetMetadata, type ProjectDocument } from '../domain/model';
 import { DEFAULT_SHORTCUT_SETTINGS, normalizeShortcutSettings, type ShortcutSettings } from '../commands/shortcuts';
+import type { Locale } from '../i18n/locales';
 
 export interface ProjectRow {
   id: string;
@@ -39,6 +40,7 @@ const storedAppSettingsSchema = z.object({
     displayUnit: displayUnitSchema,
     shortcuts: z.unknown().optional(),
     proMode: z.boolean().default(false),
+    locale: z.enum(['en', 'fr', 'de', 'es', 'ja', 'zh']).default('en'),
   }).strict(),
   tours: z.object({
     homeCompleted: z.boolean(),
@@ -53,13 +55,14 @@ export interface AppSettings {
     displayUnit: z.infer<typeof displayUnitSchema>;
     shortcuts: ShortcutSettings;
     proMode: boolean;
+    locale: Locale;
   };
   tours: { homeCompleted: boolean; editorCompleted: boolean };
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   onboardingComplete: false,
-  localProfile: { displayName: null, displayUnit: 'metric', shortcuts: DEFAULT_SHORTCUT_SETTINGS, proMode: false },
+  localProfile: { displayName: null, displayUnit: 'metric', shortcuts: DEFAULT_SHORTCUT_SETTINGS, proMode: false, locale: 'en' },
   tours: { homeCompleted: false, editorCompleted: false },
 };
 
