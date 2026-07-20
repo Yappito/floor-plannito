@@ -74,5 +74,6 @@ export function createDefaultProject(name = 'Untitled plan', displayUnit: Displa
     leaders: [],
     markers: [],
     revisionClouds: [],
+    sheets: [],
   };
 }

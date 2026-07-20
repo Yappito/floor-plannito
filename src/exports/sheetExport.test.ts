@@ -1,0 +1,230 @@
+import { describe, expect, it } from 'vitest';
+import { createDefaultProject } from '../domain/defaults';
+import { sheetSchema, PROJECT_COLLECTION_LIMITS, type ProjectDocument, type Sheet } from '../domain/model';
+import { createDocumentStore } from '../state/documentStore';
+import { renderSheetToSvg } from './sheetExport';
+
+function sampleSheet(overrides: Partial<Sheet> = {}): Sheet {
+  return {
+    id: '00000000-0000-4000-8000-000000000001',
+    name: 'A-101',
+    sheetSize: 'a4',
+    orientation: 'landscape',
+    viewports: [],
+    titleBlock: {
+      projectName: 'Test Project',
+      projectAddress: '123 Main St',
+      sheetNumber: 'A-101',
+      sheetTitle: 'Ground Floor Plan',
+      date: '2026-07-20',
+      revision: 'A',
+      designedBy: 'Z',
+      checkedBy: 'Y',
+      logoAssetId: null,
+    },
+    revisionTable: [],
+    plotStamp: null,
+    ...overrides,
+  };
+}
+
+function projectWithSheets(sheets: Sheet[]): ProjectDocument {
+  return {
+    ...createDefaultProject('Test'),
+    sheets,
+  };
+}
+
+describe('Sheet schema', () => {
+  it('validates a valid sheet', () => {
+    const sheet = sampleSheet();
+    expect(() => sheetSchema.parse(sheet)).not.toThrow();
+  });
+
+  it('rejects a sheet without a name', () => {
+    expect(() => sheetSchema.parse(sampleSheet({ name: '' }))).toThrow();
+  });
+
+  it('rejects an unknown sheet size', () => {
+    expect(() => sheetSchema.parse(sampleSheet({ sheetSize: 'a5' as 'a4' }))).toThrow();
+  });
+
+  it('accepts all standard sheet sizes', () => {
+    for (const size of ['a4', 'a3', 'a2', 'a1', 'a0', 'letter', 'legal', 'tabloid'] as const) {
+      expect(() => sheetSchema.parse(sampleSheet({ sheetSize: size }))).not.toThrow();
+    }
+  });
+
+  it('accepts portrait and landscape orientations', () => {
+    expect(() => sheetSchema.parse(sampleSheet({ orientation: 'portrait' }))).not.toThrow();
+    expect(() => sheetSchema.parse(sampleSheet({ orientation: 'landscape' }))).not.toThrow();
+  });
+
+  it('enforces viewport limit of 20', () => {
+    const viewports = Array.from({ length: 21 }, (_, i) => ({
+      id: `00000000-0000-4000-8000-0000000000${String(i + 10).padStart(2, '0')}`,
+      name: `VP${i + 1}`,
+      cameraX: 0, cameraY: 0, cameraWidth: 10, cameraHeight: 10,
+      scale: 50,
+      layerIds: [],
+      sheetX: 10, sheetY: 10, sheetWidth: 100, sheetHeight: 100,
+    }));
+    const sheet = sampleSheet({ viewports });
+    expect(() => sheetSchema.parse(sheet)).toThrow();
+  });
+
+  it('enforces revision table limit of 50', () => {
+    const revisionTable = Array.from({ length: 51 }, (_, i) => ({
+      id: `00000000-0000-4000-8000-0000000000${String(i + 10).padStart(2, '0')}`,
+      revision: String(i + 1),
+      date: '2026-07-20',
+      description: `Revision ${i + 1}`,
+    }));
+    const sheet = sampleSheet({ revisionTable });
+    expect(() => sheetSchema.parse(sheet)).toThrow();
+  });
+
+  it('enforces collection limit of 50 sheets', () => {
+    expect(PROJECT_COLLECTION_LIMITS.sheets).toBe(50);
+  });
+
+  it('creates valid defaults for title block', () => {
+    const minimalSheet = {
+      id: '00000000-0000-4000-8000-000000000001',
+      name: 'S1',
+    } as Sheet;
+    const parsed = sheetSchema.parse(minimalSheet);
+    expect(parsed.titleBlock.projectName).toBe('');
+    expect(parsed.titleBlock.sheetNumber).toBe('');
+    expect(parsed.revisionTable).toEqual([]);
+    expect(parsed.viewports).toEqual([]);
+    expect(parsed.sheetSize).toBe('a4');
+    expect(parsed.orientation).toBe('landscape');
+  });
+});
+
+describe('Sheet SVG rendering', () => {
+  it('renders a title block with project name', async () => {
+    const doc = projectWithSheets([sampleSheet()]);
+    const result = await renderSheetToSvg(doc.sheets[0], doc);
+    expect(result.svg).toContain('Test Project');
+    expect(result.svg).toContain('A-101');
+    expect(result.wMm).toBeGreaterThan(0);
+    expect(result.hMm).toBeGreaterThan(0);
+  });
+
+  it('renders sheet border', async () => {
+    const doc = projectWithSheets([sampleSheet()]);
+    const result = await renderSheetToSvg(doc.sheets[0], doc);
+    expect(result.svg).toContain('<rect');
+    expect(result.svg).toContain('stroke="black"');
+  });
+
+  it('renders revision entries', async () => {
+    const sheet = sampleSheet({
+      revisionTable: [
+        { id: '00000000-0000-4000-8000-000000000010', revision: 'A', date: '2026-07-01', description: 'Initial issue' },
+        { id: '00000000-0000-4000-8000-000000000011', revision: 'B', date: '2026-07-15', description: 'Revised per comments' },
+      ],
+    });
+    const doc = projectWithSheets([sheet]);
+    const result = await renderSheetToSvg(sheet, doc);
+    expect(result.svg).toContain('Initial issue');
+    expect(result.svg).toContain('Revised per comments');
+  });
+
+  it('handles empty revision table', async () => {
+    const doc = projectWithSheets([sampleSheet()]);
+    const result = await renderSheetToSvg(doc.sheets[0], doc);
+    expect(result.svg).not.toContain('Revisions');
+  });
+
+  it('uses correct dimensions for A4 landscape', async () => {
+    const sheet = sampleSheet({ sheetSize: 'a4', orientation: 'landscape' });
+    const doc = projectWithSheets([sheet]);
+    const result = await renderSheetToSvg(sheet, doc);
+    // A4 landscape = 297 x 210 mm
+    expect(result.wMm).toBeCloseTo(297, 0);
+    expect(result.hMm).toBeCloseTo(210, 0);
+  });
+
+  it('uses correct dimensions for A4 portrait', async () => {
+    const sheet = sampleSheet({ sheetSize: 'a4', orientation: 'portrait' });
+    const doc = projectWithSheets([sheet]);
+    const result = await renderSheetToSvg(sheet, doc);
+    expect(result.wMm).toBeCloseTo(210, 0);
+    expect(result.hMm).toBeCloseTo(297, 0);
+  });
+
+  it('uses correct dimensions for Letter landscape', async () => {
+    const sheet = sampleSheet({ sheetSize: 'letter', orientation: 'landscape' });
+    const doc = projectWithSheets([sheet]);
+    const result = await renderSheetToSvg(sheet, doc);
+    expect(result.wMm).toBeCloseTo(279.4, 0);
+    expect(result.hMm).toBeCloseTo(215.9, 0);
+  });
+
+  it('renders viewport label with scale', async () => {
+    const sheet = sampleSheet({
+      viewports: [{
+        id: '00000000-0000-4000-8000-000000000020',
+        name: 'Main Plan',
+        cameraX: 0, cameraY: 0, cameraWidth: 10, cameraHeight: 10,
+        scale: 50,
+        layerIds: [],
+        sheetX: 20, sheetY: 20, sheetWidth: 200, sheetHeight: 150,
+      }],
+    });
+    const doc = projectWithSheets([sheet]);
+    const result = await renderSheetToSvg(sheet, doc);
+    expect(result.svg).toContain('Main Plan');
+    expect(result.svg).toContain('1:50');
+  });
+});
+
+describe('Store sheet methods', () => {
+  it('can be added via store', () => {
+    const doc = createDefaultProject('Test');
+    const store = createDocumentStore(doc);
+    const sheet = sampleSheet();
+    store.getState().addSheet(sheet);
+    expect(store.getState().document.sheets).toHaveLength(1);
+    expect(store.getState().document.sheets[0].name).toBe('A-101');
+  });
+
+  it('can be updated via store', () => {
+    const doc = createDefaultProject('Test');
+    const store = createDocumentStore(doc);
+    const sheet = sampleSheet();
+    store.getState().addSheet(sheet);
+    store.getState().updateSheet(sheet.id, { name: 'A-102' });
+    expect(store.getState().document.sheets[0].name).toBe('A-102');
+  });
+
+  it('can be deleted via store', () => {
+    const doc = createDefaultProject('Test');
+    const store = createDocumentStore(doc);
+    const sheet = sampleSheet();
+    store.getState().addSheet(sheet);
+    store.getState().deleteSheet(sheet.id);
+    expect(store.getState().document.sheets).toHaveLength(0);
+  });
+
+  it('throws on deleting unknown sheet', () => {
+    const doc = createDefaultProject('Test');
+    const store = createDocumentStore(doc);
+    expect(() => store.getState().deleteSheet('nonexistent')).toThrow('Sheet not found');
+  });
+
+  it('participates in undo/redo', () => {
+    const doc = createDefaultProject('Test');
+    const store = createDocumentStore(doc);
+    const sheet = sampleSheet();
+    store.getState().addSheet(sheet);
+    expect(store.getState().document.sheets).toHaveLength(1);
+    store.getState().undo();
+    expect(store.getState().document.sheets).toHaveLength(0);
+    store.getState().redo();
+    expect(store.getState().document.sheets).toHaveLength(1);
+  });
+});

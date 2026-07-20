@@ -18,6 +18,7 @@ import type {
   ProjectDocument,
   Railing,
   RevisionCloud,
+  Sheet,
   Slab,
   Stair,
   Vertex,
@@ -128,6 +129,9 @@ export interface DocumentState {
   updateLevel: (id: string, changes: Partial<Omit<Level, 'id'>>) => void;
   deleteLevel: (id: string) => void;
   copyEntitiesToLevel: (sourceLayerId: string, targetLevelId: string) => string;
+  addSheet: (sheet: Sheet) => void;
+  updateSheet: (id: string, changes: Partial<Omit<Sheet, 'id'>>) => void;
+  deleteSheet: (id: string) => void;
   addDimensionStyle: (style: DimensionStyle) => void;
   updateDimensionStyle: (id: string, changes: Partial<Omit<DimensionStyle, 'id'>>) => void;
   deleteDimensionStyle: (id: string) => void;
@@ -698,6 +702,16 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
         draft.rooms = reconcileRooms(draft.rooms, draft);
       });
     },
+    addSheet: (sheet) => get().execute('Add sheet', (draft) => { draft.sheets.push(sheet); }),
+    updateSheet: (id, changes) => get().execute('Update sheet', (draft) => {
+      const sheet = draft.sheets.find((entry) => entry.id === id);
+      if (!sheet) throw new Error(`Sheet not found: ${id}`);
+      Object.assign(sheet, changes);
+    }),
+    deleteSheet: (id) => get().execute('Delete sheet', (draft) => {
+      if (!draft.sheets.some((entry) => entry.id === id)) throw new Error(`Sheet not found: ${id}`);
+      draft.sheets = draft.sheets.filter((entry) => entry.id !== id);
+    }),
     });
   });
 }

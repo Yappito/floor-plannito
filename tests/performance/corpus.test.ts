@@ -17,15 +17,15 @@ import {
 } from '../../src/performance/corpus';
 
 const EXPECTED_COUNTS = {
-  small: { layers: 1, vertices: 48, walls: 48, openings: 24, doors: 12, windows: 12, items: 12, customFurnitureDefinitions: 0, labels: 12, dimensions: 12, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, columns: 0, beams: 0, wiringPolylines: 0, slabs: 0, stairs: 0, railings: 0, zones: 0, dimensionStyles: 0, leaders: 0, markers: 0, revisionClouds: 0, levels: 0, totalEntities: 157 },
-  large: { layers: 1, vertices: 4_000, walls: 4_000, openings: 2_000, doors: 1_000, windows: 1_000, items: 1_000, customFurnitureDefinitions: 0, labels: 1_000, dimensions: 1_000, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, columns: 0, beams: 0, wiringPolylines: 0, slabs: 0, stairs: 0, railings: 0, zones: 0, dimensionStyles: 0, leaders: 0, markers: 0, revisionClouds: 0, levels: 0, totalEntities: 13_001 },
-  pro: { layers: 1, vertices: 8_016, walls: 8_016, openings: 4_008, doors: 2_004, windows: 2_004, items: 2_004, customFurnitureDefinitions: 0, labels: 2_004, dimensions: 2_004, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, columns: 0, beams: 0, wiringPolylines: 0, slabs: 0, stairs: 0, railings: 0, zones: 0, dimensionStyles: 0, leaders: 0, markers: 0, revisionClouds: 0, levels: 0, totalEntities: 26_053 },
+  small: { layers: 1, vertices: 48, walls: 48, openings: 24, doors: 12, windows: 12, items: 12, customFurnitureDefinitions: 0, labels: 12, dimensions: 12, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, columns: 0, beams: 0, wiringPolylines: 0, slabs: 0, stairs: 0, railings: 0, zones: 0, dimensionStyles: 0, leaders: 0, markers: 0, revisionClouds: 0, sheets: 0, levels: 0, totalEntities: 157 },
+  large: { layers: 1, vertices: 4_000, walls: 4_000, openings: 2_000, doors: 1_000, windows: 1_000, items: 1_000, customFurnitureDefinitions: 0, labels: 1_000, dimensions: 1_000, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, columns: 0, beams: 0, wiringPolylines: 0, slabs: 0, stairs: 0, railings: 0, zones: 0, dimensionStyles: 0, leaders: 0, markers: 0, revisionClouds: 0, sheets: 0, levels: 0, totalEntities: 13_001 },
+  pro: { layers: 1, vertices: 8_016, walls: 8_016, openings: 4_008, doors: 2_004, windows: 2_004, items: 2_004, customFurnitureDefinitions: 0, labels: 2_004, dimensions: 2_004, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, columns: 0, beams: 0, wiringPolylines: 0, slabs: 0, stairs: 0, railings: 0, zones: 0, dimensionStyles: 0, leaders: 0, markers: 0, revisionClouds: 0, sheets: 0, levels: 0, totalEntities: 26_053 },
 } as const;
 
 const EXPECTED_JSON = {
-  small: { bytes: 33_420, crc32: 'f5242842' },
-  large: { bytes: 2_695_907, crc32: '79122d74' },
-  pro: { bytes: 5_398_298, crc32: 'bb1b8405' },
+  small: { bytes: 33_432, crc32: '5c7f3827' },
+  large: { bytes: 2_695_919, crc32: '33b006a5' },
+  pro: { bytes: 5_398_310, crc32: '6c4b4ff7' },
 } as const;
 
 const fixtures = new Map<PerformanceFixtureName, PerformanceFixture>();

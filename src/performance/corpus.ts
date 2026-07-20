@@ -1,7 +1,7 @@
 import { crc32 } from '../checksum';
 import type { ProjectDocument } from '../domain/model';
 
-export const PERFORMANCE_CORPUS_VERSION = 'p0.2-corpus-v2';
+export const PERFORMANCE_CORPUS_VERSION = 'p0.2-corpus-v3';
 export const PERFORMANCE_FIXTURE_NAMES = ['small', 'large', 'pro'] as const;
 export type PerformanceFixtureName = (typeof PERFORMANCE_FIXTURE_NAMES)[number];
 
@@ -110,6 +110,7 @@ function countsFor(document: ProjectDocument): PerformanceCorpusCounts {
     leaders: document.leaders.length,
     markers: document.markers.length,
     revisionClouds: document.revisionClouds.length,
+    sheets: document.sheets.length,
     levels: document.levels.length,
   };
   return {
@@ -117,7 +118,7 @@ function countsFor(document: ProjectDocument): PerformanceCorpusCounts {
     totalEntities: counts.layers + counts.vertices + counts.walls + counts.openings + counts.items
       + counts.customFurnitureDefinitions + counts.labels + counts.dimensions + counts.backgrounds + counts.assets + counts.rooms
       + counts.wallTypes + counts.guideLines + counts.guidePoints + counts.columns + counts.beams + counts.wiringPolylines
-      + counts.slabs + counts.stairs + counts.railings + counts.zones + counts.dimensionStyles + counts.leaders + counts.markers + counts.revisionClouds + counts.levels,
+      + counts.slabs + counts.stairs + counts.railings + counts.zones + counts.dimensionStyles + counts.leaders + counts.markers + counts.revisionClouds + counts.sheets + counts.levels,
   };
 }
 
@@ -171,6 +172,7 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     leaders: [],
     markers: [],
     revisionClouds: [],
+    sheets: [],
     levels: [],
   };
   const doorOrientations = [

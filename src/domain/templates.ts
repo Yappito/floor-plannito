@@ -229,5 +229,6 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     leaders: [],
     markers: [],
     revisionClouds: [],
+    sheets: [],
   };
 }

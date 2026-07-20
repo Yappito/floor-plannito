@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ProjectDocument } from '../domain/model';
 import { downloadBlob, sanitizeDownloadName } from '../exports/download';
 import { generatePlanSvg, rasterizePlanSvg, copyPlanToClipboard } from '../exports/planExport';
+import { renderSheetsToPdf } from '../exports/sheetExport';
 import { createProjectArchive } from '../portable/projectArchive';
 import { getAssetForProject, type FloorPlanDatabase } from '../persistence/database';
 import { useFocusTrap } from './useFocusTrap';
@@ -16,7 +17,8 @@ interface ExportDialogProps {
 
 export function ExportDialog({ db, document, activeLayerId, flush, onClose }: ExportDialogProps) {
   const dialogRef = useFocusTrap<HTMLFormElement>(true);
-  const [format, setFormat] = useState<'project' | 'svg' | 'png'>('project');
+  const hasSheets = document.sheets.length > 0;
+  const [format, setFormat] = useState<'project' | 'svg' | 'png' | 'pdf'>(hasSheets ? 'pdf' : 'project');
   const [layerMode, setLayerMode] = useState<'active' | 'visible'>('active');
   const [includeBackground, setIncludeBackground] = useState(false);
   const [scale, setScale] = useState(2);
@@ -45,15 +47,26 @@ export function ExportDialog({ db, document, activeLayerId, flush, onClose }: Ex
       await flush();
       const latest = document;
       const baseName = sanitizeDownloadName(latest.metadata.name);
+
       if (format === 'project') {
         const blob = await createProjectArchive(db, latest);
         downloadBlob(blob, `${baseName}.floorplannito`);
+        setStatus('Export downloaded. Keep project files as independent backups.');
+      } else if (format === 'pdf') {
+        if (latest.sheets.length === 0) throw new Error('No sheets to export. Create a sheet first.');
+        setStatus('Generating multi-sheet PDF…');
+        const blob = await renderSheetsToPdf(latest);
+        downloadBlob(blob, `${baseName}.pdf`);
+        setStatus('PDF export downloaded.');
       } else {
         const result = await getSvgResult(latest);
-        if (format === 'svg') downloadBlob(new Blob([result.svg], { type: 'image/svg+xml' }), `${baseName}.svg`);
-        else downloadBlob(await rasterizePlanSvg(result, scale, background), `${baseName}.png`);
+        if (format === 'svg') {
+          downloadBlob(new Blob([result.svg], { type: 'image/svg+xml' }), `${baseName}.svg`);
+        } else {
+          downloadBlob(await rasterizePlanSvg(result, scale, background), `${baseName}.png`);
+        }
+        setStatus('Export downloaded. Keep project files as independent backups.');
       }
-      setStatus('Export downloaded. Keep project files as independent backups.');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The local export failed.');
       setStatus('Export was not created.');
@@ -76,10 +89,15 @@ export function ExportDialog({ db, document, activeLayerId, flush, onClose }: Ex
 
   return <div className="dialog-backdrop" role="presentation"><form ref={dialogRef} className="editor-dialog export-dialog" role="dialog" aria-modal="true" aria-labelledby="export-title" onSubmit={(event) => { event.preventDefault(); void runExport(); }}>
     <div className="eyebrow">Local output</div><h2 id="export-title">Export plan</h2>
-    <fieldset><legend>Format</legend><label><input type="radio" checked={format === 'project'} onChange={() => setFormat('project')} /> Editable project backup</label><label><input type="radio" checked={format === 'svg'} onChange={() => setFormat('svg')} /> Clean SVG</label><label><input type="radio" checked={format === 'png'} onChange={() => setFormat('png')} /> PNG image</label></fieldset>
-    {format !== 'project' && <><fieldset><legend>Layers</legend><label><input type="radio" checked={layerMode === 'active'} onChange={() => setLayerMode('active')} /> Active layer</label><label><input type="radio" checked={layerMode === 'visible'} onChange={() => setLayerMode('visible')} /> All visible layers</label></fieldset><label className="check-row"><input type="checkbox" checked={includeBackground} onChange={(event) => setIncludeBackground(event.target.checked)} /> Include local raster backgrounds</label></>}
+    <fieldset><legend>Format</legend>
+      <label><input type="radio" checked={format === 'project'} onChange={() => setFormat('project')} /> Editable project backup</label>
+      <label><input type="radio" checked={format === 'svg'} onChange={() => setFormat('svg')} /> Clean SVG</label>
+      <label><input type="radio" checked={format === 'png'} onChange={() => setFormat('png')} /> PNG image</label>
+      {hasSheets && <label><input type="radio" checked={format === 'pdf'} onChange={() => setFormat('pdf')} /> Multi-sheet PDF ({document.sheets.length} sheet{document.sheets.length !== 1 ? 's' : ''})</label>}
+    </fieldset>
+    {format !== 'project' && format !== 'pdf' && <><fieldset><legend>Layers</legend><label><input type="radio" checked={layerMode === 'active'} onChange={() => setLayerMode('active')} /> Active layer</label><label><input type="radio" checked={layerMode === 'visible'} onChange={() => setLayerMode('visible')} /> All visible layers</label></fieldset><label className="check-row"><input type="checkbox" checked={includeBackground} onChange={(event) => setIncludeBackground(event.target.checked)} /> Include local raster backgrounds</label></>}
     {format === 'png' && <div className="export-options"><label>PNG scale<select value={scale} onChange={(event) => setScale(Number(event.target.value))}><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></label><label>Background<select value={background} onChange={(event) => setBackground(event.target.value as typeof background)}><option value="white">White</option><option value="transparent">Transparent</option></select></label></div>}
-    {format !== 'project' && <div className="dialog-actions"><button type="button" className="button button--secondary" disabled={busy} onClick={handleCopyClipboard}>{clipboardCopied ? '✓ Copied' : 'Copy to clipboard'}</button></div>}
+    {(format !== 'project' && format !== 'pdf') && <div className="dialog-actions"><button type="button" className="button button--secondary" disabled={busy} onClick={handleCopyClipboard}>{clipboardCopied ? '✓ Copied' : 'Copy to clipboard'}</button></div>}
     <div className="import-progress" role="status">{status}</div>{error && <div className="form-error" role="alert">{error}</div>}
     <div className="dialog-actions"><button type="button" className="button button--secondary" disabled={busy} onClick={onClose}>Close</button><button className="button button--primary" disabled={busy}>{busy ? 'Exporting…' : 'Export'}</button></div>
   </form></div>;
