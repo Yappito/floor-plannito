@@ -14,6 +14,7 @@ import { GuidedTour, type GuidedTourStep } from '../ui/GuidedTour';
 import { CommandButton, CommandMenu, useCommandRegistrations } from '../commands/CommandProvider';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { ProBadge } from '../ui/ProBadge';
+import { writeBackup, getAutoBackupState, subscribeAutoBackup, requestBackupFolder, revokeBackupFolder, type AutoBackupState } from '../exports/autoBackup';
 
 const ThreeDView = lazy(() => import('../editor3d/ThreeDView'));
 
@@ -61,6 +62,7 @@ export function PlannerWorkspace({ db, project, showTour, profileProMode, onTogg
   const [viewMode, setViewMode] = useState<ViewMode>('2d');
   const [exportOpen, setExportOpen] = useState(false);
   const [storageMessage, setStorageMessage] = useState<string | null>(null);
+  const [autoBackupState, setAutoBackupState] = useState<AutoBackupState>(getAutoBackupState);
   const [tourOpen, setTourOpen] = useState(showTour);
   const persistenceRequested = useRef(false);
   const autosave = useMemo(() => new AutosaveController<ProjectDocument>(project.persistedRevision, {
@@ -68,8 +70,15 @@ export function PlannerWorkspace({ db, project, showTour, profileProMode, onTogg
     isConflict: (error) => error instanceof ProjectConflictError,
     onChange: ({ status, error, persistedRevision }) => {
       if (status === 'saving') store.getState().markSaving();
-      else if (status === 'saved') store.getState().markSaved(persistedRevision);
-      else if (status === 'error' || status === 'conflict') store.getState().markSaveError(error, status === 'conflict');
+      else if (status === 'saved') {
+        store.getState().markSaved(persistedRevision);
+        // Fire auto-backup after successful IndexedDB save
+        const ab = getAutoBackupState();
+        if (ab.permissionGranted && ab.supported) {
+          const doc = store.getState().document;
+          void writeBackup(JSON.stringify(doc));
+        }
+      } else if (status === 'error' || status === 'conflict') store.getState().markSaveError(error, status === 'conflict');
     },
   }), [db, project.persistedRevision, store]);
 
@@ -139,6 +148,9 @@ export function PlannerWorkspace({ db, project, showTour, profileProMode, onTogg
     }
   }), [autosave, store]);
 
+  // Subscribe to auto-backup state changes
+  useEffect(() => subscribeAutoBackup(setAutoBackupState), []);
+
   useEffect(() => () => autosave.cancel(), [autosave]);
   useEffect(() => () => useWorkspaceStore.getState().reset(), []);
 
@@ -195,9 +207,25 @@ export function PlannerWorkspace({ db, project, showTour, profileProMode, onTogg
         <CommandButton commandId="app.shortcutSettings" className="top-action">Shortcuts</CommandButton>
         <CommandButton commandId="project.export" className="top-action" data-tour="editor-export" />
         <CommandButton commandId="project.save" className="top-action" />
+        {autoBackupState.supported && (
+          <button
+            className="top-action"
+            onClick={autoBackupState.permissionGranted ? revokeBackupFolder : requestBackupFolder}
+            title={autoBackupState.permissionGranted ? `Backup to: ${autoBackupState.folderName ?? 'selected folder'}` : 'Choose backup folder'}
+            aria-label={autoBackupState.permissionGranted ? 'Remove backup folder permission' : 'Choose backup folder'}
+          >
+            {autoBackupState.permissionGranted ? '💾' : '📁'}
+          </button>
+        )}
       </header>
       {saveError && <div className="workspace-error" role="alert">{saveError}</div>}
       {storageMessage && <div className="workspace-error" role="status">{storageMessage}</div>}
+      {autoBackupState.error && <div className="workspace-error" role="alert">{autoBackupState.error}</div>}
+      {autoBackupState.lastBackup && !autoBackupState.error && (
+        <div className="workspace-status" role="status">
+          Last backup: {new Date(autoBackupState.lastBackup).toLocaleString()}
+        </div>
+      )}
       <div className={`workspace-body${viewMode === 'split' ? ' workspace-body--split' : ''}`}>
         {viewMode === 'split' ? <>
           <div className="workspace-split-pane"><PlanEditor db={db} store={store} initialCamera={initialCamera} onCameraChange={handleCameraChange} /></div>

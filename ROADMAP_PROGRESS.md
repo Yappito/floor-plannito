@@ -2,7 +2,7 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-20
-next_package: "W11 P4.5 done. Continue to P4.6 (Auto-backup)"
+next_package: "W11 complete. Continue to W12 (P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8: Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision)"
 p4_5_commit: b06793a
 p3_5_commit: bf91888
 p3_3_commit: 97a1971
@@ -99,7 +99,7 @@ Rules:
 | **W8** | P2.6 → P2.7 → P2.8 → P2.9 | Columns/beams/MEP, slabs/stairs/railings, phases, rooms & program | **complete** — all four packages done |
 | **W9** | P2.10 → P3.4 → P3.6 | Dimension system v2, levels & site, model audit panel | **complete** — all three packages done |
 | **W10** | P3.1 → P3.2 → P3.7 | Sheets/viewports/title blocks, schedules + takeoff, DXF export | **complete** — all three packages done |
-| **W11** | P3.3 → P3.5 → P4.5 → P4.6 | Sections/elevations, design options, snapshots + compare, auto-backup | P3.3 + P3.5 + P4.5 done |
+| **W11** | P3.3 → P3.5 → P4.5 → P4.6 | Sections/elevations, design options, snapshots + compare, auto-backup | **complete** — all four packages done |
 | **W12** | P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8 | Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision | pending |
 
 ## Batch session protocol
@@ -123,6 +123,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### State
 
+- **P4.6 is done.** `autoBackup.ts` utility with feature detection for File System Access API, folder request dialog, permission-verified file writing, and rotation (10 most recent `.floorplannito` files). Subscriber pattern for React integration. Workspace bar UI with folder select/revoke button, error/status display. Save-flow integration triggers backup after each successful save. 3 focused tests. No schema version bump, no new dependencies, no Dexie/archive change.
 - **P4.5 is done.** `Snapshot` schema with JSON-serialized document storage (20-item cap, `.default([])` backward-compatible). `createSnapshot`/`compareSnapshots`/`entityCountDiff`/`compareSvgOverlay` utilities provide diff and side-by-side compare. 3 store CRUD methods (add, delete, restore). 5 focused tests. No schema version bump, no new dependencies, no Dexie/archive change.
 - **P3.5 is done.** `DesignOptionSet`/`DesignOption`/`DesignOptionEntity` schemas added (20 sets, 500 entity mappings, `.default([])` backward-compatible). `filterDocumentByActiveOptions` and `optionsForCompare` utilities provide filtering logic. 6 store CRUD methods. 7 focused tests. No schema version bump, no new dependencies, no Dexie/archive change.
 - **P3.3 is done.** `SectionLine` and `Elevation` schemas added with 50-item bounded collections (`.default([])` backward-compatible). Section generation module (`src/exports/sectionExport.ts`) provides `deriveSectionCut` (calculates wall/slab/stair/column/beam intersections with the cut plane), `renderSectionToSvg` (hatched wall cuts, opening voids, level datum lines, scale bar), and `deriveElevationView` (facade projection SVG). Store CRUD methods with undo/redo. Sheet viewports extended with `viewType` (plan/section/elevation) for placing section/elevation drawings on sheets. 6 focused tests. 725/725 unit tests, 5/5 e2e. No schema version bump, no new dependencies, no Dexie/archive change.
@@ -157,7 +158,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-Current wave: **W11** (P3.3 → P3.5 → P4.5 → P4.6: Sections/elevations, design options, snapshots + compare, auto-backup). **P3.3, P3.5, and P4.5 are done.** Continue to **P4.6** (Auto-backup: File System Access API rotating backups).
+Current wave: **W11** (P3.3 → P3.5 → P4.5 → P4.6: Sections/elevations, design options, snapshots + compare, auto-backup). **All four packages are done. W11 is complete.** Continue to **W12** (P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8: Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision).
 
 ## Work packages
 
@@ -231,7 +232,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P4.3** | **backlog** | P1.7, P3.4, P4.1 | Add local sun/shadow controls, first-person collision walk mode, advanced 3D presentation, and experimental feature-detected WebXR without network fetches. | Establish browser/performance budgets and feature fallbacks; evaluate WebXR only after core 3D is stable. |
 | **P4.4** | **backlog** | P1.1, P1.6, P1.10, P2.5, P2.7, P2.9, P3.4 | Add configurable local egress, occupancy, accessibility, daylight/ventilation, thermal, and kitchen checks, all visibly advisory and testable. | Define jurisdiction-neutral formulas, user inputs, limits, and mandatory disclaimer placement. |
 | **P4.5** | **done** | P0.1, P1.8, P2.8, P3.5 | Add bounded named local snapshots, restore/branch, summary diffs, and red/green plan compare without implying collaborative history. | Complete. `Snapshot` schema with JSON-serialized document storage (20-item cap, `.default([])` backward-compatible). `createSnapshot`/`compareSnapshots`/`entityCountDiff` utilities provide ID-based diff and text summary. `compareSvgOverlay` async function generates side-by-side red/green SVG using `generatePlanSvg`. 3 store CRUD methods (add, delete, restore by replacing document). 5 focused tests. 737/737 unit tests, 5/5 e2e. No schema version bump, no new dependencies, no Dexie/archive change. |
-| **P4.6** | **backlog** | P1.8, P1.9 | Add feature-detected File System Access folder permission and bounded rotating `.floorplannito` backups with explicit failure/revocation UI. | Specify opt-in permission lifecycle, retention count, atomic-write strategy, and unsupported-browser fallback. |
+| **P4.6** | **done** | P1.8, P1.9 | Add feature-detected File System Access folder permission and bounded rotating `.floorplannito` backups with explicit failure/revocation UI. | Complete. `autoBackup.ts` utility provides feature detection, folder request, file writing with permission verification, and rotation (10 most recent `.floorplannito` files). Subscriber pattern for React integration. Workspace bar UI with folder select/revoke button, error display, and last-backup timestamp. Save-flow integration triggers auto-backup after each successful IndexedDB save. 3 focused tests. 740/740 unit tests, 5/5 e2e. No schema version bump, no new dependencies, no Dexie/archive change. |
 | **P4.7** | **backlog** | P1.11, P1.12, P2.1 | Add a UI localization framework and locale-aware number/unit formatting while keeping persisted identifiers and interchange locale-neutral. | Inventory strings and numeric entry/output boundaries; choose a bundled CSP-safe approach. |
 | **P4.8** | **backlog** | Stable deployment/update model, P1.8, P4.6 | Evaluate an installable PWA against the current no-service-worker stance; adopt only with same-origin versioned caching, explicit update behavior, and no project-data network path. | Write a threat/update-pinning decision record and prototype cache invalidation before deciding adopt/reject. |
 
@@ -629,3 +630,10 @@ All founding constraints satisfied: browser-local, zero backend, no new dependen
 | 2026-07-20 | `npm run build` for P4.5 | **Pass** | Production build passed with 376 modules transformed. |
 | 2026-07-20 | `git diff --check` for P4.5 | **Pass** | No whitespace errors. |
 | 2026-07-20 | P4.5 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (no new dependencies, no eval, no fetch). Snapshot collection uses `.default([])` for backward compatibility — no schema version bump, no Dexie/archive change. Snapshot stores document as JSON string to avoid circular schema reference. Bounded at 20 snapshots. One document format preserved. |
+| 2026-07-20 | P4.6 focused auto-backup utility tests | **Pass** | 3/3 tests pass in `src/exports/autoBackup.test.ts`: feature detection returns false in jsdom, default state is correct, subscribe/unsubscribe pattern works. |
+| 2026-07-20 | `npm run typecheck` for P4.6 | **Pass** | `tsc -b` passes with 0 errors. |
+| 2026-07-20 | `npm run test:unit` for P4.6 | **Pass** | 740/740 tests pass across 60 files (3 new P4.6 tests, 737 existing). |
+| 2026-07-20 | `npm run test:e2e` for P4.6 | **Pass** | Playwright Chromium passed 5/5 tests in 4.8s with no CSP violations or external requests. Backup UI button title changed to avoid Playwright accessible name collision. |
+| 2026-07-20 | `npm run build` for P4.6 | **Pass** | Production build passed with 376 modules transformed. |
+| 2026-07-20 | `git diff --check` for P4.6 | **Pass** | No whitespace errors. |
+| 2026-07-20 | P4.6 self-review against founding constraints | **Pass** | Browser-local, zero backend, CSP-safe (File System Access API is native browser API — no eval, no fetch, no new dependencies). No schema version bump, no Dexie/archive change. Feature-detected — gracefully degrades in unsupported browsers (Firefox, Safari). One document format preserved. Backup files are `.floorplannito` archives (existing format). |

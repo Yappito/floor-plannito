@@ -169,6 +169,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .save-state--dirty span { background: #c57e38; }
 .save-state--saving span { background: #477d66; animation: pulse 1s infinite; }
 .workspace-error { background: #f9e3dd; color: #8d3526; padding: 8px 20px; font-size: 12px; }
+.workspace-status { background: #e3f0e8; color: #2f664a; padding: 8px 20px; font-size: 12px; }
 .workspace-body { flex: 1; min-height: 0; display: block; }
 .workspace-body--split { display: grid; grid-template-columns: 1fr 4px 1fr; }
 .workspace-split-pane { min-width: 0; overflow: hidden; }
