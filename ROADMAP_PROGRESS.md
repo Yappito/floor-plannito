@@ -3,7 +3,7 @@ roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-20
 next_package: "P2.10 done. W9 current. Resume at P3.4 (datum-based level management, copy-to-level, underlays, site boundary/setbacks, flat pads, metes-and-bounds)"
-p2_10_commit: e780c26
+p2_10_commit: 11ac9d0
 p2_9_commit: 5f6f403
 p2_8_commit: e4ec868
 p2_7_commit: c077648
