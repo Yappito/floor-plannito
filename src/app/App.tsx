@@ -5,6 +5,7 @@ import { useProModeStore } from '../state/proModeStore';
 import { OnboardingDialog } from '../ui/OnboardingDialog';
 import { PlannerWorkspace } from './PlannerWorkspace';
 import { ProjectHome } from './ProjectHome';
+import { SwUpdateBanner } from '../ui/SwUpdateBanner';
 import { CommandProvider } from '../commands/CommandProvider';
 
 interface ErrorBoundaryState { error: Error | null }
@@ -60,6 +61,8 @@ function Application() {
   };
 
   return (
+    <>
+    <SwUpdateBanner />
     <CommandProvider shortcutSettings={settings.localProfile.shortcuts} onSaveShortcuts={(shortcuts) => updateSettings((current) => ({ ...current, localProfile: { ...current.localProfile, shortcuts } }))}>
       {activeProject
         ? <PlannerWorkspace db={database} project={activeProject} showTour={!settings.tours.editorCompleted} profileProMode={settings.localProfile.proMode} onToggleProfileProMode={(value) => updateSettings((current) => ({ ...current, localProfile: { ...current.localProfile, proMode: value } }))} onTourComplete={() => updateSettings((current) => ({ ...current, tours: { ...current.tours, editorCompleted: true } }))} onBack={() => setActiveProject(null)} />
@@ -68,6 +71,7 @@ function Application() {
           {!settings.onboardingComplete && <OnboardingDialog onComplete={completeOnboarding} />}
         </>}
     </CommandProvider>
+    </>
   );
 }
 

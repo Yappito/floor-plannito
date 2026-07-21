@@ -10,7 +10,8 @@ Floor Plannito is a browser-local floor-planning workspace. It creates measured 
 - Local PNG, JPEG, WebP, and PDF background import, followed by two-point scale calibration.
 - 2D SVG editing and a read-only Three.js 3D preview with active/all-level and automatic cutaway controls.
 - Autosave to browser IndexedDB, portable `.floorplannito` project backups, and PNG or SVG output.
-- No backend, cloud synchronization, analytics, telemetry, or service worker.
+- No backend, cloud synchronization, analytics, or telemetry.
+- Minimal installable PWA: same-origin versioned service worker caches only the app shell and built assets; project data stays in IndexedDB.
 
 ## Privacy and threat boundaries
 

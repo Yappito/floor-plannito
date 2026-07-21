@@ -683,3 +683,42 @@ image.is-selected { filter: drop-shadow(0 0 4px #b95f43); }
 .audit-info .audit-icon { color: #46715e; }
 .audit-item span { line-height: 1.3; }
 .audit-item small { color: var(--muted, #8a9a90); font-size: 0.85em; }
+
+/* P4.8 - PWA update banner */
+.sw-update-banner {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  background: var(--green-dark, #1e4637);
+  color: #fff;
+  font-size: 14px;
+  box-shadow: 0 -4px 20px rgb(0 0 0 / 15%);
+}
+.sw-update-banner span { flex: 1; }
+.sw-update-banner .button {
+  padding: 6px 14px;
+  font-size: 12px;
+  background: #fff;
+  color: var(--green-dark, #1e4637);
+  border: 0;
+  border-radius: 4px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 150ms ease;
+}
+.sw-update-banner .button:hover { opacity: 0.85; }
+.sw-update-banner .button--ghost {
+  background: transparent;
+  color: rgba(255 255 255 / 70%);
+}
+.sw-update-banner .button--ghost:hover {
+  color: #fff;
+  opacity: 1;
+}

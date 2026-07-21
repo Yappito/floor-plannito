@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192">
+  <rect width="192" height="192" rx="32" fill="#24332d"/>
+  <!-- Floor plan symbol: L-shaped room outline -->
+  <g stroke="#d6ded8" stroke-width="6" fill="none" stroke-linejoin="round">
+    <polyline points="40,40 40,120 100,120 100,80 140,80 140,152"/>
+    <polyline points="40,40 152,40 152,152"/>
+  </g>
+  <!-- Door symbol -->
+  <g stroke="#d6ded8" stroke-width="4" fill="none">
+    <line x1="100" y1="120" x2="100" y2="100"/>
+    <path d="M100,100 Q120,110 100,120" fill="#d6ded8" stroke="none"/>
+  </g>
+  <!-- Window symbol -->
+  <line x1="60" y1="40" x2="80" y2="40" stroke="#d6ded8" stroke-width="8"/>
+  <!-- Furniture symbol: table -->
+  <rect x="60" y="90" width="16" height="16" rx="1" fill="#557064" stroke="none"/>
+</svg>
