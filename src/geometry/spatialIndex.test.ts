@@ -107,7 +107,9 @@ describe('spatial index snap parity with linear scan', () => {
     ];
     const walls: WallEntry[] = [{ id: 'wall-0', start: vertices[0], end: vertices[1] }];
     const index = buildSpatialIndex(vertices, walls, 1);
-    expect(index.queryNearestWall({ x: 2, y: 0.05 }, 0.1)).toEqual(walls[0]);
+    const result = index.queryNearestWall({ x: 2, y: 0.05 }, 0.1);
+    expect(result).toMatchObject(walls[0]);
+    expect(result?.projectedPoint).toEqual({ x: 2, y: 0 });
     expect(index.queryNearestWall({ x: 2, y: 0.5 }, 0.1)).toBeNull();
   });
 
