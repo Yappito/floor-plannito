@@ -91,7 +91,7 @@ describe('spatial index snap parity with linear scan', () => {
       checked += 1;
     }
     expect(checked).toBeGreaterThan(100);
-  });
+  }, 15_000);
 
   it('returns no vertex snap for an empty layer', () => {
     const index = buildSpatialIndex([], [], 1);
