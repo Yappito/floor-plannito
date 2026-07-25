@@ -287,7 +287,127 @@ All advisory, all local arithmetic, all clearly disclaimed:
 
 ---
 
-## 3. Explicitly rejected (and why)
+## 3. Reachability and depth (P5–P6)
+
+Sections 0–2 describe the feature catalog. This section describes **delivering** it.
+
+A capability audit on 2026-07-25 (see `AUDIT_2026-07-25.md`, and the P14 audit that first
+surfaced the pattern) established that "done" in the progress ledger has meant *engine-done*,
+not *user-reachable*. Measured against `main` at `252d2d8`:
+
+- **12 of the 14 `add*` store methods have zero UI call sites** — `addColumn`, `addBeam`,
+  `addSlab`, `addStair`, `addRailing`, `addRoof`, `addWiringPolyline`, `addSectionLine`,
+  `addElevation`, `addSnapshot`, `addDesignOptionSet`, `addDesignOptionEntity`. Only
+  `addLevel` and `addSheet` are reachable. Zones exist as a schema collection with no store
+  method at all.
+- **~2,000 lines of tested engine have no UI entry point** — `compliance.ts` (454),
+  `sectionExport.ts` (556), `ifcExport.ts` (686), `snapshots.ts` (154), `designOptions.ts` (113).
+- **Two accepted items were never built**: rule-based auto-furnish (§1.3, in the P1.5 acceptance)
+  and punch-list/photo pins (§1.7, deferred during P1.9 without a ledger status change).
+
+Schema, validation, undo/redo, SVG/Canvas/3D rendering, DXF and IFC export, schedules, sheet
+placement, and design-option filtering already handle every one of these entities. The
+remaining work is input, not engine — which makes this the highest-leverage wave in the roadmap.
+
+**P5 delivers what exists. P6 adds the depth that distinguishes a modeler from a drawing tool.**
+No new dependencies are anticipated for either; all founding constraints apply unchanged.
+
+### 3.1 Interaction kernel (P5.1) — foundation
+
+Four reusable placement primitives, from which nearly every unreachable entity follows:
+
+- **Point + rotation** — columns, MEP symbols.
+- **Two-point line** — beams, railings, section lines, wiring polylines.
+- **Polygon** — slabs, zones, roof footprints, site pads.
+- **Parametric dialog + placement** — stairs.
+
+Each primitive supplies preview rendering, snapping integration, numeric entry, `Escape`
+cancel, and a single undoable commit, matching the existing wall/rectangle-room tool contract.
+Build once; §3.2–§3.5 become thin adapters.
+
+### 3.2 Structural element tools (P5.2)
+
+Columns (rectangular/circular), beams, and railings via the point and two-point primitives.
+Inspector property editing for each. Completes the P2.6/P2.7 acceptance.
+
+### 3.3 Region element tools (P5.3)
+
+Slabs with thickness and shaft openings, zone overlays, roof footprints, and site pads via the
+polygon primitive. Includes a zone store method, which does not currently exist. Completes the
+P2.7/P2.9/P4.1 acceptance.
+
+### 3.4 Parametric stair tool (P5.4)
+
+Type/rise/run dialog with live riser–tread advisory (the 2R+T rule already implemented in
+`compliance.ts`), placement, and headroom check against slab openings. Completes P2.7.
+
+### 3.5 MEP and wiring tools (P5.5)
+
+MEP symbol placement from the existing 34-item catalog subset, plus schematic wiring polylines
+with counts. Completes P2.6.
+
+### 3.6 Derived views as live views (P5.6)
+
+A section-line tool and an elevation-orientation picker, with the derived cut rendered as a
+**live synced view** that updates as the plan is edited — not an export-only path. Places on
+sheets via the existing viewport `viewType`. Makes the 556 lines of `sectionExport.ts` reachable
+and completes P3.3.
+
+### 3.7 Advisory linter (P5.7)
+
+Run the 14 checks in `compliance.ts` continuously and surface results as **inline plan
+annotations** rather than a static panel — the floor-plan equivalent of editor diagnostics
+("bedroom 6.2 m², below the 7 m² target"; "egress path 42 m exceeds the 30 m limit"). Pairs with
+the P3.6 model audit, whose fixes are currently advisory-only: promote them to one-click
+applications with preview. Advisory framing per §6 is mandatory and unchanged.
+
+### 3.8 Snapshots and design options (P5.8)
+
+Snapshot timeline with restore/branch, the red/green compare overlay, and a design-option set
+switcher. Makes `snapshots.ts` and `designOptions.ts` reachable; completes P3.5/P4.5.
+
+### 3.9 Export surface completion (P5.9)
+
+Reach the IFC exporter from the export dialog alongside the existing DXF/glTF paths, and add
+whole-workspace export (§1.6). Completes P4.2.
+
+### 3.10 Deferred P1 items (P5.10)
+
+Rule-based auto-furnish (§1.3) and punch-list/photo pins (§1.7), both accepted but never built.
+Pins require the schema change deferred during P1.9.
+
+### 3.11 Reachability guard (P5.11)
+
+A test asserting every `add*`/`update*` store method is either referenced from a component or
+explicitly listed as engine-only with a reason. Makes the P14 audit rule permanent and
+mechanical instead of periodic — this single check would have caught all twelve gaps at the
+commit that introduced them.
+
+### 3.12 Bidirectional dimensions (P6.1)
+
+Dimensions are associative today: move a wall, the dimension follows. Invert it — select the
+dimension text, type `3.6`, and the geometry moves. The associativity graph from P2.10 already
+exists; this makes dimensions a control surface rather than annotation, and is the single
+interaction that most distinguishes CAD from drawing.
+
+### 3.13 Persistent constraints (P6.2)
+
+Snapping v2 is transient: it assists at draw time, then forgets. A persistent constraint layer —
+parallel, perpendicular, equal, collinear, fixed-distance — that re-solves on edit is the line
+between a drawing tool and a parametric modeler. A 2D solver at this scope is self-contained and
+dependency-free, so it sits comfortably inside the CSP and zero-backend constraints. Very little
+browser-based tooling offers this.
+
+### 3.14 Open question: tablet and stylus survey mode
+
+Desktop-first editing is a deliberate, defensible stance, and touch support is currently pinch
+and pan only. But a browser-local tool on a tablet at a job site — sketch the room, type the
+dimensions, nothing to install — is precisely where this project beats desktop CAD outright.
+Recorded here as an explicit open decision rather than an implicit omission. Not scheduled.
+
+---
+
+## 4. Explicitly rejected (and why)
 
 | Feature | Reason |
 | --- | --- |
@@ -300,7 +420,7 @@ All advisory, all local arithmetic, all clearly disclaimed:
 
 ---
 
-## 4. Phasing
+## 5. Phasing
 
 | Phase | Contents | Rationale |
 | --- | --- | --- |
@@ -308,11 +428,13 @@ All advisory, all local arithmetic, all clearly disclaimed:
 | **P1** | Rooms first-class + areas, snapping v2, catalog expansion + symbols, vector PDF export, dark mode, context menus, measure v2, library management (templates/tags/duplicate), calculators | Standard mode reaches "complete" |
 | **P2** | Pro toggle + drafting verbs, wall types + hatching, dimension system v2, parametric stairs, slabs + shaft openings, phases (existing/demo/new), structural grids | Pro core modeling |
 | **P3** | Sheets/viewports/title blocks, schedules + takeoff, DXF export, level manager, audit panel, sections/elevations, design options | Pro documentation flagship |
-| **P4** | Roofs, IFC/glTF export, DXF import, sun study, walk mode + WebXR, analysis/advisory suite, snapshots + plan compare, auto-backup folder rotation, PWA evaluation, i18n | Feature-complete |
+| **P4** | Roofs, IFC/glTF export, DXF import, sun study, walk mode + WebXR, analysis/advisory suite, snapshots + plan compare, auto-backup folder rotation, PWA evaluation, i18n | Engine feature-complete |
+| **P5** | Interaction kernel, structural/region/stair/MEP tools, live sections, advisory linter, snapshots + options UI, export surface, deferred P1 items, reachability guard | Makes the built engine reachable — the catalog above becomes usable rather than merely implemented |
+| **P6** | Bidirectional dimensions, persistent constraints | Depth: modeler rather than drawing tool |
 
 ---
 
-## 5. Constraint notes
+## 6. Constraint notes
 
 - **No backend, ever.** Everything above is client-computable. Where a cloud feature is customary
   (collaboration, AI), a local-first substitute is specified or the feature is rejected outright.

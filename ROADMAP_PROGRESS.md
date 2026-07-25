@@ -1,9 +1,11 @@
 ---
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
-last_updated: 2026-07-21
-next_package: "P14 — capability audit and honest UI. Package 14 started, ongoing."
-p14_commit: uncommitted
+last_updated: 2026-07-25
+next_package: "P5.11 — reachability guard (W13, first package). P14 closed; W13 not started."
+p5_audit_source: AUDIT_2026-07-25.md
+p14_commit: 252d2d8
+audit_fix_commits: [8d35b0f, 65a04d1, 91f5867]
 p4_8_commit: eeb3ad3
 p4_7_commit: 6855a63
 p4_4_commit: 97d52d5
@@ -104,11 +106,12 @@ Rules:
 | **W5** | P1.5 → P1.7 → P1.8 → P1.9 | Catalog expansion, 3D upgrades, exports (vector PDF), library management | **complete** — all four packages done |
 | **W6** | P1.11 → P1.12 → P2.1 → P2.2 | Standard UX/accessibility close-out, pro toggle, CAD command line | **complete** — all four packages done |
 | **W7** | P2.3 → P2.4 → P2.5 | Pro drafting verbs, precision/grids, wall assemblies + hatching | **complete** — all three packages done |
-| **W8** | P2.6 → P2.7 → P2.8 → P2.9 | Columns/beams/MEP, slabs/stairs/railings, phases, rooms & program | **complete** — all four packages done |
+| **W8** | P2.6 → P2.7 → P2.9 | Columns/beams/MEP, slabs/stairs/railings, rooms & program | **complete** — three packages done. **Correction (2026-07-25):** this row previously listed P2.8 and claimed four packages done, contradicting the package table, where P2.8 has always been **backlog**. P2.8 (phases) was never executed; it remains backlog and is not scheduled into W13. |
 | **W9** | P2.10 → P3.4 → P3.6 | Dimension system v2, levels & site, model audit panel | **complete** — all three packages done |
 | **W10** | P3.1 → P3.2 → P3.7 | Sheets/viewports/title blocks, schedules + takeoff, DXF export | **complete** — all three packages done |
 | **W11** | P3.3 → P3.5 → P4.5 → P4.6 | Sections/elevations, design options, snapshots + compare, auto-backup | **complete** — all four packages done |
 | **W12** | P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8 | Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision | **complete** — all six packages done. Subsequent package (P14) adds capability audit and honest UI. |
+| **W13** | P5.11 → P5.1 → P5.2 → P5.3 → P5.4 → P5.5 → P5.6 → P5.7 → P5.8 → P5.9 → P5.10 | **Reachability** — guard first, then interaction kernel, structural/region/stair/MEP tools, live sections, advisory linter, snapshots + options UI, export surface, deferred P1 items | **current** — not started. Scope and evidence: `ROADMAP.md` §3 and `AUDIT_2026-07-25.md`. P5.11 lands first so the guard exists before the work it governs. P5.1 is a hard prerequisite for P5.2–P5.5; P5.6–P5.10 are independent of each other and may be reordered if a dependency surfaces. |
 
 ## Batch session protocol
 
@@ -168,7 +171,17 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-**P14 — Capability audit and honest UI is in progress.** After W12, a capability audit identified UI controls that reference unfinished or de-scoped functionality. P14 removes hidden dead controls, updates visibility rules, and corrects ROADMAP_PROGRESS.md statuses. See the package table below for scope.
+**W13 (reachability) is current. The next package is P5.11 — reachability guard.** Nothing in W13 has started. P5.11 leads the wave so the guard exists before the work it governs; P5.1 (interaction kernel) follows and gates P5.2–P5.5.
+
+Preceding state, for context:
+
+- **P14 is closed** (`252d2d8`). Its hidden dead controls stay hidden; W13 unhides them one at a time as each tool ships with tests behind it. Do not re-expose an annotation or entity control until its P5 package lands.
+- **Three audit-fix commits landed on 2026-07-25** outside the package system: `8d35b0f` (stale spatial-index assertion + removal of `src/debug.test.ts`), `65a04d1` (service-worker offline fetch handling), `91f5867` (service-worker security headers). Source: `AUDIT_2026-07-25.md`. These were maintenance, not roadmap packages, and carry no ledger status.
+- **A dependency install was required**: `pdf-lib` was declared in `package.json` and the lockfile but absent from `node_modules`, breaking `typecheck`, `build`, and `test:unit`. Run `npm ci` before the focused regression set if those gates fail on module resolution.
+
+**W13 exists because "done" in this ledger has meant engine-done, not user-reachable.** A capability audit on 2026-07-25 measured, against `252d2d8`: 12 of the 14 `add*` store methods have zero UI call sites; ~2,000 lines of tested engine (`compliance.ts`, `sectionExport.ts`, `ifcExport.ts`, `snapshots.ts`, `designOptions.ts`) have no UI entry point; and two accepted items (auto-furnish in P1.5, punch/photo pins in P1.9) were never built despite **done** statuses. P14 found the same pattern and responded by hiding controls, which was correct triage but not a fix.
+
+**Status-accuracy rule for W13 and everything after it:** a package is **done** only when its capability is reachable by a user through the UI, or is explicitly recorded as engine-only with a stated reason. Engine plus tests is no longer sufficient. P5.11 makes this mechanical.
 
 ## Work packages
 
@@ -245,7 +258,27 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P4.6** | **done** | P1.8, P1.9 | Add feature-detected File System Access folder permission and bounded rotating `.floorplannito` backups with explicit failure/revocation UI. | Complete. `autoBackup.ts` utility provides feature detection, folder request, file writing with permission verification, and rotation (10 most recent `.floorplannito` files). Subscriber pattern for React integration. Workspace bar UI with folder select/revoke button, error display, and last-backup timestamp. Save-flow integration triggers auto-backup after each successful IndexedDB save. 3 focused tests. 740/740 unit tests, 5/5 e2e. No schema version bump, no new dependencies, no Dexie/archive change. |
 | **P4.7** | **done** | P1.11, P1.12, P2.1 | Add a UI localization framework and locale-aware number/unit formatting while keeping persisted identifiers and interchange locale-neutral. | Complete. `src/i18n/locales.ts` with static locale data for 6 locales (en/fr/de/es/ja/zh), formatNumber using Intl.NumberFormat, and localized unit labels. `LocaleProvider.tsx` React context with useLocale hook. Locale stored in AppSettings.localProfile.locale (Zod default 'en', backward-compatible). 8 focused i18n tests. No new dependencies (Intl is native browser API), CSP-safe (no dynamic imports). Persisted identifiers and interchange format remain locale-neutral. |
 | **P4.8** | **done** | Stable deployment/update model, P1.8, P4.6 | Evaluate an installable PWA against the current no-service-worker stance; adopt only with same-origin versioned caching, explicit update behavior, and no project-data network path. | Complete. PWA adopted with `public/manifest.json` (SVG icon, standalone display), `public/sw.js` (versioned same-origin cache with activation cleanup, cache-first for `/assets/*`, network-first for HTML, no project data in cache), `src/pwa/registerSw.ts` (feature-detected registration with `update-available` notification), `src/ui/SwUpdateBanner.tsx` (React component for update banner with reload action), and CSP-compatible `nginx.conf` (no-cache for `sw.js`). Decision record (D-024) documents tradeoffs. 7 focused tests. No new npm dependencies, no schema/Dexie/archive version change, no schema version bump. |
-| **P14** | **in-progress** | W12 completion | Capability audit and honest UI — inventory visible features, apply visibility rules, hide/remove dead controls (P2.10 annotation tools, walk mode, WebXR, incomplete editors), update ROADMAP_PROGRESS.md statuses. | All P2.10 annotation tool buttons (leader, north-arrow, scale-bar, section-mark) removed from tool rail. Commands hidden from palette/menu. Walk mode and WebXR remain hidden (previously done). DXF export, glTF, raster PDF, and existing supported workflows kept visible. Statuses corrected per audit rules. |
+| **P14** | **done** | W12 completion | Capability audit and honest UI — inventory visible features, apply visibility rules, hide/remove dead controls (P2.10 annotation tools, walk mode, WebXR, incomplete editors), update ROADMAP_PROGRESS.md statuses. | Complete and committed as `252d2d8`. All P2.10 annotation tool buttons (leader, north-arrow, scale-bar, section-mark) removed from tool rail. Commands hidden from palette/menu. Walk mode and WebXR remain hidden (previously done). DXF export, glTF, raster PDF, and existing supported workflows kept visible. Statuses corrected per audit rules. Hidden controls stay hidden until the corresponding W13 package ships a real workflow. |
+
+### P5 — reachability (W13)
+
+Delivering the engine built in P0–P4. Product scope: `ROADMAP.md` §3. Evidence: `AUDIT_2026-07-25.md`.
+
+Constraints for every package below, in addition to the founding four: no new npm dependencies are anticipated; no schema version bump is expected (entity schemas already exist); each package unhides only its own controls; and **acceptance requires a user-reachable workflow plus a focused test that exercises it**, not engine coverage alone.
+
+| ID | Status | Dependencies | Deliverable / acceptance summary | Next action |
+| --- | --- | --- | --- | --- |
+| **P5.1** | **ready** | P14, P0.6, P0.9, P1.3 | Four reusable placement primitives — point+rotation, two-point line, polygon, parametric dialog+placement — each with preview rendering, snapping integration, numeric entry, `Escape` cancel, and a single undoable commit, matching the existing wall/rectangle-room tool contract. | Not started. **Hard prerequisite for P5.2–P5.5**; build the kernel before any entity tool. Reuse `drawingInput.ts` and the `snapV2` path rather than adding parallel input handling. |
+| **P5.2** | **blocked** | P5.1, P2.6, P2.7 | Column (rectangular/circular), beam, and railing tools via the point and two-point primitives, with inspector property editing for each. | Blocked on P5.1. Completes the P2.6/P2.7 acceptance; `addColumn`/`addBeam`/`addRailing` already exist with rendering and export. |
+| **P5.3** | **blocked** | P5.1, P2.7, P2.9, P4.1 | Slab (with thickness and shaft openings), zone overlay, roof footprint, and site pad tools via the polygon primitive. | Blocked on P5.1. **Note:** zones exist as a schema collection with no store method — this package adds `addZone`/`updateZone`/`deleteZone`. Others (`addSlab`, `addRoof`) already exist. |
+| **P5.4** | **blocked** | P5.1, P2.7, P4.4 | Parametric stair tool: type/rise/run dialog, placement, live riser–tread advisory using the existing 2R+T check, and headroom check against slab openings. | Blocked on P5.1 and P5.3 (headroom check needs reachable slabs). Completes P2.7. |
+| **P5.5** | **blocked** | P5.1, P2.6 | MEP symbol placement from the existing 34-item catalog subset, plus schematic wiring polylines with counts. | Blocked on P5.1. Completes P2.6; `addWiringPolyline` already exists. |
+| **P5.6** | **ready** | P3.3, P3.1, P5.1 recommended | Section-line tool and elevation-orientation picker, with the derived cut rendered as a live view that updates as the plan is edited, placeable on sheets via the existing viewport `viewType`. | Not started. Makes `sectionExport.ts` (556 lines) reachable; completes P3.3. The two-point primitive from P5.1 suits the section line but is not strictly required. |
+| **P5.7** | **ready** | P4.4, P3.6 | Run the 14 `compliance.ts` checks continuously and surface results as inline plan annotations rather than a static panel; promote P3.6 model-audit fixes from advisory descriptions to one-click applications with preview. | Not started. Advisory framing per `ROADMAP.md` §6 is mandatory and unchanged — continuous evaluation must not imply certification. Watch evaluation cost on large plans; debounce or run in the geometry worker if the P0.2 corpus regresses. |
+| **P5.8** | **ready** | P4.5, P3.5 | Snapshot timeline with restore/branch, red/green compare overlay, and design-option set switcher. | Not started. Makes `snapshots.ts` and `designOptions.ts` reachable; completes P3.5/P4.5. Must not imply collaborative or networked history. |
+| **P5.9** | **ready** | P4.2, P1.8 | Reach the IFC exporter from the export dialog alongside DXF/glTF, and add whole-workspace export. | Not started. `ifcExport.ts` is 686 lines with zero UI entry point. Completes P4.2 and the outstanding §1.6 item. |
+| **P5.10** | **ready** | P1.5, P1.9, P1.1 | Rule-based auto-furnish (accepted in P1.5, never built) and punch-list/photo pins (accepted in P1.7 scope, deferred during P1.9). | Not started. Pins require the schema change deferred during P1.9 — the only package in W13 likely to touch the schema. Auto-furnish stays purely rule-based; no ML, no network. |
+| **P5.11** | **ready** | None | A test asserting every `add*`/`update*` store method is either referenced from a component or listed in an explicit engine-only allowlist with a stated reason. | **Land first — this is the first package of W13.** Seed the allowlist with the twelve currently unreachable methods so the suite is green on landing; each later package deletes its own entry as it ships, and the allowlist shrinking to empty is W13's completion signal. Would have caught all twelve gaps at the commit that introduced them. |
 
 ## P0.1 detailed acceptance checklist
 
