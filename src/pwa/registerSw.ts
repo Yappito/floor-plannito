@@ -5,6 +5,9 @@
  * The SW itself handles versioned caching with activation cleanup; this
  * module only handles lifecycle registration and update forwarding.
  *
+ * The SW does NOT skipWaiting automatically; updates wait for user
+ * consent via applyUpdate(). On controllerchange the page reloads.
+ *
  * Returns an unsubscribe function for clean teardown.
  */
 
@@ -27,6 +30,11 @@ export function registerSw(onUpdate: SwUpdateCallback): () => void {
   }
 
   onUpdate({ kind: 'registering' });
+
+  // Reload when a new SW takes over (after user accepts update).
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    window.location.reload();
+  });
 
   navigator.serviceWorker
     .register('/sw.js', { scope: '/' })
@@ -69,12 +77,11 @@ export function registerSw(onUpdate: SwUpdateCallback): () => void {
   return () => {};
 }
 
-/** Enable the new SW and reload the page to show the latest version. */
+/** Tell the waiting SW to activate. The page reloads on controllerchange. */
 export function applyUpdate(): void {
   if (currentSwReg && currentSwReg.waiting) {
     currentSwReg.waiting.postMessage({ type: 'SKIP_WAITING' });
-    // The SW will skipWaiting and then reload can happen.
-    window.location.reload();
+    // Reload happens via the controllerchange listener above.
   }
 }
 

@@ -17,16 +17,16 @@ function sceneWithDoor(orientation: Orientation) {
   document.vertices.push(start, end);
   document.walls.push({ id: wallId, layerId, startVertexId: start.id, endVertexId: end.id, thickness: .2, height: 2.7 });
   document.openings.push({ id: doorId, layerId, wallId, kind: 'door', offset: 1, width: .9, sillHeight: 0, height: 2.1, ...orientation, subtype: 'hinged' as const });
-  const scene = new THREE.Scene();
-  addDocumentScene(scene, document, new Set([layerId]), []);
-  const mesh = scene.getObjectByName(`door:${doorId}`);
+  const modelRoot = new THREE.Group();
+  addDocumentScene(modelRoot, document, new Set([layerId]), []);
+  const mesh = modelRoot.getObjectByName(`door:${doorId}`);
   if (!(mesh instanceof THREE.Mesh)) throw new Error('Door mesh was not added to the scene');
   return mesh;
 }
 
-function floorMeshes(scene: THREE.Scene): { position: number[]; geometry: number[] }[] {
+function floorMeshes(parent: THREE.Object3D): { position: number[]; geometry: number[] }[] {
   const floors: { position: number[]; geometry: number[] }[] = [];
-  scene.traverse((object) => {
+  parent.traverse((object) => {
     const mesh = object as THREE.Mesh;
     if (mesh.isMesh && mesh.geometry instanceof THREE.ShapeGeometry) {
       floors.push({
@@ -89,14 +89,14 @@ describe('3D scene floor parity between addFloors and inline derivation', () => 
     }
 
     // Test: new split path — addDocumentScene (no floors) then addFloors with pre-derived rooms.
-    const testScene = new THREE.Scene();
-    addDocumentScene(testScene, document, layerIds, []);
+    const testGroup = new THREE.Group();
+    addDocumentScene(testGroup, document, layerIds, []);
     const roomsByLayer = new Map<string, ReturnType<typeof deriveClosedRooms>>();
     for (const layerId of layerIds) roomsByLayer.set(layerId, deriveClosedRooms(document, layerId));
-    addFloors(testScene, document, layerIds, roomsByLayer);
+    addFloors(testGroup, document, layerIds, roomsByLayer);
 
     const referenceFloors = floorMeshes(referenceScene);
-    const testFloors = floorMeshes(testScene);
+    const testFloors = floorMeshes(testGroup);
 
     expect(testFloors).toHaveLength(referenceFloors.length);
     for (let index = 0; index < referenceFloors.length; index += 1) {
@@ -108,8 +108,8 @@ describe('3D scene floor parity between addFloors and inline derivation', () => 
   it('addDocumentScene no longer adds floor meshes', () => {
     const document = rectangleWithRooms();
     const layerIds = new Set(document.layers.map((layer) => layer.id));
-    const scene = new THREE.Scene();
-    addDocumentScene(scene, document, layerIds, []);
-    expect(floorMeshes(scene)).toHaveLength(0);
+    const parent = new THREE.Group();
+    addDocumentScene(parent, document, layerIds, []);
+    expect(floorMeshes(parent)).toHaveLength(0);
   });
 });

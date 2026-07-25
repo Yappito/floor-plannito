@@ -425,6 +425,138 @@ describe('topologyEditing — cleanupJoin', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Package 8 — Wall type/phase preservation, join rejection, hinge/swing
+// ---------------------------------------------------------------------------
+
+describe('Package 8 — topologyEditing wall type and phase', () => {
+  describe('splitWallAt preserves typeId and phase', () => {
+    it.each([
+      { typeId: undefined, phase: undefined },
+      { typeId: '00000000-0000-4000-8000-000000000001', phase: undefined },
+      { typeId: undefined, phase: 'demolition' as const },
+      { typeId: '00000000-0000-4000-8000-000000000001', phase: 'new' as const },
+    ])('typeId=%j phase=%j', ({ typeId, phase }) => {
+      const document = makeDocument((doc, layerId) => {
+        const v0 = addVertex(doc, layerId, 0, 0);
+        const v1 = addVertex(doc, layerId, 4, 0);
+        doc.walls.push({ id: 'wall-0', layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7, typeId, phase });
+      });
+      const mutations = splitWallAt(document, 'wall-0', { x: 2, y: 0 });
+      for (const w of mutations.addWalls) {
+        expect(w.typeId).toBe(typeId);
+        expect(w.phase).toBe(phase);
+      }
+    });
+  });
+
+  describe('splitCurvedWallAt preserves typeId and phase', () => {
+    it.each([
+      { typeId: undefined, phase: undefined },
+      { typeId: '00000000-0000-4000-8000-000000000001', phase: 'existing' as const },
+    ])('typeId=%j phase=%j', ({ typeId, phase }) => {
+      const document = makeDocument((doc, layerId) => {
+        // Symmetric arc: start=(0,0), end=(2,0), center=(1,1) gives r1=r2=√2
+        const v0 = addVertex(doc, layerId, 0, 0);
+        const v1 = addVertex(doc, layerId, 2, 0);
+        doc.walls.push({ id: 'wall-0', layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7, curve: { centerX: 1, centerY: 1, sweep: 1 }, typeId, phase });
+      });
+      // Split at point (1, 0.5) which projects to angle -π/2, t=0.5 along the arc
+      const mutations = splitWallAt(document, 'wall-0', { x: 1, y: 0.5 });
+      for (const w of mutations.addWalls) {
+        expect(w.typeId).toBe(typeId);
+        expect(w.phase).toBe(phase);
+      }
+    });
+  });
+
+  describe('mergeCollinearWalls rejects incompatible type and phase', () => {
+    it('rejects different typeIds', () => {
+      const document = makeDocument((doc, layerId) => {
+        const v0 = addVertex(doc, layerId, 0, 0);
+        const v1 = addVertex(doc, layerId, 4, 0);
+        const v2 = addVertex(doc, layerId, 10, 0);
+        doc.walls.push({ id: 'wall-0', layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7, typeId: '00000000-0000-4000-8000-000000000001' });
+        doc.walls.push({ id: 'wall-1', layerId, startVertexId: v1.id, endVertexId: v2.id, thickness: 0.2, height: 2.7, typeId: '00000000-0000-4000-8000-000000000002' });
+      });
+      expect(() => mergeCollinearWalls(document, 'wall-0', 'wall-1')).toThrow('different wall types');
+    });
+
+    it('rejects different phases', () => {
+      const document = makeDocument((doc, layerId) => {
+        const v0 = addVertex(doc, layerId, 0, 0);
+        const v1 = addVertex(doc, layerId, 4, 0);
+        const v2 = addVertex(doc, layerId, 10, 0);
+        doc.walls.push({ id: 'wall-0', layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7, phase: 'existing' });
+        doc.walls.push({ id: 'wall-1', layerId, startVertexId: v1.id, endVertexId: v2.id, thickness: 0.2, height: 2.7, phase: 'demolition' });
+      });
+      expect(() => mergeCollinearWalls(document, 'wall-0', 'wall-1')).toThrow('different phases');
+    });
+  });
+
+  describe('mergeCollinearWalls preserves typeId and phase', () => {
+    it.each([
+      { typeId: undefined, phase: undefined },
+      { typeId: '00000000-0000-4000-8000-000000000001', phase: 'existing' as const },
+      { typeId: undefined, phase: 'demolition' as const },
+    ])('typeId=%j phase=%j', ({ typeId, phase }) => {
+      const document = makeDocument((doc, layerId) => {
+        const v0 = addVertex(doc, layerId, 0, 0);
+        const v1 = addVertex(doc, layerId, 4, 0);
+        const v2 = addVertex(doc, layerId, 10, 0);
+        doc.walls.push({ id: 'wall-0', layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7, typeId, phase });
+        doc.walls.push({ id: 'wall-1', layerId, startVertexId: v1.id, endVertexId: v2.id, thickness: 0.2, height: 2.7, typeId, phase });
+      });
+      const mutations = mergeCollinearWalls(document, 'wall-0', 'wall-1');
+      expect(mutations.addWalls[0].typeId).toBe(typeId);
+      expect(mutations.addWalls[0].phase).toBe(phase);
+    });
+  });
+
+  describe('door hingeSide reversal on merge', () => {
+    it('flips hingeSide when wall direction reverses in merge', () => {
+      const document = makeDocument((doc, layerId) => {
+        const v0 = addVertex(doc, layerId, 0, 0);
+        const v1 = addVertex(doc, layerId, 4, 0);
+        const v2 = addVertex(doc, layerId, 10, 0);
+        // wall-0: outer1=v0, shared=v1, direction v0→v1 (same as merged wall v0→v2)
+        doc.walls.push({ id: 'wall-0', layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7 });
+        // wall-1: outer2=v2, shared=v1, direction v2→v1 (reversed from merged direction v0→v2)
+        doc.walls.push({ id: 'wall-1', layerId, startVertexId: v2.id, endVertexId: v1.id, thickness: 0.2, height: 2.7 });
+        addOpening(doc, 'door-1', 'wall-0', 1, 0.9);
+        addOpening(doc, 'door-2', 'wall-1', 1, 0.9);
+      });
+      const mutations = mergeCollinearWalls(document, 'wall-0', 'wall-1');
+      void mutations.addWalls[0].id;
+
+      // wall-0 direction same as merged → hinge stays 'start'
+      const door1 = mutations.updateOpenings.find((u) => u.id === 'door-1');
+      expect(door1!.hingeSide).toBeUndefined();
+
+      // wall-1 direction reversed → hinge flips 'start' → 'end'
+      const door2 = mutations.updateOpenings.find((u) => u.id === 'door-2');
+      expect(door2!.hingeSide).toBe('end');
+    });
+  });
+
+  describe('moveWholeWall translates arc center', () => {
+    it('translates curve center by delta', () => {
+      const document = makeDocument((doc, layerId) => {
+        const v0 = addVertex(doc, layerId, 0, 0);
+        const v1 = addVertex(doc, layerId, 2, 0);
+        doc.walls.push({ id: 'wall-arc', layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7, curve: { centerX: 0, centerY: 1, sweep: 1 } });
+      });
+      const mutations = moveWholeWall(document, 'wall-arc', { x: 3, y: 5 });
+      // moveWholeWall replaces the wall (remove+add) when curved
+      expect(mutations.removeWallIds).toContain('wall-arc');
+      const movedWall = mutations.addWalls.find((w) => w.curve);
+      expect(movedWall).toBeDefined();
+      expect(movedWall!.curve!.centerX).toBe(3);
+      expect(movedWall!.curve!.centerY).toBe(6);
+    });
+  });
+});
+
 describe('topologyEditing — integration via store', () => {
   it('split wall is undoable via store', () => {
     const document = makeDocument((doc, layerId) => {

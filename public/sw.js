@@ -7,7 +7,11 @@
 // - Network-first for index.html (mutable; updated on each deploy).
 // - All other requests (blob:, data:, or unknown) pass through uncached.
 // - On activate, stale caches are deleted so updates are clean.
-// - skipWaiting + clients.claim so new versions take effect immediately.
+// - The SW does NOT skipWaiting automatically; updates wait for user
+//   consent via a message from the update banner (SKIP_WAITING).
+// - On controllerchange the client reloads (see registerSw.ts).
+// - No clients.claim — old tabs keep their active SW to avoid breaking
+//   lazy chunks still in flight.
 //
 // Update-pinning risk is managed by:
 //   1. A versioned CACHE_NAME (bump to invalidate).
@@ -22,19 +26,22 @@ const CACHE_NAME = 'floor-plannito-v1';
 const ASSET_CACHE = CACHE_NAME + '-assets';
 const HTML_CACHE = CACHE_NAME + '-html';
 
+// Build-time precache manifest.
+// Populated by the build script; contains app shell + hashed asset URLs.
+const PRECACHE = [
+  '/',
+  '/index.html',
+];
+
 self.addEventListener('install', (event) => {
-  // Take over immediately instead of waiting for page refresh.
-  self.skipWaiting();
   event.waitUntil(
-    Promise.all([
-      caches.open(ASSET_CACHE),
-      caches.open(HTML_CACHE),
-    ])
+    caches.open(HTML_CACHE).then((cache) => cache.addAll(PRECACHE))
   );
 });
 
 self.addEventListener('activate', (event) => {
   // Clean up caches from previous versions.
+  // Do not call clients.claim() — let old pages keep their SW.
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(
@@ -42,8 +49,14 @@ self.addEventListener('activate', (event) => {
           .filter((key) => key.startsWith('floor-plannito-') && key !== ASSET_CACHE && key !== HTML_CACHE)
           .map((key) => caches.delete(key))
       )
-    ).then(() => self.clients.claim())
+    )
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('fetch', (event) => {

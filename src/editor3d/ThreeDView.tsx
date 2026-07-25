@@ -4,7 +4,6 @@ import type { StoreApi } from 'zustand';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { XRButton } from 'three/addons/webxr/XRButton.js';
 import type { DoorSubtype, PlanItem, ProjectDocument } from '../domain/model';
 import { indexProjectDocument } from '../domain/documentIndexes';
 import { doorLocalGeometry } from '../geometry/doors';
@@ -16,6 +15,7 @@ import type { DocumentState } from '../state/documentStore';
 import { useWorkspaceStore } from '../state/workspaceStore';
 import { CommandButton, useCommandRegistrations } from '../commands/CommandProvider';
 import { downloadBlob } from '../exports/download';
+
 
 
 interface ThreeDViewProps { store: StoreApi<DocumentState> }
@@ -75,7 +75,7 @@ function furnitureObject(item: PlanItem, document: ProjectDocument, selected: bo
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- Exported for scene-only tests without WebGL.
-export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, layerIds: Set<string>, selectedIds: readonly string[]): Map<string, THREE.Group> {
+export function addDocumentScene(parent: THREE.Group, document: ProjectDocument, layerIds: Set<string>, selectedIds: readonly string[]): Map<string, THREE.Group> {
   const wallGroups = new Map<string, THREE.Group>();
   const selected = new Set(selectedIds);
   const indexes = indexProjectDocument(document);
@@ -84,9 +84,9 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
       const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId); if (!start || !end) continue;
       const openings = indexes.openingsByWallId.get(wall.id) ?? [];
       if (isCurvedWall(wall)) {
-        // For curved walls, tessellate into segments and place blocks along the arc.
+        // For curved walls, tessellate into segments; emit each with its own midpoint/tangent transform.
         const arcLen = signedArcLength(wall.curve!, start, end);
-        const group = new THREE.Group(); group.name = `wall:${wall.id}`;
+        const wallGroup = new THREE.Group(); wallGroup.name = `wall:${wall.id}`;
         const segments = 16;
         const arcSegLen = arcLen / segments;
         let segOffset = 0;
@@ -96,6 +96,11 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
           const p0 = pointAtArcT(wall.curve!, start, end, t0);
           const p1 = pointAtArcT(wall.curve!, start, end, t1);
           const segLength = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+          // Midpoint and tangent for this segment's transform.
+          const tMid = (t0 + t1) / 2;
+          const pMid = pointAtArcT(wall.curve!, start, end, tMid);
+          const tangent = arcTangentAtT(wall.curve!, start, end, tMid);
+          const segAngle = Math.atan2(tangent.y, tangent.x);
           // Build solid blocks for this segment, using the arc segment offset.
           const segOpenings = openings.filter((o) => {
             const oEnd = o.offset + o.width;
@@ -105,21 +110,23 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
             offset: Math.max(0, o.offset - segOffset),
             width: Math.min(o.width, arcSegLen - Math.max(0, o.offset - segOffset)),
           }));
-          if (segOpenings.length > 0 || segIdx === 0 || segIdx === segments - 1) {
-            // Only add visible blocks if there are openings or it's an endpoint segment.
-            for (const block of deriveWallSolidBlocks(wall, segLength, segOpenings)) {
-              addBox(group, [block.width, block.height, block.depth], [block.x - segLength / 2 + block.width / 2, block.z + block.height / 2, 0], '#d9d2c5', selected.has(wall.id));
-            }
+          const segGroup = new THREE.Group();
+          for (const block of deriveWallSolidBlocks(wall, segLength, segOpenings)) {
+            addBox(segGroup, [block.width, block.height, block.depth], [block.x - segLength / 2 + block.width / 2, block.z + block.height / 2, 0], '#d9d2c5', selected.has(wall.id));
           }
           // Add window glass (uses the original opening data, not the offset version).
           for (const opening of openings) {
             if (opening.kind === 'window') {
               const oMid = opening.offset + opening.width / 2;
               if (oMid >= segOffset && oMid < segOffset + arcSegLen) {
-                addBox(group, [opening.width * .94, opening.height * .94, .025], [oMid - segOffset - segLength / 2 + opening.width / 2, opening.sillHeight + opening.height / 2, 0], '#9bc8cf', selected.has(opening.id));
+                addBox(segGroup, [opening.width * .94, opening.height * .94, .025], [oMid - segOffset - segLength / 2 + opening.width / 2, opening.sillHeight + opening.height / 2, 0], '#9bc8cf', selected.has(opening.id));
               }
             }
           }
+          // Position at segment midpoint with tangent rotation.
+          segGroup.position.set(pMid.x, layer.elevation, -pMid.y);
+          segGroup.rotation.y = segAngle;
+          wallGroup.add(segGroup);
           segOffset += arcSegLen;
         }
         // Add door geometry (uses wall-local coordinates, positioned at the door offset).
@@ -145,15 +152,13 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
               }
               doorGroup.position.set(doorPos.x, layer.elevation, -doorPos.y);
               doorGroup.rotation.y = Math.atan2(doorTangent.y, doorTangent.x);
-              scene.add(doorGroup);
+              parent.add(doorGroup);
             }
             // sliding/pocket/folding/cased: no 3D leaf representation in P1.6.
           }
         }
-        group.position.set(start.x, layer.elevation, -start.y);
-        group.rotation.y = Math.atan2(end.y - start.y, end.x - start.x);
-        scene.add(group);
-        wallGroups.set(wall.id, group);
+        parent.add(wallGroup);
+        wallGroups.set(wall.id, wallGroup);
       } else {
         const length = Math.hypot(end.x - start.x, end.y - start.y); const group = new THREE.Group(); group.name = `wall:${wall.id}`;
         for (const block of deriveWallSolidBlocks(wall, length, openings)) addBox(group, [block.width, block.height, block.depth], [block.x + block.width / 2, block.z + block.height / 2, 0], '#d9d2c5', selected.has(wall.id));
@@ -177,10 +182,10 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
             // sliding/pocket/folding/cased: no 3D leaf representation in P1.6.
           }
         }
-        group.position.set(start.x, layer.elevation, -start.y); group.rotation.y = Math.atan2(end.y - start.y, end.x - start.x); scene.add(group); wallGroups.set(wall.id, group);
+        group.position.set(start.x, layer.elevation, -start.y); group.rotation.y = Math.atan2(end.y - start.y, end.x - start.x); parent.add(group); wallGroups.set(wall.id, group);
       }
     }
-    document.items.filter((item) => item.layerId === layer.id).forEach((item) => scene.add(furnitureObject(item, document, selected.has(item.id))));
+    document.items.filter((item) => item.layerId === layer.id).forEach((item) => parent.add(furnitureObject(item, document, selected.has(item.id))));
     // Columns
     for (const column of document.columns.filter((c) => c.layerId === layer.id)) {
       const material = new THREE.MeshStandardMaterial({
@@ -198,7 +203,7 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
       }
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-      scene.add(mesh);
+      parent.add(mesh);
     }
     // Beams
     for (const beam of document.beams.filter((b) => b.layerId === layer.id)) {
@@ -216,7 +221,7 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
       mesh.rotation.y = -angle;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-      scene.add(mesh);
+      parent.add(mesh);
     }
     // Slabs
     for (const slab of document.slabs.filter((s) => s.layerId === layer.id)) {
@@ -236,7 +241,7 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(0, layer.elevation + slab.elevation, 0);
       mesh.rotation.x = 0;
-      scene.add(mesh);
+      parent.add(mesh);
     }
     // Roofs
     for (const roof of document.roofs.filter((r) => r.layerId === layer.id)) {
@@ -255,7 +260,7 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
         const geo = new THREE.ExtrudeGeometry(shape, { depth: roof.thickness, bevelEnabled: false });
         const mesh = new THREE.Mesh(geo, material);
         mesh.position.set(0, baseZ, 0);
-        scene.add(mesh);
+        parent.add(mesh);
       } else {
         // Pitched roof: compute ridge line and build faces
         const n = roof.vertices.length;
@@ -297,7 +302,7 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
         geo.setAttribute('position', new THREE.Float32BufferAttribute(verts3D, 3));
         geo.computeVertexNormals();
         const mesh = new THREE.Mesh(geo, material);
-        scene.add(mesh);
+        parent.add(mesh);
       }
     }
     // Stairs (simplified box representation)
@@ -318,7 +323,7 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
         -(stair.startY + stair.endY) / 2
       );
       mesh.rotation.y = -angle;
-      scene.add(mesh);
+      parent.add(mesh);
     }
   }
   return wallGroups;
@@ -330,13 +335,13 @@ export function addDocumentScene(scene: THREE.Scene, document: ProjectDocument, 
  * to the scene so the main thread is not blocked by room derivation.
  */
 // eslint-disable-next-line react-refresh/only-export-components -- Exported for scene-only tests without WebGL.
-export function addFloors(scene: THREE.Scene, document: ProjectDocument, layerIds: Set<string>, roomsByLayer: Map<string, DerivedRoom[]>): THREE.Mesh[] {
+export function addFloors(parent: THREE.Group, document: ProjectDocument, layerIds: Set<string>, roomsByLayer: Map<string, DerivedRoom[]>): THREE.Mesh[] {
   const floors: THREE.Mesh[] = [];
   for (const layer of document.layers.filter((entry) => layerIds.has(entry.id))) {
     const rooms = roomsByLayer.get(layer.id) ?? [];
     for (const room of rooms) {
       const shape = new THREE.Shape(); room.points.forEach((point, index) => index ? shape.lineTo(point.x, point.y) : shape.moveTo(point.x, point.y)); shape.closePath();
-      const floor = new THREE.Mesh(new THREE.ShapeGeometry(shape), material('#d8d0bf')); floor.rotation.x = -Math.PI / 2; floor.position.y = layer.elevation + .008; floor.receiveShadow = true; floor.userData.roomId = room.roomId ?? null; scene.add(floor); floors.push(floor);
+      const floor = new THREE.Mesh(new THREE.ShapeGeometry(shape), material('#d8d0bf')); floor.rotation.x = -Math.PI / 2; floor.position.y = layer.elevation + .008; floor.receiveShadow = true; floor.userData.roomId = room.roomId ?? null; parent.add(floor); floors.push(floor);
     }
   }
   return floors;
@@ -366,13 +371,6 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
   const [measure3dPoints, setMeasure3dPoints] = useState<THREE.Vector3[]>([]);
   const [sunAzimuth, setSunAzimuth] = useState(135); // degrees (0 = north)
   const [sunElevation, setSunElevation] = useState(45); // degrees above horizon
-  const [walkMode, setWalkMode] = useState(false);
-  const [xrSupported, setXrSupported] = useState(false);
-  useEffect(() => {
-    if (typeof navigator !== 'undefined' && navigator.xr) {
-      navigator.xr.isSessionSupported('immersive-vr').then((supported) => setXrSupported(supported));
-    }
-  }, []);
   const resetCameraRef = useRef<(() => void) | null>(null);
   const presetCameraRef = useRef<((preset: 'top' | 'front' | 'isometric') => void) | null>(null);
   const screenshotRef = useRef<(() => void) | null>(null);
@@ -383,7 +381,7 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const measureLabelsRef = useRef<THREE.Sprite[]>([]);
   const workerClientRef = useRef<GeometryWorkerClient | null>(null);
-  const walkKeysRef = useRef<Set<string>>(new Set());
+  const modelRootRef = useRef<THREE.Group | null>(null);
 
   const takeScreenshot = useCallback(() => {
     const renderer = rendererRef.current;
@@ -400,11 +398,11 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
   }, []);
 
   const handleExportGltf = useCallback(async () => {
-    const scene = sceneRef.current;
-    if (!scene) return;
+    const modelRoot = modelRootRef.current;
+    if (!modelRoot) return;
     try {
       const exporter = new GLTFExporter();
-      const glb = await exporter.parseAsync(scene, { binary: true });
+      const glb = await exporter.parseAsync(modelRoot, { binary: true });
       const blob = new Blob([glb as ArrayBuffer], { type: 'model/gltf-binary' });
       downloadBlob(blob, `floor-plan-3d-${Date.now()}.glb`);
     } catch (err) {
@@ -427,20 +425,6 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
       camera.position.set(target.x + d, target.y + d, target.z + d);
     }
     controls.update();
-  }, []);
-
-  const enterXR = useCallback(async () => {
-    const renderer = rendererRef.current;
-    if (!renderer || !renderer.xr.enabled) return;
-    try {
-      const session = await navigator.xr?.requestSession('immersive-vr');
-      if (session) {
-        renderer.xr.setSession(session);
-        // Disable OrbitControls during XR
-        const controls = controlsRef.current;
-        if (controls) controls.enabled = false;
-      }
-    } catch { /* WebXR session request declined */ }
   }, []);
 
   const clearMeasure3d = useCallback(() => {
@@ -480,7 +464,6 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
     try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false }); }
     catch { setError('3D preview is unavailable because WebGL could not start. Your plan is safe—return to 2D to continue editing.'); return; }
     setError(null); renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); renderer.shadowMap.enabled = true; renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.setClearColor('#e9ece7');
-    try { renderer.xr.enabled = true; } catch { /* WebXR not available */ }
     mount.append(renderer.domElement);
     rendererRef.current = renderer;
     const scene = new THREE.Scene(); scene.fog = new THREE.Fog('#e9ece7', 24, 70);
@@ -496,18 +479,24 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
     directionalLightRef.current = sun;
     scene.add(sun);
     const grid = new THREE.GridHelper(60, 60, '#9eaaa3', '#cbd1cc'); grid.position.y = -.01; scene.add(grid);
+    // Model root — permanent geometry lives here, separate from scene helpers.
+    const modelRoot = new THREE.Group(); modelRoot.name = 'modelRoot'; scene.add(modelRoot);
+    modelRootRef.current = modelRoot;
     const camera = new THREE.PerspectiveCamera(42, 1, .05, 150); cameraRef.current = camera;
     const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = false; controls.maxPolarAngle = Math.PI * .49; controls.minDistance = 2; controls.maxDistance = 80; controlsRef.current = controls;
     // Apply clip height to wall blocks.
     const layerIds = new Set(document.layers.filter((layer) => layer.visible && (levelMode === 'all' || layer.id === activeLayerId)).map((layer) => layer.id));
-    const wallGroups = addDocumentScene(scene, document, layerIds, selectedIds);
-    // Apply clip height to all wall groups.
+    const wallGroups = addDocumentScene(modelRoot, document, layerIds, selectedIds);
+    // Apply clip height to all wall groups (using traverse for nested segment groups).
     if (clipHeight < 10) {
+      const worldPos = new THREE.Vector3();
       wallGroups.forEach((group) => {
-        group.children.forEach((child) => {
+        group.updateWorldMatrix(true, true);
+        group.traverse((child) => {
           if (child instanceof THREE.Mesh && child.geometry instanceof THREE.BoxGeometry) {
             const params = child.geometry.parameters;
-            if (params.height !== undefined && child.position.y + params.height / 2 > clipHeight + 0.1) {
+            child.getWorldPosition(worldPos);
+            if (params.height !== undefined && worldPos.y + params.height / 2 > clipHeight + 0.1) {
               child.visible = false;
             }
           }
@@ -543,7 +532,7 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
     // then add floors and apply the initial cutaway. Stale results are dropped by the worker client.
     client.setDocument(document, [...layerIds]).then((roomsByLayer) => {
       if (cancelled) return;
-      for (const floor of addFloors(scene, document, layerIds, roomsByLayer)) {
+      for (const floor of addFloors(modelRoot, document, layerIds, roomsByLayer)) {
         floors.push(floor);
       }
       updateCutaway();
@@ -606,11 +595,13 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
       for (const floor of floors) { floor.geometry.dispose(); (floor.material as THREE.Material).dispose(); scene.remove(floor); }
       for (const label of measureLabels) { scene.remove(label); label.material.map?.dispose(); label.material.dispose(); }
       renderer.domElement.removeEventListener('click', measureClick);
+      scene.remove(modelRoot);
       disposeScene(scene);
       renderer.dispose();
       renderer.domElement.remove();
       rendererRef.current = null;
       sceneRef.current = null;
+      modelRootRef.current = null;
       cameraRef.current = null;
       controlsRef.current = null;
       directionalLightRef.current = null;
@@ -637,57 +628,7 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
     }
   }, [sunAzimuth, sunElevation]);
 
-  // Walk mode keyboard handler
-  useEffect(() => {
-    if (!walkMode) { walkKeysRef.current.clear(); return; }
-    const keys = walkKeysRef.current;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      keys.add(event.key.toLowerCase());
-      if (['w', 'a', 's', 'd', ' '].includes(event.key.toLowerCase())) event.preventDefault();
-    };
-    const handleKeyUp = (event: KeyboardEvent) => {
-      keys.delete(event.key.toLowerCase());
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
-
-    const speed = 0.08;
-    let animFrame = 0;
-    const tick = () => {
-      animFrame = requestAnimationFrame(tick);
-      const controls = controlsRef.current;
-      const camera = cameraRef.current;
-      const scene = sceneRef.current;
-      const renderer = rendererRef.current;
-      if (!controls || !camera || !scene || !renderer) return;
-      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-      forward.y = 0; forward.normalize();
-      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
-      right.y = 0; right.normalize();
-      let moved = false;
-      if (keys.has('w') || keys.has('arrowup')) { controls.target.add(forward.clone().multiplyScalar(speed)); moved = true; }
-      if (keys.has('s') || keys.has('arrowdown')) { controls.target.add(forward.clone().multiplyScalar(-speed)); moved = true; }
-      if (keys.has('a') || keys.has('arrowleft')) { controls.target.add(right.clone().multiplyScalar(-speed)); moved = true; }
-      if (keys.has('d') || keys.has('arrowright')) { controls.target.add(right.clone().multiplyScalar(speed)); moved = true; }
-      // Move camera to match target
-      if (moved) {
-        const offset = camera.position.clone().sub(controls.target);
-        const dist = offset.length();
-        // Keep camera looking at target from same distance
-        camera.position.copy(controls.target).add(forward.clone().multiplyScalar(dist));
-        camera.position.y += 1.6; // eye height
-        controls.update();
-        renderer.render(scene, camera);
-      }
-    };
-    animFrame = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(animFrame);
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
-      keys.clear();
-    };
-  }, [walkMode]);
+  // Walk mode removed per Package 11.
 
   return <section className="three-view" aria-label="Interactive 3D floor plan preview">
     <div className="three-toolbar" aria-label="3D view controls">
@@ -718,10 +659,7 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
       <label className="sun-label">
         ↑ {sunElevation}°<input type="range" min="5" max="80" step="5" value={sunElevation} onChange={(e) => setSunElevation(Number(e.target.value))} aria-label="Sun elevation" title="Sun elevation (angle above horizon)" />
       </label>
-      <button type="button" className={`toolbar-button ${walkMode ? 'is-active' : ''}`} onClick={() => setWalkMode((v) => !v)} aria-label="Toggle first-person walk mode" title={walkMode ? 'Exit walk mode (WASD to move)' : 'Walk mode — WASD to move'}>
-        {walkMode ? '🚶 Exit walk' : '🚶 Walk'}
-      </button>
-      {xrSupported && <button type="button" className="toolbar-button" onClick={enterXR} aria-label="Enter VR walkthrough (experimental)">🥽 VR</button>}
+      {/* Walk mode and WebXR hidden — backlog until collision/XR rendering are fully implemented and tested */}
       <button type="button" className={`toolbar-button ${measure3dActive ? 'is-active' : ''}`} onClick={() => { setMeasure3dActive((v) => !v); if (measure3dActive) clearMeasure3d(); }} aria-label="Toggle 3D measure">
         {measure3dActive ? '⏹ Stop measure' : '📏 Measure'}
       </button>

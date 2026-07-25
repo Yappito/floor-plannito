@@ -169,17 +169,16 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     transform: { x, y, rotation, elevation: 0 },
     width: w, depth: d, height: h,
     locked: false, color: null, materialTag: null,
-    ceilingHeight: null,
   });
   const items = [
     item('bed-double', 'bed', 6, 4.5, 0, 2.0, 1.6, 0.5),
-    item('sofa-3seat', 'sofa', 1.5, 4.5, 0, 2.4, 0.9, 0.8),
-    item('table-rect', 'table', 4, 3, 0, 1.2, 0.8, 0.75),
-    item('chair-desk', 'chair', 4, 2.5, 0, 0.45, 0.45, 0.45),
-    item('tv-50', 'electronics', 6.5, 3, 0, 1.2, 0.05, 0.75),
-    item('counter', 'kitchen', 1.2, 2.8, 0, 2.0, 0.6, 0.9),
-    item('plant-ficus', 'plant', 7.5, 0.8, 0, 0.4, 0.4, 0.6),
-    item('rug-oval', 'storage', 3.5, 4, 0, 1.5, 2.0, 0.02),
+    item('sofa-3-seat', 'sofa', 1.5, 4.5, 0, 2.4, 0.9, 0.8),
+    item('table-dining-4', 'table', 4, 3, 0, 1.2, 0.8, 0.75),
+    item('chair-office', 'chair', 4, 2.5, 0, 0.45, 0.45, 0.45),
+    item('electronics-tv-55', 'electronics', 6.5, 3, 0, 1.2, 0.05, 0.75),
+    item('counter-base', 'kitchen', 1.2, 2.8, 0, 2.0, 0.6, 0.9),
+    item('plant-floor', 'plant', 7.5, 0.8, 0, 0.4, 0.4, 0.6),
+    item('chest-drawers', 'storage', 3.5, 4, 0, 1.5, 2.0, 0.02),
   ];
 
   return {

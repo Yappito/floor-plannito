@@ -83,24 +83,55 @@ function snapMidpoint(
   return best;
 }
 
-/** Find the intersection point of two walls' infinite lines within tolerance. */
+/** Find the intersection point of two walls' infinite lines within tolerance.
+ *  When a spatial index is provided, only test pairs from overlapping cells
+ *  (bounded nearby pairs) instead of O(n²) all-pairs.
+ */
 function snapIntersection(
   point: Vec2,
   walls: readonly { id: string; start: Vec2; end: Vec2 }[],
   tolerance: number,
+  index?: import('../geometry/spatialIndex').SpatialIndex,
 ): { point: Vec2; distance: number; id1: string; id2: string } | null {
   let best: { point: Vec2; distance: number; id1: string; id2: string } | null = null;
-  for (let i = 0; i < walls.length; i++) {
-    for (let j = i + 1; j < walls.length; j++) {
-      const a1 = walls[i].start;
-      const a2 = walls[i].end;
-      const b1 = walls[j].start;
-      const b2 = walls[j].end;
-      const result = lineSegmentIntersection(a1, a2, b1, b2);
-      if (result && result.onA && result.onB) {
-        const dist = distance(point, result.point);
-        if (dist <= tolerance && (!best || dist < best.distance)) {
-          best = { point: result.point, distance: dist, id1: walls[i].id, id2: walls[j].id };
+  if (index) {
+    // Build candidate pairs from walls that overlap within the query radius.
+    const nearby = index.queryByBounds({
+      minX: point.x - tolerance * 10,
+      minY: point.y - tolerance * 10,
+      maxX: point.x + tolerance * 10,
+      maxY: point.y + tolerance * 10,
+    });
+    const nearbyIds = new Set(nearby.walls.map((w) => w.id));
+    const nearbyWalls = walls.filter((w) => nearbyIds.has(w.id));
+    for (let i = 0; i < nearbyWalls.length; i++) {
+      for (let j = i + 1; j < nearbyWalls.length; j++) {
+        const a1 = nearbyWalls[i].start;
+        const a2 = nearbyWalls[i].end;
+        const b1 = nearbyWalls[j].start;
+        const b2 = nearbyWalls[j].end;
+        const result = lineSegmentIntersection(a1, a2, b1, b2);
+        if (result && result.onA && result.onB) {
+          const dist = distance(point, result.point);
+          if (dist <= tolerance && (!best || dist < best.distance)) {
+            best = { point: result.point, distance: dist, id1: nearbyWalls[i].id, id2: nearbyWalls[j].id };
+          }
+        }
+      }
+    }
+  } else {
+    for (let i = 0; i < walls.length; i++) {
+      for (let j = i + 1; j < walls.length; j++) {
+        const a1 = walls[i].start;
+        const a2 = walls[i].end;
+        const b1 = walls[j].start;
+        const b2 = walls[j].end;
+        const result = lineSegmentIntersection(a1, a2, b1, b2);
+        if (result && result.onA && result.onB) {
+          const dist = distance(point, result.point);
+          if (dist <= tolerance && (!best || dist < best.distance)) {
+            best = { point: result.point, distance: dist, id1: walls[i].id, id2: walls[j].id };
+          }
         }
       }
     }
@@ -236,7 +267,7 @@ export function snapPoint(options: SnapOptions): SnapResult {
 
       // 3. Intersection snap (O(n²), only when spatial index is available for pruning)
       if (index) {
-        const intersection = snapIntersection(point, walls, tolerance);
+        const intersection = snapIntersection(point, walls, tolerance, index);
         if (intersection) {
           candidates.push({ result: { point: intersection.point, kind: 'intersection' }, priority: SNAP_PRIORITY.intersection - intersection.distance });
         }
@@ -267,8 +298,8 @@ export function snapPoint(options: SnapOptions): SnapResult {
     if (index) {
       const candidate = index.queryNearestWall(point, tolerance);
       if (candidate) {
-        const projected = closestPointOnSegment(point, candidate.start, candidate.end);
-        candidates.push({ result: { point: projected.point, kind: 'wall', targetId: candidate.id }, priority: SNAP_PRIORITY.wall - projected.distance });
+        // Use the projected point from the index (avoids recomputing closestPointOnSegment).
+        candidates.push({ result: { point: candidate.projectedPoint, kind: 'wall', targetId: candidate.id }, priority: SNAP_PRIORITY.wall - distance(point, candidate.projectedPoint) });
       }
     } else {
       let best: { id: string; point: Vec2; distance: number } | null = null;

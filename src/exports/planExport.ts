@@ -149,16 +149,39 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
     for (const column of document.columns.filter((entry) => entry.layerId === layer.id)) {
       if (column.shape === 'rectangular') {
         layerMarkup.push(`<rect class="column" x="${n(column.x - column.width / 2)}" y="${n(column.y - column.depth / 2)}" width="${n(column.width)}" height="${n(column.depth)}" transform="rotate(${n(column.rotation * 180 / Math.PI)} ${n(column.x)} ${n(column.y)})"/>`);
+        // Include rotated column corners in bounds
+        const cosR = Math.cos(column.rotation);
+        const sinR = Math.sin(column.rotation);
+        const hw = column.width / 2;
+        const hd = column.depth / 2;
+        for (const [cx, cy] of [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]]) {
+          points.push({ x: column.x + cx * cosR - cy * sinR, y: column.y + cx * sinR + cy * cosR });
+        }
       } else {
         layerMarkup.push(`<circle class="column" cx="${n(column.x)}" cy="${n(column.y)}" r="${n(column.radius)}"/>`);
+        // Include full circular extent in bounds
+        points.push({ x: column.x - column.radius, y: column.y - column.radius });
+        points.push({ x: column.x + column.radius, y: column.y + column.radius });
       }
-      points.push({ x: column.x, y: column.y });
     }
     /* Beams */
     for (const beam of document.beams.filter((entry) => entry.layerId === layer.id)) {
       layerMarkup.push(`<line class="beam" x1="${n(beam.startX)}" y1="${n(beam.startY)}" x2="${n(beam.endX)}" y2="${n(beam.endY)}" stroke-width="${n(beam.width)}"/>`);
       layerMarkup.push(`<line class="beam-overhead" x1="${n(beam.startX)}" y1="${n(beam.startY)}" x2="${n(beam.endX)}" y2="${n(beam.endY)}" stroke-width="${n(beam.width * 0.3)}" stroke-dasharray="0.1 0.1"/>`);
-      points.push({ x: beam.startX, y: beam.startY }, { x: beam.endX, y: beam.endY });
+      // Include beam width extents in bounds
+      const bDx = beam.endX - beam.startX;
+      const bDy = beam.endY - beam.startY;
+      const bLen = Math.hypot(bDx, bDy);
+      if (bLen > 1e-9) {
+        const bNx = -bDy / bLen * beam.width / 2;
+        const bNy = bDx / bLen * beam.width / 2;
+        points.push({ x: beam.startX - bNx, y: beam.startY - bNy });
+        points.push({ x: beam.startX + bNx, y: beam.startY + bNy });
+        points.push({ x: beam.endX - bNx, y: beam.endY - bNy });
+        points.push({ x: beam.endX + bNx, y: beam.endY + bNy });
+      } else {
+        points.push({ x: beam.startX, y: beam.startY }, { x: beam.endX, y: beam.endY });
+      }
     }
     /* Wiring polylines */
     for (const polyline of document.wiringPolylines.filter((entry) => entry.layerId === layer.id)) {
@@ -226,6 +249,12 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
       if (marker.kind === 'north-arrow') {
         const s = marker.size;
         layerMarkup.push(`<g class="marker north-arrow" transform="translate(${n(marker.position.x)} ${n(marker.position.y)}) rotate(${n(marker.rotation * 180 / Math.PI)})"><polygon points="0,${n(s)} ${n(s * 0.4)},${n(-s)} 0,${n(-s * 0.6)} ${n(-s * 0.4)},${n(-s)}" fill="#263d34"/><text x="0" y="${n(-s - 0.04)}" text-anchor="middle" font-size="0.12" fill="#263d34">N</text></g>`);
+        // North-arrow bounds: approximate square of side 2*s
+        const cosR = Math.cos(marker.rotation);
+        const sinR = Math.sin(marker.rotation);
+        for (const [lx, ly] of [[-s, -s], [s, -s], [s, s], [-s, s]]) {
+          points.push({ x: marker.position.x + lx * cosR - ly * sinR, y: marker.position.y + lx * sinR + ly * cosR });
+        }
       } else if (marker.kind === 'scale-bar') {
         const segLen = marker.length / marker.segments;
 
@@ -243,14 +272,30 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
         }
         barMarkup += `<text x="${n(marker.length / 2)}" y="${n(barY + 0.14)}" text-anchor="middle" font-size="0.12" fill="#263d34">${escapeXml(`${marker.length} m`)}</text>`;
         layerMarkup.push(`<g class="marker scale-bar" transform="translate(${n(marker.position.x)} ${n(marker.position.y)}) rotate(${n(marker.rotation * 180 / Math.PI)})">${barMarkup}</g>`);
+        // Scale-bar bounds: length × 0.2m height, rotated
+        const cosR = Math.cos(marker.rotation);
+        const sinR = Math.sin(marker.rotation);
+        for (const [lx, ly] of [[0, -0.1], [marker.length, -0.1], [marker.length, 0.1], [0, 0.1]]) {
+          points.push({ x: marker.position.x + lx * cosR - ly * sinR, y: marker.position.y + lx * sinR + ly * cosR });
+        }
       } else if (marker.kind === 'section-mark') {
         const label = marker.label ?? marker.sectionId;
         const s = 0.15;
         layerMarkup.push(`<g class="marker section-mark" transform="translate(${n(marker.position.x)} ${n(marker.position.y)}) rotate(${n(marker.rotation * 180 / Math.PI)})"><line x1="0" y1="${n(-s)}" x2="0" y2="${n(s)}" stroke="#263d34" stroke-width="0.03"/><line x1="0" y1="${n(-s)}" x2="${n(s * 0.6)}" y2="${n(-s)}" stroke="#263d34" stroke-width="0.02"/><line x1="0" y1="${n(s)}" x2="${n(s * 0.6)}" y2="${n(s)}" stroke="#263d34" stroke-width="0.02"/><text x="${n(s * 0.7)}" y="${n(-s + 0.05)}" font-size="0.12" fill="#263d34">${escapeXml(label)}</text><text x="${n(s * 0.7)}" y="${n(s + 0.05)}" font-size="0.1" fill="#263d34">A</text></g>`);
+        const cosR = Math.cos(marker.rotation);
+        const sinR = Math.sin(marker.rotation);
+        for (const [lx, ly] of [[-s, -s], [s * 0.8, -s], [s * 0.8, s], [-s, s]]) {
+          points.push({ x: marker.position.x + lx * cosR - ly * sinR, y: marker.position.y + lx * sinR + ly * cosR });
+        }
       } else if (marker.kind === 'elevation-marker') {
         const label = marker.label ?? `${n(marker.elevation)} m`;
         const s = 0.15;
         layerMarkup.push(`<g class="marker elevation-marker" transform="translate(${n(marker.position.x)} ${n(marker.position.y)}) rotate(${n(marker.rotation * 180 / Math.PI)})"><circle cx="0" cy="0" r="${n(s)}" fill="none" stroke="#263d34" stroke-width="0.02"/><line x1="0" y1="${n(-s)}" x2="0" y2="${n(s)}" stroke="#263d34" stroke-width="0.02"/><text x="${n(s + 0.04)}" y="0.04" font-size="0.12" fill="#263d34">${escapeXml(label)}</text></g>`);
+        const cosR = Math.cos(marker.rotation);
+        const sinR = Math.sin(marker.rotation);
+        for (const [lx, ly] of [[-s, -s], [s * 1.5, -s], [s * 1.5, s], [-s, s]]) {
+          points.push({ x: marker.position.x + lx * cosR - ly * sinR, y: marker.position.y + lx * sinR + ly * cosR });
+        }
       }
       points.push(marker.position);
     }

@@ -3,6 +3,12 @@ import { createDefaultProject } from '../domain/defaults';
 import { exportToIfc } from './ifcExport';
 import { createId } from '../domain/defaults';
 
+function dataLines(ifc: string): string {
+  // Return everything between DATA; and ENDSEC;
+  const m = ifc.match(/DATA;\n([\s\S]*?)\nENDSEC;/);
+  return m ? m[1] : '';
+}
+
 describe('exportToIfc', () => {
   it('produces valid IFC-SPF header', () => {
     const doc = createDefaultProject('Test Project');
@@ -18,7 +24,8 @@ describe('exportToIfc', () => {
   it('contains IFCPROJECT with the project name', () => {
     const doc = createDefaultProject('My Building');
     const result = exportToIfc(doc);
-    expect(result).toContain("IFCPROJECT('My Building'");
+    expect(result).toContain('IFCPROJECT(');
+    expect(result).toContain("'My Building'");
   });
 
   it('contains IFCSITE and IFCBUILDING', () => {
@@ -89,5 +96,78 @@ describe('exportToIfc', () => {
     const doc = createDefaultProject('Test');
     const result = exportToIfc(doc);
     expect(result.trim().endsWith('END-ISO-10303-21;')).toBe(true);
+  });
+
+  // ── Harden tests ──────────────────────────────────────────
+
+  it('has no duplicate entity IDs in DATA', () => {
+    const doc = createDefaultProject('DupCheck');
+    // Add a wall so we have more entities
+    const layerId = doc.layers[0].id;
+    const v1 = createId(); const v2 = createId();
+    doc.vertices.push({ id: v1, layerId, x: 0, y: 0 }, { id: v2, layerId, x: 5, y: 0 });
+    doc.walls.push({ id: createId(), layerId, startVertexId: v1, endVertexId: v2, thickness: 0.2, height: 2.7, phase: undefined, curve: undefined, typeId: undefined });
+
+    const result = exportToIfc(doc);
+    const data = dataLines(result);
+    // Every entity declaration starts with #N= on its own line
+    const ids = [...data.matchAll(/^#(\d+)=/gm)].map((m) => m[1]);
+    const uniqueIds = new Set(ids);
+    expect(uniqueIds.size).toBe(ids.length);
+  });
+
+  it('has no double-hash (##) in DATA declarations', () => {
+    const doc = createDefaultProject('DblHash');
+    const result = exportToIfc(doc);
+    const data = dataLines(result);
+    expect(data).not.toMatch(/##/);
+  });
+
+  it('declares length units as metres without millimetre prefix', () => {
+    const doc = createDefaultProject('UnitTest');
+    const result = exportToIfc(doc);
+    // Should have IFCSIUNIT with .METRE. but not .MILLI.
+    expect(result).toContain('IFCSIUNIT(*,.LENGTHUNIT.,.METRE.)');
+    expect(result).not.toContain('.MILLI.');
+  });
+
+  it('doubles apostrophes in string values', () => {
+    // Use the project name (always emitted) with an apostrophe
+    const doc = createDefaultProject("Room's End");
+    const result = exportToIfc(doc);
+    // The escaped apostrophe should appear as doubled: ''
+    expect(result).toContain("IFCPROJECT('Room''s End'");
+  });
+
+  it('rejects strings containing newline characters', () => {
+    // Use the project name (always emitted) containing a newline
+    const doc = createDefaultProject('Line1\nLine2');
+    expect(() => exportToIfc(doc)).toThrow('control character');
+  });
+
+  it('assigns each entity and relationship its own unique ID', () => {
+    const doc = createDefaultProject('UniqueIds');
+    const result = exportToIfc(doc);
+    const data = dataLines(result);
+    // Each declaration: #N=ENTITY(...)
+    const declarations = data.match(/^#\d+=/gm) || [];
+    expect(declarations.length).toBeGreaterThan(0);
+    const ids = declarations.map((d) => d.replace('#', '').replace('=', ''));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('does not emit unresolved forward references', () => {
+    const doc = createDefaultProject('RefCheck');
+    const result = exportToIfc(doc);
+    const data = dataLines(result);
+    // Collect all declared IDs (#N=)
+    const declared = new Set(
+      [...data.matchAll(/^#(\d+)=/gm)].map((m) => m[1]),
+    );
+    // Collect all references (#N) that are NOT declarations
+    const allRefs = [...data.matchAll(/(?<!=)#(\d+)(?!\d)/gm)].map((m) => m[1]);
+    for (const ref of allRefs) {
+      expect(declared.has(ref)).toBe(true);
+    }
   });
 });

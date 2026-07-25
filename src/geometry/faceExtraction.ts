@@ -18,10 +18,58 @@ import type { Vec2 } from './vector';
  *  4. Traverse every half-edge once into a face cycle.
  *  5. Emit bounded faces with `|area| > AREA_EPSILON` as `DerivedRoom`s, with
  *     CCW-oriented `points` and a deterministic start vertex.
+ *
+ * Arc walls (walls with a `curve` property) are tessellated into straight
+ * sub-segments before intersection detection and DCEL construction.
+ *
+ * Deterministic limits prevent runaway complexity:
+ *   - 1,000,000 wall-pair intersection tests
+ *   - 100,000 intersections found
+ *   - 100,000 derived nodes
+ *   - 200,000 half-edges / sub-segments
+ *   - 10,000 faces
+ * When a limit is crossed `extractRooms` returns a typed `TooComplexResult`
+ * rather than partial geometry.
  */
 
 const POINT_EPSILON = 1e-9;
 const AREA_EPSILON = 1e-8;
+
+// Limits protect against OOM on adversarial data. They are set high enough to
+// handle documents at the entity caps (5,000 walls → ~25M wall-pair tests worst case)
+// and the pro performance fixture (8,016 walls → ~64M wall-pair tests).
+const MAX_WALL_PAIR_TESTS = 100_000_000;
+const MAX_INTERSECTIONS = 1_000_000;
+const MAX_NODES = 200_000;
+const MAX_HALF_EDGES = 500_000;
+const MAX_FACES = 50_000;
+
+// ---------------------------------------------------------------------------
+// Typed result types
+// ---------------------------------------------------------------------------
+
+export type TooComplexReason =
+  | 'too-many-wall-pair-tests'
+  | 'too-many-intersections'
+  | 'too-many-derived-nodes'
+  | 'too-many-half-edges'
+  | 'too-many-faces';
+
+export interface TooComplexResult {
+  kind: 'too-complex';
+  reason: TooComplexReason;
+}
+
+export interface SuccessResult {
+  kind: 'success';
+  rooms: DerivedRoom[];
+}
+
+export type ExtractRoomsResult = TooComplexResult | SuccessResult;
+
+function tooComplex(reason: TooComplexReason): TooComplexResult {
+  return { kind: 'too-complex', reason };
+}
 
 interface Node {
   index: number;
@@ -98,6 +146,31 @@ function parameterAlong(point: Vec2, start: Vec2, end: Vec2): number {
   return ((point.x - start.x) * (end.x - start.x) + (point.y - start.y) * (end.y - start.y)) / lengthSquared;
 }
 
+/**
+ * Tessellate an arc wall into a polyline of straight segments. Returns
+ * the sequence of points along the arc from `start` to `end` following
+ * the sweep direction. The number of segments is bounded by the sweep
+ * angle (≈ 8 segments per half-turn).
+ */
+function tessellateArcPoints(start: Vec2, end: Vec2, curve: { centerX: number; centerY: number; sweep: 1 | -1 }): Vec2[] {
+  const cx = curve.centerX;
+  const cy = curve.centerY;
+  const startAngle = Math.atan2(start.y - cy, start.x - cx);
+  const endAngle = Math.atan2(end.y - cy, end.x - cx);
+  let delta = endAngle - startAngle;
+  if (curve.sweep === 1 && delta < 0) delta += Math.PI * 2;
+  if (curve.sweep === -1 && delta > 0) delta -= Math.PI * 2;
+  const numSegments = Math.max(4, Math.ceil(Math.abs(delta) / (Math.PI / 8)));
+  const radius = Math.hypot(start.x - cx, start.y - cy);
+  const points: Vec2[] = [start];
+  for (let i = 1; i < numSegments; i++) {
+    const angle = startAngle + delta * (i / numSegments);
+    points.push({ x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle) });
+  }
+  if (numSegments > 1) points.push(end);
+  return points;
+}
+
 function buildNodesAndVertexPoints(document: Pick<ProjectDocument, 'vertices' | 'walls'>, layerId: string): { nodes: Node[]; vertexToPoint: Map<string, Vec2> } {
   const layerVertices = document.vertices.filter((vertex) => vertex.layerId === layerId);
   const vertexToPoint = new Map<string, Vec2>();
@@ -135,22 +208,52 @@ interface WallGeometry {
  * original wall id; a wall id can legitimately repeat within a single room's
  * `wallIds` when the room boundary follows two sub-segments of the same wall
  * (e.g. at a T-junction).
+ *
+ * Arc walls (walls with a `curve` property) are first tessellated into a
+ * polyline of straight segments that participate in intersection detection.
+ *
+ * Returns a result type so the caller can detect limit breaches early
+ * without building partial geometry.
  */
-function splitWalls(document: Pick<ProjectDocument, 'vertices' | 'walls'>, layerId: string, nodes: Node[], vertexToPoint: Map<string, Vec2>): SubSegment[] {
+function splitWalls(
+  document: Pick<ProjectDocument, 'vertices' | 'walls'>,
+  layerId: string,
+  nodes: Node[],
+  vertexToPoint: Map<string, Vec2>,
+): { kind: 'ok'; subSegments: SubSegment[] } | { kind: 'too-complex'; reason: TooComplexReason } {
   const layerWalls = document.walls.filter((wall) => wall.layerId === layerId);
   const geometries: WallGeometry[] = [];
+
   for (let order = 0; order < layerWalls.length; order += 1) {
     const wall = layerWalls[order];
     const start = vertexToPoint.get(wall.startVertexId);
     const end = vertexToPoint.get(wall.endVertexId);
     if (!start || !end || pointsEqual(start, end)) continue;
-    geometries.push({ wallId: wall.id, wallOrder: order, start, end, splits: [] });
+
+    if (wall.curve) {
+      // Tessellate arc wall into straight segments.
+      const arcPoints = tessellateArcPoints(start, end, wall.curve);
+      for (let i = 0; i < arcPoints.length - 1; i++) {
+        const segStart = arcPoints[i];
+        const segEnd = arcPoints[i + 1];
+        findOrCreateNode(nodes, segStart.x, segStart.y);
+        findOrCreateNode(nodes, segEnd.x, segEnd.y);
+        geometries.push({ wallId: wall.id, wallOrder: order, start: segStart, end: segEnd, splits: [] });
+      }
+    } else {
+      geometries.push({ wallId: wall.id, wallOrder: order, start, end, splits: [] });
+    }
   }
+
+  let wallPairTests = 0;
+  let intersectionCount = 0;
 
   for (let i = 0; i < geometries.length; i += 1) {
     const gi = geometries[i];
     for (let j = 0; j < geometries.length; j += 1) {
       if (i === j) continue;
+      wallPairTests += 1;
+      if (wallPairTests > MAX_WALL_PAIR_TESTS) return { kind: 'too-complex', reason: 'too-many-wall-pair-tests' };
       const gj = geometries[j];
       // Endpoint-on-interior: gi's endpoint splits gj.
       if (pointOnOpenSegment(gi.start, gj.start, gj.end)) gj.splits.push(parameterAlong(gi.start, gj.start, gj.end));
@@ -158,6 +261,8 @@ function splitWalls(document: Pick<ProjectDocument, 'vertices' | 'walls'>, layer
       // Proper crossing: split both.
       const intersection = segmentIntersection(gi.start, gi.end, gj.start, gj.end);
       if (intersection) {
+        intersectionCount += 1;
+        if (intersectionCount > MAX_INTERSECTIONS) return { kind: 'too-complex', reason: 'too-many-intersections' };
         if (intersection.t > POINT_EPSILON && intersection.t < 1 - POINT_EPSILON) gi.splits.push(intersection.t);
         if (intersection.u > POINT_EPSILON && intersection.u < 1 - POINT_EPSILON) gj.splits.push(intersection.u);
       }
@@ -182,7 +287,7 @@ function splitWalls(document: Pick<ProjectDocument, 'vertices' | 'walls'>, layer
       subSegments.push({ from, to, wallId: geometry.wallId, wallOrder: geometry.wallOrder });
     }
   }
-  return subSegments;
+  return { kind: 'ok', subSegments };
 }
 
 /**
@@ -292,12 +397,19 @@ function normalizeRoomStart(points: Vec2[], wallIds: string[]): { points: Vec2[]
  * `|area| > AREA_EPSILON` are emitted, which excludes the outer face and hole
  * rings without needing a separate exterior-point test.
  */
-export function extractRooms(document: Pick<ProjectDocument, 'vertices' | 'walls'>, layerId: string): DerivedRoom[] {
+export function extractRooms(document: Pick<ProjectDocument, 'vertices' | 'walls'>, layerId: string): ExtractRoomsResult {
   const { nodes, vertexToPoint } = buildNodesAndVertexPoints(document, layerId);
-  const subSegments = splitWalls(document, layerId, nodes, vertexToPoint);
-  if (!subSegments.length) return [];
+  if (nodes.length > MAX_NODES) return tooComplex('too-many-derived-nodes');
+
+  const splitResult = splitWalls(document, layerId, nodes, vertexToPoint);
+  if (splitResult.kind === 'too-complex') return splitResult;
+  const subSegments = splitResult.subSegments;
+
+  if (subSegments.length > MAX_HALF_EDGES) return tooComplex('too-many-half-edges');
+  if (!subSegments.length) return { kind: 'success', rooms: [] };
   const halfEdges = buildHalfEdges(subSegments, nodes);
   const faces = traverseFaces(halfEdges, nodes);
+  if (faces.length > MAX_FACES) return tooComplex('too-many-faces');
 
   const rooms: DerivedRoom[] = [];
   for (const face of faces) {
@@ -315,5 +427,5 @@ export function extractRooms(document: Pick<ProjectDocument, 'vertices' | 'walls
     if (a.points[0].y !== b.points[0].y) return a.points[0].y - b.points[0].y;
     return a.wallIds.join(',').localeCompare(b.wallIds.join(','));
   });
-  return rooms;
+  return { kind: 'success', rooms };
 }

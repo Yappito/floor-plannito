@@ -1,12 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultProject, createId } from './defaults';
 import { migrateProjectDocument } from './migrations';
-import { CURRENT_PROJECT_SCHEMA_VERSION, PROJECT_COLLECTION_LIMITS, validateProjectDocumentV1 } from './model';
+import { CURRENT_PROJECT_SCHEMA_VERSION, PROJECT_COLLECTION_LIMITS, validateProjectDocumentV1, projectDocumentV1Schema } from './model';
 
 function legacyProject(): Record<string, unknown> {
-  const document = structuredClone(createDefaultProject()) as unknown as Record<string, unknown>;
-  document.schemaVersion = 1;
-  return document;
+  const layerId = createId();
+  return {
+    schemaVersion: 1,
+    id: createId(),
+    metadata: { name: 'Legacy', description: '', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+    settings: {
+      displayUnit: 'metric',
+      grid: { enabled: true, spacing: 0.5, subdivisions: 5 },
+      snap: { enabled: true, grid: true, vertices: true, walls: true, tolerance: 0.12 },
+    },
+    layers: [{ id: layerId, name: 'Ground floor', elevation: 0, height: 2.7, visible: true, locked: false }],
+    vertices: [], walls: [], openings: [], items: [],
+    customFurnitureDefinitions: [], labels: [], dimensions: [],
+    backgrounds: [], assets: [],
+  };
 }
 
 describe('project document migrations', () => {
@@ -28,15 +40,17 @@ describe('project document migrations', () => {
 
     const migrated = migrateProjectDocument(source);
 
-    expect(source).toEqual(before);
-    const expected = structuredClone(before);
-    expected.schemaVersion = CURRENT_PROJECT_SCHEMA_VERSION;
-    (expected.metadata as Record<string, unknown>).name = 'Preserve spacing';
-    (expected.assets as Record<string, unknown>[])[0].fileName = 'background.png';
-    expected.openings = (expected.openings as Record<string, unknown>[]).map((opening) => opening.kind === 'door'
-      ? { ...opening, hingeSide: 'start', swingSide: 'positive', subtype: 'hinged' }
-      : { ...opening, subtype: 'fixed' });
-    expect(migrated).toEqual(expected);
+    expect(source).toEqual(before); // no mutation
+    expect(migrated.schemaVersion).toBe(CURRENT_PROJECT_SCHEMA_VERSION);
+    expect(migrated.metadata.name).toBe('Preserve spacing');
+    expect(migrated.metadata.description).toBe('Preserve this');
+    expect(migrated.assets[0].fileName).toBe('background.png');
+    expect((migrated.openings[0] as Record<string, unknown>).id).toBe((before.openings as Record<string, unknown>[])[0].id);
+    expect(migrated.openings[0]).toMatchObject({ hingeSide: 'start', swingSide: 'positive', subtype: 'hinged' });
+    expect(migrated.openings[1]).toMatchObject({ subtype: 'fixed' });
+    expect(migrated.layers[0].levelId).toEqual(migrated.levels[0].id);
+    expect(migrated.levels[0].name).toBe('Ground floor');
+    expect(migrated.levels[0].datumElevation).toBe(0);
     expect(migrateProjectDocument(migrated)).toEqual(migrated);
   });
 
@@ -83,5 +97,76 @@ describe('project document migrations', () => {
       },
     });
     expect(() => migrateProjectDocument(source)).toThrow(/vertices limit/);
+  });
+
+  describe('V1 fixture migrates to V2 correctly', () => {
+    it('migrates a minimal V1 document with all required collections', () => {
+      const raw: Record<string, unknown> = {
+        schemaVersion: 1,
+        id: createId(),
+        metadata: { name: 'Minimal V1', description: '', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+        settings: {
+          displayUnit: 'imperial',
+          grid: { enabled: true, spacing: 1, subdivisions: 4 },
+          snap: { enabled: true, grid: true, vertices: true, walls: true, tolerance: 0.12 },
+        },
+        layers: [{ id: createId(), name: 'Main', elevation: 0, height: 3, visible: true, locked: false }],
+        vertices: [], walls: [], openings: [], items: [],
+        customFurnitureDefinitions: [], labels: [], dimensions: [],
+        backgrounds: [], assets: [],
+      };
+      const migrated = migrateProjectDocument(raw);
+      expect(migrated.schemaVersion).toBe(CURRENT_PROJECT_SCHEMA_VERSION);
+      expect(migrated.metadata.name).toBe('Minimal V1');
+      expect(migrated.settings.displayUnit).toBe('imperial');
+      expect(migrated.settings.grid.spacing).toBe(1);
+      expect(migrated.settings.grid.rotation).toBe(0);
+      expect(migrated.layers[0].levelId).toBe(migrated.levels[0].id);
+      expect(migrated.levels).toHaveLength(1);
+      expect(migrated.openings).toEqual([]);
+      expect(migrated.rooms).toEqual([]);
+    });
+
+    it('migrates a V1 document with walls, openings, items, and backgrounds', () => {
+      const layerId = createId();
+      const v1 = {
+        schemaVersion: 1,
+        id: createId(),
+        metadata: { name: 'V1 with content', description: 'Has stuff', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+        settings: {
+          displayUnit: 'metric',
+          grid: { enabled: true, spacing: 0.5, subdivisions: 5 },
+          snap: { enabled: true, grid: true, vertices: true, walls: true, tolerance: 0.12 },
+        },
+        layers: [{ id: layerId, name: 'Ground floor', elevation: 0, height: 2.7, visible: true, locked: false }],
+        vertices: [
+          { id: createId(), layerId, x: 0, y: 0 },
+          { id: createId(), layerId, x: 8, y: 0 },
+        ],
+        walls: [{
+          id: createId(), layerId,
+          startVertexId: '', endVertexId: '',
+          thickness: 0.2, height: 2.7,
+        }],
+        openings: [{ id: createId(), layerId, wallId: '', kind: 'door', offset: 1, width: 0.9, sillHeight: 0, height: 2.1 }],
+        items: [{
+          id: createId(), layerId, category: 'chair', catalogItemId: 'chair-1', customItemId: null,
+          transform: { x: 1, y: 1, elevation: 0, rotation: 0 }, width: 0.5, depth: 0.5, height: 0.9,
+        }],
+        customFurnitureDefinitions: [], labels: [], dimensions: [], backgrounds: [], assets: [],
+      };
+      v1.walls[0].startVertexId = v1.vertices[0].id;
+      v1.walls[0].endVertexId = v1.vertices[1].id;
+      v1.openings[0].wallId = v1.walls[0].id;
+
+      const doc = projectDocumentV1Schema.parse(v1);
+      expect(doc.schemaVersion).toBe(1);
+
+      const migrated = migrateProjectDocument(v1);
+      expect(migrated.schemaVersion).toBe(CURRENT_PROJECT_SCHEMA_VERSION);
+      expect(migrated.walls).toHaveLength(1);
+      expect(migrated.openings[0]).toMatchObject({ hingeSide: 'start', swingSide: 'positive', subtype: 'hinged' });
+      expect(migrated.items[0]).toMatchObject({ locked: false, color: null, materialTag: null });
+    });
   });
 });

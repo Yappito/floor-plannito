@@ -4,8 +4,9 @@
  * Every result includes `advisory: true` and a disclaimer.
  * All calculations are local arithmetic — no network, no certification.
  */
-import type { ProjectDocument, WallType, DoorOpening, Opening } from './model';
+import type { ProjectDocument, WindowOpening } from './model';
 import { distance } from '../geometry/vector';
+import { computeRoomGeometry } from './rooms';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -237,6 +238,73 @@ export function checkKitchenTriangle(
   return advisory('pass', 'Kitchen triangle', `Work triangle is within advisory guidelines.`, detail);
 }
 
+// ── Window-room association ──────────────────────────────────────────────────
+
+/**
+ * Determine which rooms a window belongs to based on its host wall.
+ * A window belongs to a room only when its host wall bounds exactly that room.
+ * If a wall bounds multiple rooms (partition wall), the window is ambiguous
+ * and excluded with a diagnostic.
+ */
+function resolveWindowRooms(
+  document: ProjectDocument,
+): { windowRoomMap: Map<string, string[]>; diagnostics: ComplianceCheck[] } {
+  const windowRoomMap = new Map<string, string[]>();
+  const diagnostics: ComplianceCheck[] = [];
+
+  // Build a map of wallId → set of roomIds that use that wall.
+  const wallRooms = new Map<string, string[]>();
+  for (const room of document.rooms) {
+    for (const wallId of room.wallIds) {
+      const rooms = wallRooms.get(wallId) ?? [];
+      rooms.push(room.id);
+      wallRooms.set(wallId, rooms);
+    }
+  }
+
+  for (const opening of document.openings) {
+    if (opening.kind !== 'window') continue;
+    const window = opening as WindowOpening;
+    const wall = document.walls.find((w) => w.id === window.wallId);
+    if (!wall) {
+      diagnostics.push(advisory('info', 'Window-room association', `Window ${window.id} has no host wall — excluded.`));
+      continue;
+    }
+
+    const roomIds = wallRooms.get(window.wallId);
+    if (!roomIds || roomIds.length === 0) {
+      // Wall does not bound any room — window is orphaned.
+      diagnostics.push(advisory('info', 'Window-room association', `Window ${window.id} host wall bounds no room — excluded.`));
+      windowRoomMap.set(window.id, []);
+    } else if (roomIds.length === 1) {
+      // Wall bounds exactly one room — unambiguous.
+      windowRoomMap.set(window.id, [roomIds[0]]);
+    } else {
+      // Wall bounds multiple rooms — ambiguous.
+      diagnostics.push(advisory('warn', 'Window-room association', `Window ${window.id} host wall bounds ${roomIds.length} rooms — ambiguous, excluded. Consider splitting the wall.`));
+      windowRoomMap.set(window.id, []);
+    }
+  }
+
+  return { windowRoomMap, diagnostics };
+}
+
+/**
+ * Compute openable area for a window based on its subtype.
+ * - Fixed: 0 openable area
+ * - Casement: 50% of glazed area
+ * - Sliding: 50% of glazed area
+ */
+function openableArea(window: WindowOpening): number {
+  const glazedArea = window.width * window.height;
+  switch (window.subtype) {
+    case 'fixed': return 0;
+    case 'casement': return glazedArea * 0.5;
+    case 'sliding': return glazedArea * 0.5;
+    default: return glazedArea * 0.5;
+  }
+}
+
 // ── Run all checks for a document ───────────────────────────────────────────
 
 export function runComplianceChecks(document: ProjectDocument, options?: {
@@ -249,10 +317,13 @@ export function runComplianceChecks(document: ProjectDocument, options?: {
   // Egress
   checks.push(checkEgressPath(options?.egressPath ?? []));
 
-  // Occupancy (use first room as sample)
+  // Occupancy — uses measured room area, never targetArea
   const firstRoom = document.rooms[0];
-  if (firstRoom && firstRoom.targetArea) {
-    checks.push(checkOccupancy(firstRoom.targetArea, firstRoom.useTag ?? 'residential', 0));
+  if (firstRoom) {
+    const geom = computeRoomGeometry(firstRoom, document);
+    if (geom) {
+      checks.push(checkOccupancy(geom.area, firstRoom.useTag ?? 'residential', 0));
+    }
   }
 
   // Door clear width (check all doors)
@@ -278,10 +349,13 @@ export function runComplianceChecks(document: ProjectDocument, options?: {
   // Wheelchair turning
   checks.push(checkWheelchairTurningCircle(options?.wheelchairDiameterM ?? 0));
 
-  // Room area/height checks
+  // Room area/height checks — use canonical measured geometry
   for (const room of document.rooms) {
-    if (room.targetArea) {
-      checks.push(checkMinimumRoomArea(room.targetArea, room.name));
+    const geom = computeRoomGeometry(room, document);
+    if (geom) {
+      checks.push(checkMinimumRoomArea(geom.area, room.name));
+    } else {
+      checks.push(checkMinimumRoomArea(0, room.name));
     }
     const layer = document.layers.find((l) => l.id === room.layerId);
     if (layer?.height) {
@@ -289,35 +363,77 @@ export function runComplianceChecks(document: ProjectDocument, options?: {
     }
   }
 
-  // Daylight / ventilation
-  let totalWindowArea = 0;
+  // Window-room association with diagnostics for ambiguous windows
+  const { windowRoomMap, diagnostics: wrDiagnostics } = resolveWindowRooms(document);
+  checks.push(...wrDiagnostics);
+
+  // Daylight / ventilation — uses per-room assigned windows
+  let totalRoomFloorArea = 0;
+  const roomFloorAreas = new Map<string, number>();
+  for (const room of document.rooms) {
+    const geom = computeRoomGeometry(room, document);
+    const area = geom ? geom.area : 0;
+    roomFloorAreas.set(room.id, area);
+    totalRoomFloorArea += area;
+  }
+
+  // Per-room window area (only unambiguously assigned windows)
+  const roomWindowAreas = new Map<string, number>();
+  const roomOpenableAreas = new Map<string, number>();
   for (const opening of document.openings) {
-    if (opening.kind === 'window') {
-      totalWindowArea += opening.width * opening.height;
+    if (opening.kind !== 'window') continue;
+    const window = opening as WindowOpening;
+    const assignedRooms = windowRoomMap.get(window.id) ?? [];
+    // Only count windows assigned to exactly one room
+    for (const roomId of assignedRooms) {
+      const wa = (roomWindowAreas.get(roomId) ?? 0) + window.width * window.height;
+      roomWindowAreas.set(roomId, wa);
+      const oa = (roomOpenableAreas.get(roomId) ?? 0) + openableArea(window);
+      roomOpenableAreas.set(roomId, oa);
     }
   }
-  const totalRoomArea = document.rooms.reduce((s, r) => s + (r.targetArea ?? 0), 0);
+
+  // Aggregate for document-level checks
+  let totalWindowArea = 0;
+  let totalOpenableArea = 0;
+  for (const opening of document.openings) {
+    if (opening.kind !== 'window') continue;
+    const window = opening as WindowOpening;
+    const assignedRooms = windowRoomMap.get(window.id) ?? [];
+    // Only count unambiguously assigned windows
+    if (assignedRooms.length === 1) {
+      totalWindowArea += window.width * window.height;
+      totalOpenableArea += openableArea(window);
+    }
+  }
+
   if (document.rooms.length > 0) {
-    // Per-room daylight check
     for (const room of document.rooms) {
-      if (room.targetArea && room.targetArea > 0) {
-        checks.push(checkDaylightRatio(totalWindowArea / document.rooms.length, room.targetArea));
+      const floorArea = roomFloorAreas.get(room.id) ?? 0;
+      const winArea = roomWindowAreas.get(room.id) ?? 0;
+      const openArea = roomOpenableAreas.get(room.id) ?? 0;
+      if (floorArea > 0) {
+        checks.push(checkDaylightRatio(winArea, floorArea));
+        checks.push(checkVentilationRatio(openArea, floorArea));
       }
     }
   } else {
-    checks.push(checkDaylightRatio(totalWindowArea, totalRoomArea));
+    checks.push(checkDaylightRatio(totalWindowArea, totalRoomFloorArea));
+    checks.push(checkVentilationRatio(totalOpenableArea, totalRoomFloorArea || 20));
   }
-  checks.push(checkVentilationRatio(totalWindowArea * 0.5, totalRoomArea || 20)); // assume 50% openable
 
   // Thermal
   for (const wallType of document.wallTypes) {
     const layers = wallType.layers.map((l) => ({ thickness: l.thickness, material: l.material ?? 'Unknown' }));
     checks.push(checkUValue(layers));
-    if (firstRoom?.targetArea) {
-      const wallArea = firstRoom.targetArea * 4; // rough wall area estimate
-      const rTotal = layers.reduce((s, l) => s + l.thickness / (THERMAL_CONDUCTIVITY[l.material as string] ?? 0.25), 0) + 0.17;
-      if (rTotal > 0) {
-        checks.push(checkHeatLoss(1 / rTotal, wallArea));
+    if (firstRoom) {
+      const geom = computeRoomGeometry(firstRoom, document);
+      if (geom) {
+        const wallArea = geom.area * 4; // rough wall area estimate
+        const rTotal = layers.reduce((s, l) => s + l.thickness / (THERMAL_CONDUCTIVITY[l.material as string] ?? 0.25), 0) + 0.17;
+        if (rTotal > 0) {
+          checks.push(checkHeatLoss(1 / rTotal, wallArea));
+        }
       }
     }
   }

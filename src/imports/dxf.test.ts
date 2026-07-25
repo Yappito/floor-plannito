@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseDxfContent, DxfImportError } from './dxf';
+import { parseDxfContent } from './dxf';
 
 describe('parseDxfContent', () => {
   it('parses a minimal DXF with a LINE entity', () => {
@@ -155,14 +155,9 @@ ENDSEC
 0
 EOF`;
     const result = parseDxfContent(dxf);
-    expect(result.entities).toHaveLength(1);
-    expect(result.entities[0]).toEqual({
-      type: 'INSERT',
-      layer: '0',
-      name: 'DOOR',
-      position: { x: 3, y: 4 },
-      rotation: 90,
-    });
+    expect(result.entities).toHaveLength(0);
+    expect(result.warnings.length).toBeGreaterThan(0);
+    expect(result.warnings.some((w) => w.includes('INSERT'))).toBe(true);
   });
 
   it('returns empty entities for an empty DXF', () => {
@@ -184,12 +179,9 @@ EOF`;
     expect(result.entities).toHaveLength(0);
   });
 
-  it('rejects DXF files that are too large', () => {
+  it('rejects DXF files that exceed group pair limit', () => {
     const large = '0\nSECTION\n2\nENTITIES\n' + '0\nLINE\n8\n0\n10\n0\n20\n0\n11\n1\n21\n1\n'.repeat(100000);
-    // Only test entity limit, not size limit
-    const result = parseDxfContent(large);
-    expect(result.entities.length).toBeLessThanOrEqual(5000);
-    expect(result.warnings.length).toBeGreaterThan(0);
+    expect(() => parseDxfContent(large)).toThrow('group pair limit');
   });
 
   it('handles empty lines gracefully', () => {

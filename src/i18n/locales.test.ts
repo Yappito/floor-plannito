@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatNumber, formatLabel, LOCALE_DATA, DEFAULT_LOCALE } from './locales';
+import { formatNumber, formatLabel, LOCALE_DATA } from './locales';
 
 describe('formatNumber', () => {
   it('formats numbers in English', () => {

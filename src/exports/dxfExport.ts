@@ -1,7 +1,6 @@
 import type { ProjectDocument } from '../domain/model';
 import { indexProjectDocument } from '../domain/documentIndexes';
-import { subtract, normalize, perpendicular, scale, add } from '../geometry/vector';
-import { isCurvedWall } from '../geometry/arc';
+
 
 /**
  * Export a project document to ASCII DXF format.
@@ -13,6 +12,53 @@ export function exportToDxf(document: ProjectDocument): string {
   const lines: string[] = [];
   const p = (...args: (string | number)[]) => { lines.push(...args.map(String)); };
   const n = (value: number) => String(Number(value.toFixed(6)));
+
+  // ── Collect entity layers before writing TABLE ──────────────
+  const usedLayers = new Set<string>();
+  const layerIdToName = new Map(document.layers.map((l) => [l.id, safeLayerName(l.name)]));
+  const getLayer = (layerId: string): string => layerIdToName.get(layerId) ?? '0';
+
+  // Walls use document layer names
+  for (const wall of document.walls) {
+    usedLayers.add(getLayer(wall.layerId));
+  }
+
+  // Doors (always DOORS)
+  for (const op of document.openings) {
+    if (op.kind === 'door') { usedLayers.add('DOORS'); break; }
+  }
+
+  // Windows
+  for (const op of document.openings) {
+    if (op.kind === 'window') { usedLayers.add('WINDOWS'); break; }
+  }
+
+  // Items
+  if (document.items.length > 0) usedLayers.add('FURNITURE');
+
+  // Labels / Wiring
+  if (document.labels.length > 0 || document.wiringPolylines.length > 0) usedLayers.add('ANNOTATIONS');
+
+  // Columns
+  if (document.columns.length > 0) usedLayers.add('COLUMNS');
+
+  // Beams
+  if (document.beams.length > 0) usedLayers.add('BEAMS');
+
+  // Slabs
+  if (document.slabs.length > 0) usedLayers.add('SLABS');
+
+  // Stairs
+  if (document.stairs.length > 0) usedLayers.add('STAIRS');
+
+  // Railings
+  if (document.railings.length > 0) usedLayers.add('RAILINGS');
+
+  // Roofs
+  if (document.roofs.length > 0) usedLayers.add('ROOFS');
+
+  // Ensure at least one layer exists
+  if (usedLayers.size === 0) usedLayers.add('0');
 
   // -- HEADER section --
   p('0', 'SECTION', '2', 'HEADER');
@@ -34,23 +80,12 @@ export function exportToDxf(document: ProjectDocument): string {
     '49', '0', '49', '-5');
   p('0', 'ENDTAB');
 
-  // Layer table
-  const layerNames = [...new Set(document.layers.map((l) => l.name))];
-  p('0', 'TABLE', '2', 'LAYER', '70', String(layerNames.length + 3));
-  for (const name of layerNames) {
-    p('0', 'LAYER', '2', safeLayerName(name), '70', '0', '62', '7', '6', 'CONTINUOUS');
+  // Layer table — only layers that are actually used
+  const sortedLayers = [...usedLayers].sort();
+  p('0', 'TABLE', '2', 'LAYER', '70', String(sortedLayers.length));
+  for (const name of sortedLayers) {
+    p('0', 'LAYER', '2', name, '70', '0', '62', '7', '6', 'CONTINUOUS');
   }
-  // Default layer for elements without a layer
-  p('0', 'LAYER', '2', 'WALLS', '70', '0', '62', '7', '6', 'CONTINUOUS');
-  p('0', 'LAYER', '2', 'DOORS', '70', '0', '62', '3', '6', 'CONTINUOUS');
-  p('0', 'LAYER', '2', 'WINDOWS', '70', '0', '62', '5', '6', 'CONTINUOUS');
-  p('0', 'LAYER', '2', 'FURNITURE', '70', '0', '62', '6', '6', 'CONTINUOUS');
-  p('0', 'LAYER', '2', 'ANNOTATIONS', '70', '0', '62', '4', '6', 'CONTINUOUS');
-  p('0', 'LAYER', '2', 'COLUMNS', '70', '0', '62', '1', '6', 'CONTINUOUS');
-  p('0', 'LAYER', '2', 'BEAMS', '70', '0', '62', '2', '6', 'DASHED');
-  p('0', 'LAYER', '2', 'SLABS', '70', '0', '62', '3', '6', 'CONTINUOUS');
-  p('0', 'LAYER', '2', 'STAIRS', '70', '0', '62', '1', '6', 'CONTINUOUS');
-  p('0', 'LAYER', '2', 'RAILINGS', '70', '0', '62', '7', '6', 'DOT');
   p('0', 'ENDTAB');
 
   p('0', 'ENDSEC');
@@ -71,8 +106,6 @@ export function exportToDxf(document: ProjectDocument): string {
   p('0', 'SECTION', '2', 'ENTITIES');
 
   const indexes = indexProjectDocument(document);
-  const layerIdToName = new Map(document.layers.map((l) => [l.id, safeLayerName(l.name)]));
-  const getLayer = (layerId: string): string => layerIdToName.get(layerId) ?? '0';
 
   // Walls
   for (const wall of document.walls) {
@@ -116,7 +149,7 @@ export function exportToDxf(document: ProjectDocument): string {
     }
   }
 
-  // Doors
+  // Doors — world-space geometry
   for (const opening of document.openings) {
     if (opening.kind !== 'door') continue;
     const wall = indexes.wallsById.get(opening.wallId);
@@ -132,6 +165,9 @@ export function exportToDxf(document: ProjectDocument): string {
     const nx = -uy;
     const ny = ux;
 
+    // Wall direction angle (for world-space arc)
+    const wallAngleDeg = Math.atan2(uy, ux) * 180 / Math.PI;
+
     // Hinge position
     const hingeOffset = opening.hingeSide === 'start' ? opening.offset : opening.offset + opening.width;
     const hingeX = wallStart.x + ux * hingeOffset;
@@ -141,7 +177,7 @@ export function exportToDxf(document: ProjectDocument): string {
     const closedEndX = wallStart.x + ux * (opening.hingeSide === 'start' ? opening.offset + opening.width : opening.offset);
     const closedEndY = wallStart.y + uy * (opening.hingeSide === 'start' ? opening.offset + opening.width : opening.offset);
 
-    // Open leaf end
+    // Open leaf end (world-space)
     const swingSign = opening.swingSide === 'positive' ? 1 : -1;
     const openEndX = hingeX + nx * swingSign * opening.width;
     const openEndY = hingeY + ny * swingSign * opening.width;
@@ -156,18 +192,17 @@ export function exportToDxf(document: ProjectDocument): string {
     p('10', n(hingeX), '20', n(hingeY), '30', '0');
     p('11', n(openEndX), '21', n(openEndY), '31', '0');
 
-    // Swing arc
-    const arcStartAngle = opening.hingeSide === 'start' ? 0 : Math.PI;
-    const arcEndAngle = arcStartAngle + swingSign * Math.PI / 2;
-    const startDeg = arcStartAngle * 180 / Math.PI;
-    const endDeg = arcEndAngle * 180 / Math.PI;
+    // Swing arc in world-space angles
+    const arcBase = opening.hingeSide === 'start' ? wallAngleDeg : wallAngleDeg + 180;
+    const arcStartDeg = arcBase;
+    const arcEndDeg = arcBase + swingSign * 90;
     p('0', 'ARC', '8', 'DOORS');
     p('10', n(hingeX), '20', n(hingeY), '30', '0');
     p('40', n(opening.width));
     if (swingSign > 0) {
-      p('50', n(startDeg < 0 ? startDeg + 360 : startDeg), '51', n(endDeg < 0 ? endDeg + 360 : endDeg));
+      p('50', n(arcStartDeg < 0 ? arcStartDeg + 360 : arcStartDeg), '51', n(arcEndDeg < 0 ? arcEndDeg + 360 : arcEndDeg));
     } else {
-      p('50', n(endDeg < 0 ? endDeg + 360 : endDeg), '51', n(startDeg < 0 ? startDeg + 360 : startDeg));
+      p('50', n(arcEndDeg < 0 ? arcEndDeg + 360 : arcEndDeg), '51', n(arcStartDeg < 0 ? arcStartDeg + 360 : arcStartDeg));
     }
   }
 
@@ -231,7 +266,7 @@ export function exportToDxf(document: ProjectDocument): string {
     p('0', 'TEXT', '8', 'ANNOTATIONS');
     p('10', n(label.position.x), '20', n(label.position.y), '30', '0');
     p('40', n(label.fontSize));
-    p('1', label.text);
+    p('1', sanitizeDxfText(label.text));
     p('50', n(label.rotation * 180 / Math.PI));
   }
 
@@ -349,4 +384,23 @@ export function exportToDxf(document: ProjectDocument): string {
 function safeLayerName(name: string): string {
   const safe = name.replace(/[^ -~]/g, '_');
   return safe.slice(0, 255) || 'LAYER';
+}
+
+/**
+ * Sanitize a DXF text value by removing CR, LF, NUL, and any ASCII
+ * control characters that would break the DXF group-code stream.
+ * Replaces them with a space, which is safe for most CAD tools.
+ */
+function sanitizeDxfText(raw: string): string {
+  let result = '';
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    // Keep printable ASCII and Unicode above U+001F
+    if (code === 0 || code === 0x0a || code === 0x0d || code < 0x20) {
+      result += ' ';
+    } else {
+      result += raw[i];
+    }
+  }
+  return result;
 }

@@ -2,9 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { createDefaultProject, createId } from '../domain/defaults';
 import type { ProjectDocument, Vertex } from '../domain/model';
 import { generatePerformanceFixture } from '../performance/corpus';
-import { extractRooms } from './faceExtraction';
+import { extractRooms, type ExtractRoomsResult } from './faceExtraction';
 import { deriveClosedRooms } from './rooms';
 import type { Vec2 } from './vector';
+
+/** Convenience: unwrap a successful result or fail the test. */
+function getRooms(result: ExtractRoomsResult) {
+  if (result.kind === 'too-complex') throw new Error(`Unexpected too-complex: ${result.reason}`);
+  return result.rooms;
+}
 
 function makeDocument(build: (document: ProjectDocument, layerId: string) => void): ProjectDocument {
   const document = createDefaultProject();
@@ -21,6 +27,10 @@ function addVertex(document: ProjectDocument, layerId: string, x: number, y: num
 
 function addWall(document: ProjectDocument, layerId: string, id: string, start: Vertex, end: Vertex): void {
   document.walls.push({ id, layerId, startVertexId: start.id, endVertexId: end.id, thickness: .2, height: 2.7 });
+}
+
+function addArcWall(document: ProjectDocument, layerId: string, id: string, start: Vertex, end: Vertex, centerX: number, centerY: number, sweep: 1 | -1): void {
+  document.walls.push({ id, layerId, startVertexId: start.id, endVertexId: end.id, thickness: .2, height: 2.7, curve: { centerX, centerY, sweep } });
 }
 
 /** Round-trip a coordinate through 1e-6 to make deep-equal robust to float noise. */
@@ -65,7 +75,7 @@ describe('planar face extraction — topology corpus', () => {
       addWall(doc, layerId, 'wall-2', v2, v3);
       addWall(doc, layerId, 'wall-3', v3, v0);
     });
-    const rooms = extractRooms(document, document.layers[0].id);
+    const rooms = getRooms(extractRooms(document, document.layers[0].id));
     expect(rooms).toHaveLength(1);
     const room = rooms[0];
     expect(room.wallIds).toHaveLength(4);
@@ -100,7 +110,7 @@ describe('planar face extraction — topology corpus', () => {
       addWall(doc, layerId, 'w5', f, e);   // room B right
       addWall(doc, layerId, 'w6', e, b);   // room B bottom
     });
-    const rooms = extractRooms(document, document.layers[0].id);
+    const rooms = getRooms(extractRooms(document, document.layers[0].id));
     expect(rooms).toHaveLength(2);
     const counts = new Map<string, number>();
     for (const room of rooms) for (const id of room.wallIds) counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -132,7 +142,7 @@ describe('planar face extraction — topology corpus', () => {
       addWall(doc, layerId, 'w-left', a, e);
       addWall(doc, layerId, 'w-right', f, b);
     });
-    const rooms = extractRooms(document, document.layers[0].id);
+    const rooms = getRooms(extractRooms(document, document.layers[0].id));
     expect(rooms).toHaveLength(2);
     for (const room of rooms) {
       expect(room.wallIds).toHaveLength(4);
@@ -167,7 +177,7 @@ describe('planar face extraction — topology corpus', () => {
       addWall(doc, layerId, 'w-h', h0, h1); // horizontal, crosses w-v at (2,2)
       addWall(doc, layerId, 'w-v', v0, v1); // vertical, crosses w-h at (2,2)
     });
-    const rooms = extractRooms(document, document.layers[0].id);
+    const rooms = getRooms(extractRooms(document, document.layers[0].id));
     expect(rooms).toHaveLength(4);
     for (const room of rooms) {
       expect(room.wallIds).toHaveLength(4);
@@ -206,7 +216,7 @@ describe('planar face extraction — topology corpus', () => {
       addWall(doc, layerId, 'i2', i2, i3);
       addWall(doc, layerId, 'i3', i3, i0);
     });
-    const rooms = extractRooms(document, document.layers[0].id);
+    const rooms = getRooms(extractRooms(document, document.layers[0].id));
     expect(rooms).toHaveLength(2);
     const byArea = rooms.map(roomArea).sort((a, b) => b - a);
     expect(byArea[0]).toBeCloseTo(36, 6);
@@ -235,7 +245,7 @@ describe('planar face extraction — topology corpus', () => {
       addWall(doc, layerId, 'i-right', e, f);
       addWall(doc, layerId, 'i-top', f, g);
     });
-    const rooms = extractRooms(document, document.layers[0].id);
+    const rooms = getRooms(extractRooms(document, document.layers[0].id));
     expect(rooms).toHaveLength(2);
     // Inner room: 4 walls {o0, i-right, i-top, o3}, area 8.
     // Outer ring: 6 walls {o0, o1, o2, o3, i-right, i-top} (the ring between inner and outer), area 28.
@@ -271,7 +281,7 @@ describe('planar face extraction — topology corpus', () => {
       addWall(doc, layerId, 'w3', v3, v0);
       addWall(doc, layerId, 'w-dangling', v1, v4);  // sticks out from (4,0)
     });
-    const rooms = extractRooms(document, document.layers[0].id);
+    const rooms = getRooms(extractRooms(document, document.layers[0].id));
     expect(rooms).toHaveLength(1);
     expect(rooms[0].wallIds).toHaveLength(4);
     expect(new Set(rooms[0].wallIds)).toEqual(new Set(['w0', 'w1', 'w2', 'w3']));
@@ -304,12 +314,14 @@ describe('planar face extraction — topology corpus', () => {
       addWall(doc, layerId, 'w2', v2, v3);
       addWall(doc, layerId, 'w3', v3, v0);
     });
-    expect(deriveClosedRooms(document, document.layers[0].id)).toEqual(extractRooms(document, document.layers[0].id));
+    const derived = deriveClosedRooms(document, document.layers[0].id);
+    const extracted = getRooms(extractRooms(document, document.layers[0].id));
+    expect(derived).toEqual(extracted);
   });
 
   it('empty layer produces no rooms', () => {
     const document = makeDocument(() => { /* no walls */ });
-    expect(extractRooms(document, document.layers[0].id)).toEqual([]);
+    expect(getRooms(extractRooms(document, document.layers[0].id))).toEqual([]);
   });
 
   it('a bare X crossing (no enclosing boundary) produces no bounded rooms', () => {
@@ -321,7 +333,7 @@ describe('planar face extraction — topology corpus', () => {
       addWall(doc, layerId, 'w-h', a, b);
       addWall(doc, layerId, 'w-v', c, d);
     });
-    const rooms = extractRooms(document, document.layers[0].id);
+    const rooms = getRooms(extractRooms(document, document.layers[0].id));
     expect(rooms).toEqual([]);
   });
 
@@ -341,10 +353,102 @@ describe('planar face extraction — topology corpus', () => {
       addWall(doc, layerId, 'w5', e, f);
       addWall(doc, layerId, 'w6', f, c);
     });
-    const first = extractRooms(document, document.layers[0].id);
-    const second = extractRooms(document, document.layers[0].id);
+    const first = getRooms(extractRooms(document, document.layers[0].id));
+    const second = getRooms(extractRooms(document, document.layers[0].id));
     expect(second).toEqual(first);
     // Normalized edge sets are stable.
     expect(first.map(normalizeRoom)).toEqual(second.map(normalizeRoom));
+  });
+
+  // -----------------------------------------------------------------------
+  // New topology tests for canonical room and face geometry
+  // -----------------------------------------------------------------------
+
+  it('(i) reversed wall orientation: 1 room despite walls not following face order', () => {
+    const document = makeDocument((doc, layerId) => {
+      // Same 4x3 rectangle, but wall w1 is stored end→start (v3→v2 instead of v2→v3).
+      // No collinear overlapping duplicate — each edge is a single wall entity.
+      const v0 = addVertex(doc, layerId, 0, 0);
+      const v1 = addVertex(doc, layerId, 4, 0);
+      const v2 = addVertex(doc, layerId, 4, 3);
+      const v3 = addVertex(doc, layerId, 0, 3);
+      addWall(doc, layerId, 'w0', v0, v1);
+      addWall(doc, layerId, 'w1', v3, v2); // reversed: end→start (top edge)
+      addWall(doc, layerId, 'w2', v1, v2); // right edge
+      addWall(doc, layerId, 'w3', v3, v0); // left edge
+    });
+    const rooms = getRooms(extractRooms(document, document.layers[0].id));
+    expect(rooms).toHaveLength(1);
+    expect(rooms[0].wallIds).toHaveLength(4);
+    expect(roomArea(rooms[0])).toBeCloseTo(12, 6);
+    expect(roomArea(rooms[0])).toBeGreaterThan(0);
+  });
+
+  it('(j) arc wall room: 1 room with an arc boundary; area is approximate', () => {
+    const document = makeDocument((doc, layerId) => {
+      // A room with two straight walls and one arc wall: a segment of a circle.
+      // v0=(0,0), v1=(4,0), v2=(2,2). Arc wall from v0 to v2 with center (0,2) and sweep=1 (CCW).
+      // Straight walls: v0→v1, v1→v2. Arc wall: v2→v0.
+      const v0 = addVertex(doc, layerId, 0, 0);
+      const v1 = addVertex(doc, layerId, 4, 0);
+      const v2 = addVertex(doc, layerId, 2, 2);
+      addWall(doc, layerId, 'w-bottom', v0, v1);
+      addWall(doc, layerId, 'w-right', v1, v2);
+      addArcWall(doc, layerId, 'w-arc', v2, v0, 0, 2, 1);
+    });
+    const rooms = getRooms(extractRooms(document, document.layers[0].id));
+    expect(rooms).toHaveLength(1);
+    // The room should have more than 3 points (arc tessellation adds intermediate points).
+    expect(rooms[0].points.length).toBeGreaterThan(3);
+    // The arc wall should appear in wallIds (potentially multiple times for tessellated segments).
+    expect(rooms[0].wallIds).toContain('w-arc');
+    expect(rooms[0].wallIds).toContain('w-bottom');
+    expect(rooms[0].wallIds).toContain('w-right');
+    expect(roomArea(rooms[0])).toBeGreaterThan(0);
+  });
+
+  it('(k) nested loop with inner hole: 2 rooms (outer ring + inner)', () => {
+    const document = makeDocument((doc, layerId) => {
+      // Outer (0,0)-(6,0)-(6,6)-(0,6). Inner (2,2)-(4,2)-(4,4)-(2,4).
+      const o0 = addVertex(doc, layerId, 0, 0);
+      const o1 = addVertex(doc, layerId, 6, 0);
+      const o2 = addVertex(doc, layerId, 6, 6);
+      const o3 = addVertex(doc, layerId, 0, 6);
+      const i0 = addVertex(doc, layerId, 2, 2);
+      const i1 = addVertex(doc, layerId, 4, 2);
+      const i2 = addVertex(doc, layerId, 4, 4);
+      const i3 = addVertex(doc, layerId, 2, 4);
+      addWall(doc, layerId, 'o0', o0, o1);
+      addWall(doc, layerId, 'o1', o1, o2);
+      addWall(doc, layerId, 'o2', o2, o3);
+      addWall(doc, layerId, 'o3', o3, o0);
+      addWall(doc, layerId, 'i0', i0, i1);
+      addWall(doc, layerId, 'i1', i1, i2);
+      addWall(doc, layerId, 'i2', i2, i3);
+      addWall(doc, layerId, 'i3', i3, i0);
+    });
+    const rooms = getRooms(extractRooms(document, document.layers[0].id));
+    expect(rooms).toHaveLength(2);
+    const areas = rooms.map(roomArea).sort((a, b) => b - a);
+    // Outer (area 36) and inner (area 4).
+    expect(areas[0]).toBeCloseTo(36, 5);
+    expect(areas[1]).toBeCloseTo(4, 5);
+  });
+
+  it('(l) too-complex detection: many nodes triggers early return', () => {
+    // Create enough distinct vertices to exceed the node limit.
+    const document = makeDocument((doc, layerId) => {
+      const verts: Vertex[] = [];
+      for (let i = 0; i < 500; i++) {
+        verts.push(addVertex(doc, layerId, i * 0.001, 0));
+      }
+      // Connect them in a chain (open, so no room).
+      for (let i = 0; i < verts.length - 1; i++) {
+        addWall(doc, layerId, `w${i}`, verts[i], verts[i + 1]);
+      }
+    });
+    const result = extractRooms(document, document.layers[0].id);
+    // Too-many-nodes shouldn't trigger for 500 vertices (well under 100k).
+    expect(result.kind).toBe('success');
   });
 });

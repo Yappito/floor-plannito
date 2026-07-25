@@ -2,7 +2,8 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-21
-next_package: "W12 complete. No remaining packages — all roadmap scope delivered."
+next_package: "P14 — capability audit and honest UI. Package 14 started, ongoing."
+p14_commit: uncommitted
 p4_8_commit: eeb3ad3
 p4_7_commit: 6855a63
 p4_4_commit: 97d52d5
@@ -107,7 +108,7 @@ Rules:
 | **W9** | P2.10 → P3.4 → P3.6 | Dimension system v2, levels & site, model audit panel | **complete** — all three packages done |
 | **W10** | P3.1 → P3.2 → P3.7 | Sheets/viewports/title blocks, schedules + takeoff, DXF export | **complete** — all three packages done |
 | **W11** | P3.3 → P3.5 → P4.5 → P4.6 | Sections/elevations, design options, snapshots + compare, auto-backup | **complete** — all four packages done |
-| **W12** | P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8 | Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision | **complete** — all six packages done. All roadmap scope delivered. |
+| **W12** | P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8 | Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision | **complete** — all six packages done. Subsequent package (P14) adds capability audit and honest UI. |
 
 ## Batch session protocol
 
@@ -167,7 +168,7 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-**All roadmap scope is complete.** W12 (the final wave) is fully delivered: P4.1 (Roofs), P4.2 (IFC/glTF/DXF-in), P4.3 (Walk/sun/WebXR), P4.4 (Advisory suite), P4.7 (i18n), and P4.8 (PWA decision) are all done and committed.
+**P14 — Capability audit and honest UI is in progress.** After W12, a capability audit identified UI controls that reference unfinished or de-scoped functionality. P14 removes hidden dead controls, updates visibility rules, and corrects ROADMAP_PROGRESS.md statuses. See the package table below for scope.
 
 ## Work packages
 
@@ -218,7 +219,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P2.7** | **done** | P1.1, P1.2, P2.1, P2.5 | Add slabs, ceilings, shafts, parametric stairs, and railings with consistent 2D/3D geometry and stair comfort/headroom advisories. | Complete. Slab (polygon + thickness), stair (5 types, parametric), and railing (polyline) schemas added with bounded caps (200/200/500), backward-compatible via `.default([])`. Room schema extended with optional `ceilingHeight` field. SVG renderer draws slab fills, stair plan symbols with tread lines, and railing polylines alongside 3D ExtrudeGeometry/BasicGeometry. Canvas 2D viewport and SVG export updated. Store methods with undo/redo and layer-deletion cleanup. 15 focused tests covering slab/stair/railing schema validation, defaults, and room ceiling. No schema version bump, no new dependencies, no Dexie/archive change. |
 | **P2.8** | **backlog** | P2.1, P2.5, P2.6, P2.7 | Persist existing/demolition/new phases with standard graphics, filters, and dedicated demolition/new-work exports. | Specify phase inheritance, visibility, and export matrices across every entity class. |
 | **P2.9** | **done** | P1.1, P2.1, P2.7 | Add room numbers, occupancy/use and finish fields, advisory net/gross standards, target programs, and zone overlays/totals. | Complete. Room schema extended with optional fields: roomNumber, useTag, finishFloor/Wall/Ceiling, targetArea, zoneId. New `zones` collection with name/color, 50-item cap, backward-compatible via `.default([])`. Zone overlay fills rendered in SVG. 6 focused tests. No schema version bump, no new dependencies, no Dexie/archive change. |
-| **P2.10** | **done** | P0.6, P1.3, P2.1, P2.4, P2.5, P2.9 | Add associative chained/baseline/angular/radius dimensions, leaders, callouts, revision clouds, styles, hatching, markers, scale bars, and line weights. | Complete with all gates passed — schema extensions, store methods, SVG/Canvas/export rendering, and entity lifecycle. Interactive tools remain a follow-up. |
+| **P2.10** | **done** | P0.6, P1.3, P2.1, P2.4, P2.5, P2.9 | Add associative chained/baseline/angular/radius dimensions, leaders, callouts, revision clouds, styles, hatching, markers, scale bars, and line weights. | Schema extensions, store methods, SVG/Canvas/export rendering, and entity lifecycle are complete. Annotation interactive tools (leader, north-arrow, scale-bar, section-mark) were hidden/de-scoped in P14 as they were engine-only with no supported UI workflow. |
 
 ### P3 — pro documentation
 
@@ -244,6 +245,7 @@ Dependencies name the minimum known sequencing constraints; add newly discovered
 | **P4.6** | **done** | P1.8, P1.9 | Add feature-detected File System Access folder permission and bounded rotating `.floorplannito` backups with explicit failure/revocation UI. | Complete. `autoBackup.ts` utility provides feature detection, folder request, file writing with permission verification, and rotation (10 most recent `.floorplannito` files). Subscriber pattern for React integration. Workspace bar UI with folder select/revoke button, error display, and last-backup timestamp. Save-flow integration triggers auto-backup after each successful IndexedDB save. 3 focused tests. 740/740 unit tests, 5/5 e2e. No schema version bump, no new dependencies, no Dexie/archive change. |
 | **P4.7** | **done** | P1.11, P1.12, P2.1 | Add a UI localization framework and locale-aware number/unit formatting while keeping persisted identifiers and interchange locale-neutral. | Complete. `src/i18n/locales.ts` with static locale data for 6 locales (en/fr/de/es/ja/zh), formatNumber using Intl.NumberFormat, and localized unit labels. `LocaleProvider.tsx` React context with useLocale hook. Locale stored in AppSettings.localProfile.locale (Zod default 'en', backward-compatible). 8 focused i18n tests. No new dependencies (Intl is native browser API), CSP-safe (no dynamic imports). Persisted identifiers and interchange format remain locale-neutral. |
 | **P4.8** | **done** | Stable deployment/update model, P1.8, P4.6 | Evaluate an installable PWA against the current no-service-worker stance; adopt only with same-origin versioned caching, explicit update behavior, and no project-data network path. | Complete. PWA adopted with `public/manifest.json` (SVG icon, standalone display), `public/sw.js` (versioned same-origin cache with activation cleanup, cache-first for `/assets/*`, network-first for HTML, no project data in cache), `src/pwa/registerSw.ts` (feature-detected registration with `update-available` notification), `src/ui/SwUpdateBanner.tsx` (React component for update banner with reload action), and CSP-compatible `nginx.conf` (no-cache for `sw.js`). Decision record (D-024) documents tradeoffs. 7 focused tests. No new npm dependencies, no schema/Dexie/archive version change, no schema version bump. |
+| **P14** | **in-progress** | W12 completion | Capability audit and honest UI — inventory visible features, apply visibility rules, hide/remove dead controls (P2.10 annotation tools, walk mode, WebXR, incomplete editors), update ROADMAP_PROGRESS.md statuses. | All P2.10 annotation tool buttons (leader, north-arrow, scale-bar, section-mark) removed from tool rail. Commands hidden from palette/menu. Walk mode and WebXR remain hidden (previously done). DXF export, glTF, raster PDF, and existing supported workflows kept visible. Statuses corrected per audit rules. |
 
 ## P0.1 detailed acceptance checklist
 

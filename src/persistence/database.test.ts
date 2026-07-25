@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createDefaultProject, createId } from '../domain/defaults';
+import { createId } from '../domain/defaults';
 import { validateProjectDocumentV1 } from '../domain/model';
 import { DEFAULT_SHORTCUT_SETTINGS } from '../commands/shortcuts';
 import {
@@ -13,6 +13,7 @@ import {
   loadProject,
   ProjectConflictError,
   putAsset,
+  renameProject,
   saveAppSettings,
   saveProject,
 } from './database';
@@ -25,9 +26,22 @@ const makeDatabase = () => {
 };
 
 async function seedLegacyProject(db: FloorPlanDatabase, persistedRevision = 4) {
-  const raw = structuredClone(createDefaultProject('Legacy project')) as unknown as Record<string, unknown>;
-  raw.schemaVersion = 1;
-  const layerId = (raw.layers as { id: string }[])[0].id;
+  const now = new Date().toISOString();
+  const layerId = createId();
+  const raw: Record<string, unknown> = {
+    schemaVersion: 1,
+    id: createId(),
+    metadata: { name: 'Legacy project', description: '', createdAt: now, updatedAt: now },
+    settings: {
+      displayUnit: 'metric',
+      grid: { enabled: true, spacing: 0.5, subdivisions: 5 },
+      snap: { enabled: true, grid: true, vertices: true, walls: true, tolerance: 0.12 },
+    },
+    layers: [{ id: layerId, name: 'Ground floor', elevation: 0, height: 2.7, visible: true, locked: false }],
+    vertices: [], walls: [], openings: [], items: [],
+    customFurnitureDefinitions: [], labels: [], dimensions: [],
+    backgrounds: [], assets: [],
+  };
   const startVertexId = createId(); const endVertexId = createId(); const wallId = createId(); const doorId = createId();
   (raw.vertices as unknown[]).push({ id: startVertexId, layerId, x: 0, y: 0 }, { id: endVertexId, layerId, x: 4, y: 0 });
   (raw.walls as unknown[]).push({ id: wallId, layerId, startVertexId, endVertexId, thickness: .2, height: 2.7 });
@@ -196,5 +210,116 @@ describe('IndexedDB project persistence', () => {
     const db = makeDatabase();
     await db.settings.put({ key: 'app', value: { onboardingComplete: true, localProfile: { displayName: 'Legacy', displayUnit: 'metric' }, tours: { homeCompleted: false, editorCompleted: false } } as never });
     expect((await getAppSettings(db)).localProfile.proMode).toBe(false);
+  });
+
+  describe('metadata preservation', () => {
+    it('preserves starred, tags, notes, and viewState across save', async () => {
+      const db = makeDatabase();
+      const created = await createProject(db, 'Meta test');
+
+      // Seed metadata directly on the row
+      await db.projects.update(created.id, {
+        starred: true,
+        tags: ['demo', 'test'],
+        notes: 'A test project',
+        viewState: JSON.stringify({ camera: { x: 10, y: 20 } }),
+      });
+
+      // Verify metadata is set before save
+      const before = await db.projects.get(created.id);
+      expect(before!.starred).toBe(true);
+      expect(before!.tags).toEqual(['demo', 'test']);
+      expect(before!.notes).toBe('A test project');
+      expect(before!.viewState).toBe(JSON.stringify({ camera: { x: 10, y: 20 } }));
+
+      // Save the project (updates document-owned fields only)
+      const doc = structuredClone(created.document);
+      doc.metadata.description = 'Updated';
+      doc.metadata.updatedAt = new Date().toISOString();
+      await saveProject(db, doc, 0);
+
+      // Verify metadata survived the save
+      const after = await db.projects.get(created.id);
+      expect(after!.starred).toBe(true);
+      expect(after!.tags).toEqual(['demo', 'test']);
+      expect(after!.notes).toBe('A test project');
+      expect(after!.viewState).toBe(JSON.stringify({ camera: { x: 10, y: 20 } }));
+      expect(after!.name).toBe('Meta test');
+    });
+
+    it('preserves metadata across rename', async () => {
+      const db = makeDatabase();
+      const created = await createProject(db, 'Old name');
+      await db.projects.update(created.id, {
+        starred: true,
+        tags: ['important'],
+        notes: 'Will be renamed',
+        viewState: JSON.stringify({ layer: 'default' }),
+      });
+
+      const renamed = await renameProject(db, created.id, 'New name', 0);
+
+      expect(renamed.name).toBe('New name');
+      expect(renamed.starred).toBe(true);
+      expect(renamed.tags).toEqual(['important']);
+      expect(renamed.notes).toBe('Will be renamed');
+      expect(renamed.viewState).toBe(JSON.stringify({ layer: 'default' }));
+
+      // Reload and check again
+      const reloaded = await loadProject(db, created.id);
+      expect(reloaded!.name).toBe('New name');
+      expect(reloaded!.starred).toBe(true);
+      expect(reloaded!.tags).toEqual(['important']);
+      expect(reloaded!.notes).toBe('Will be renamed');
+    });
+
+    it('preserves metadata after autosave-style save sequence', async () => {
+      const db = makeDatabase();
+      const created = await createProject(db, 'Auto-save project');
+      await db.projects.update(created.id, {
+        starred: true,
+        tags: ['auto', 'save'],
+        notes: 'Testing autosave metadata preservation',
+        viewState: JSON.stringify({ zoom: 2 }),
+      });
+
+      // Simulate multiple saves (like autosave does)
+      let doc = structuredClone(created.document);
+      doc.metadata.description = 'v1';
+      doc.metadata.updatedAt = new Date().toISOString();
+      let saved = await saveProject(db, doc, 0);
+
+      doc = structuredClone(saved.document);
+      doc.metadata.description = 'v2';
+      doc.metadata.updatedAt = new Date().toISOString();
+      saved = await saveProject(db, doc, 1);
+
+      doc = structuredClone(saved.document);
+      doc.metadata.description = 'v3';
+      doc.metadata.updatedAt = new Date().toISOString();
+      saved = await saveProject(db, doc, 2);
+
+      expect(saved.starred).toBe(true);
+      expect(saved.tags).toEqual(['auto', 'save']);
+      expect(saved.notes).toBe('Testing autosave metadata preservation');
+      expect(saved.viewState).toBe(JSON.stringify({ zoom: 2 }));
+      expect(saved.name).toBe('Auto-save project');
+    });
+
+    it('does not drop metadata when existing fields are empty', async () => {
+      const db = makeDatabase();
+      const created = await createProject(db, 'Empty meta');
+
+      // Save without any metadata set — should still work
+      const doc = structuredClone(created.document);
+      doc.metadata.description = 'No extra metadata';
+      doc.metadata.updatedAt = new Date().toISOString();
+      const saved = await saveProject(db, doc, 0);
+
+      expect(saved.starred).toBeUndefined();
+      expect(saved.tags).toBeUndefined();
+      expect(saved.notes).toBeUndefined();
+      expect(saved.viewState).toBeUndefined();
+    });
   });
 });

@@ -9,35 +9,70 @@
 import type { ProjectDocument } from '../domain/model';
 import { distance } from '../geometry/vector';
 
-// Global unique ID counter for IFC entities
+// ── ID allocation ──────────────────────────────────────────────
+// Store IDs as integers internally; format #N in a single function.
 let ifcIdCounter = 1;
-function nextId(prefix = '3s'): string {
-  return `#${ifcIdCounter++}`;
+
+function nextId(): number {
+  return ifcIdCounter++;
 }
 
 function resetIdCounter(): void {
   ifcIdCounter = 1;
 }
 
+/** Format an integer ID as the IFC #N reference string. */
+function fmtId(id: number): string {
+  return `#${id}`;
+}
+
+// ── Number formatting ──────────────────────────────────────────
+
 function fin(value: number): string {
   return value.toFixed(6);
 }
 
-/** Escape a string for IFC (replace quotes) */
+// ── STEP string escaping ───────────────────────────────────────
+
+/** Escape a string for IFC-SPF: double apostrophes, reject controls. */
 function ifcString(value: string): string {
-  return `'${value.replace(/'/g, "\\'")}'`;
+  return `'${escapeStepString(value)}'`;
 }
 
-interface IfcProject {
-  id: string;
+/**
+ * Escape a value for STEP string literals.
+ * Prohibited: NUL (U+0000) and control characters (U+0001–U+001F) except
+ * tab (U+0009).  Apostrophes are doubled per STEP encoding.
+ */
+function escapeStepString(raw: string): string {
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code === 0) {
+      throw new Error('IFC string contains NUL byte');
+    }
+    if (code < 0x20 && code !== 0x09) {
+      throw new Error(
+        `IFC string contains control character U+${code.toString(16).padStart(4, '0')}`,
+      );
+    }
+  }
+  return raw.replace(/'/g, "''");
+}
+
+// ── Data interfaces (IDs are plain numbers) ────────────────────
+
+interface IfcEntity {
+  id: number;
+}
+
+interface IfcProject extends IfcEntity {
   name: string;
-  ownerHistory: string;
-  representationContext: string;
-  units: string;
+  ownerHistory: number;
+  representationContext: number;
+  units: number;
 }
 
-interface IfcSite {
-  id: string;
+interface IfcSite extends IfcEntity {
   name: string;
   refLatitude: number;
   refLongitude: number;
@@ -45,21 +80,18 @@ interface IfcSite {
   compositionType: string;
 }
 
-interface IfcBuilding {
-  id: string;
+interface IfcBuilding extends IfcEntity {
   name: string;
   compositionType: string;
   elevationOfRefHeight: number;
 }
 
-interface IfcBuildingStorey {
-  id: string;
+interface IfcBuildingStorey extends IfcEntity {
   name: string;
   elevation: number;
 }
 
-interface IfcWall {
-  id: string;
+interface IfcWall extends IfcEntity {
   name: string;
   startX: number; startY: number;
   endX: number; endY: number;
@@ -68,56 +100,49 @@ interface IfcWall {
   elevation: number;
 }
 
-interface IfcSlab {
-  id: string;
+interface IfcSlab extends IfcEntity {
   name: string;
   vertices: { x: number; y: number }[];
   thickness: number;
   elevation: number;
 }
 
-interface IfcDoor {
-  id: string;
+interface IfcDoor extends IfcEntity {
   name: string;
   x: number; y: number;
   width: number; height: number;
   wallId?: string;
 }
 
-interface IfcWindow {
-  id: string;
+interface IfcWindow extends IfcEntity {
   name: string;
   x: number; y: number;
   width: number; height: number;
   wallId?: string;
 }
 
-interface IfcColumn {
-  id: string;
+interface IfcColumn extends IfcEntity {
   name: string;
   x: number; y: number;
   width: number; depth: number;
   height: number;
 }
 
-interface IfcBeam {
-  id: string;
+interface IfcBeam extends IfcEntity {
   name: string;
   startX: number; startY: number;
   endX: number; endY: number;
   width: number; depth: number;
 }
 
-interface IfcStair {
-  id: string;
+interface IfcStair extends IfcEntity {
   name: string;
   startX: number; startY: number;
   endX: number; endY: number;
   width: number;
 }
 
-interface IfcRoof {
-  id: string;
+interface IfcRoof extends IfcEntity {
   name: string;
   vertices: { x: number; y: number }[];
   roofType: string;
@@ -125,13 +150,14 @@ interface IfcRoof {
   pitch: number;
 }
 
-interface IfcSpace {
-  id: string;
+interface IfcSpace extends IfcEntity {
   name: string;
   longName: string;
   vertices: { x: number; y: number }[];
   elevation: number;
 }
+
+// ── Main export ────────────────────────────────────────────────
 
 /**
  * Export a ProjectDocument to IFC2x3 SPF format.
@@ -146,7 +172,7 @@ export function exportToIfc(document: ProjectDocument): string {
   p('ISO-10303-21;');
   p('HEADER;');
   p(`FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');`);
-  p(`FILE_NAME('${document.metadata.name.replace(/'/g, "\\'")}.ifc','${document.metadata.updatedAt}',('${'Floor Plannito'}'),('${'Floor Plannito'}'),'${'IFC2x3 Platform'}','${'Floor Plannito'}','');`);
+  p(`FILE_NAME('${document.metadata.name.replace(/'/g, "''")}.ifc','${document.metadata.updatedAt}',('Floor Plannito'),('Floor Plannito'),'IFC2x3 Platform','Floor Plannito','');`);
   p(`FILE_SCHEMA(('IFC2X3'));`);
   p('ENDSEC;');
   p('DATA;');
@@ -155,9 +181,9 @@ export function exportToIfc(document: ProjectDocument): string {
   const project: IfcProject = {
     id: nextId(),
     name: document.metadata.name,
-    ownerHistory: '',
-    representationContext: '',
-    units: '',
+    ownerHistory: 0,
+    representationContext: 0,
+    units: 0,
   };
 
   const defaultSite: IfcSite = {
@@ -326,7 +352,6 @@ export function exportToIfc(document: ProjectDocument): string {
   // Collect spaces from rooms
   const spaces: IfcSpace[] = [];
   for (const room of document.rooms) {
-    // Get room polygon from wall vertices
     const roomVerts: { x: number; y: number }[] = [];
     for (const wallId of room.wallIds) {
       const wall = document.walls.find((w) => w.id === wallId);
@@ -344,99 +369,111 @@ export function exportToIfc(document: ProjectDocument): string {
     });
   }
 
-  // Write IFC entities
-  // Units
-  const lengthUnitId = nextId();
-  const areaUnitId = nextId();
-  const siUnitId = nextId();
-  const conversionId = nextId();
+  // ── Write IFC entities ──────────────────────────────────────
 
-  // IfcSIUnit for metre
-  p(`#${siUnitId}=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);`);
-  p(`#${conversionId}=IFCUNITASSIGNMENT(${siUnitId});`);
+  // Units  (metres, no prefix)
+  const siUnitId = nextId();
+  const unitAssignId = nextId();
+
+  p(`${fmtId(siUnitId)}=IFCSIUNIT(*,.LENGTHUNIT.,.METRE.);`);
+  p(`${fmtId(unitAssignId)}=IFCUNITASSIGNMENT(${fmtId(siUnitId)});`);
 
   // Geometric representation context
   const contextId = nextId();
   const axisId = nextId();
-  const dirId = nextId();
+  const dir3Id = nextId();
   const originId = nextId();
-  const placementId = nextId();
-  p(`#${dirId}=IFCDIRECTION((1.,0.,0.));`);
-  p(`#${axisId}=IFCDIRECTION((0.,0.,1.));`);
-  p(`#${originId}=IFCCARTESIANPOINT((0.,0.,0.));`);
-  p(`#${placementId}=IFCAXIS2PLACEMENT3D(${originId},${axisId},${dirId});`);
-  p(`#${contextId}=IFCGEOMETRICREPRESENTATIONCONTEXT(${ifcString('Plan')},'Model',3,1.0E-05,${placementId},#${dirId});`);
+  const placement3dId = nextId();
+  p(`${fmtId(dir3Id)}=IFCDIRECTION((1.,0.,0.));`);
+  p(`${fmtId(axisId)}=IFCDIRECTION((0.,0.,1.));`);
+  p(`${fmtId(originId)}=IFCCARTESIANPOINT((0.,0.,0.));`);
+  p(`${fmtId(placement3dId)}=IFCAXIS2PLACEMENT3D(${fmtId(originId)},${fmtId(axisId)},${fmtId(dir3Id)});`);
+  p(`${fmtId(contextId)}=IFCGEOMETRICREPRESENTATIONCONTEXT(${ifcString('Plan')},'Model',3,1.0E-05,${fmtId(placement3dId)},${fmtId(dir3Id)});`);
 
-  // Project
+  // Owner history
   const ownerHistoryId = nextId();
   const personId = nextId();
   const orgId = nextId();
-  p(`#${personId}=IFCPERSON(${ifcString('')},${ifcString('Floor Plannito')},${ifcString('')},(${ifcString('')}),(${ifcString('')}),(${ifcString('')}));`);
-  p(`#${orgId}=IFCORGANIZATION(${ifcString('')},${ifcString('Floor Plannito')},${ifcString('')},(${ifcString('')}),(${ifcString('')}));`);
-  const timestamp = document.metadata.updatedAt ? new Date(document.metadata.updatedAt).getTime() : 0;
-  p(`#${ownerHistoryId}=IFCOWNERHISTORY(${personId},${orgId},$,.NOCHANGE.,$,$,${timestamp},${ifcString('')},${ifcString('')});`);
-  p(`#${project.id}=IFCPROJECT(${ifcString(project.name)},${ifcString(project.name)},$,${ownerHistoryId},$,(${contextId}),$);`);
+  p(`${fmtId(personId)}=IFCPERSON(${ifcString('')},${ifcString('Floor Plannito')},${ifcString('')},(${ifcString('')}),(${ifcString('')}),(${ifcString('')}));`);
+  p(`${fmtId(orgId)}=IFCORGANIZATION(${ifcString('')},${ifcString('Floor Plannito')},${ifcString('')},(${ifcString('')}),(${ifcString('')}));`);
+  const timestamp = document.metadata.updatedAt ? Math.floor(new Date(document.metadata.updatedAt).getTime() / 1000) : 0;
+  p(`${fmtId(ownerHistoryId)}=IFCOWNERHISTORY(${fmtId(personId)},${fmtId(orgId)},$,.NOCHANGE.,$,$,${timestamp},${ifcString('')},${ifcString('')});`);
 
-  // Site
-  p(`#${defaultSite.id}=IFCSITE(${ifcString(defaultSite.name)},${ifcString(defaultSite.name)},$,${ownerHistoryId},$,$,${ifcString('.')},$,.,.,.,${fin(0)},${fin(0)},${fin(0)},${ifcString(defaultSite.compositionType)});`);
+  // Project: IfcProject(GlobalId, OwnerHistory, Name, Description, ObjectType,
+  //                     ObjectPlacement, Representation, LongName, Phase,
+  //                     RepresentationContexts, UnitsInContext)
+  p(`${fmtId(project.id)}=IFCPROJECT(${ifcString(project.name)},${fmtId(ownerHistoryId)},${ifcString(project.name)},$,.NOTDEFINED.,$,.NOTDEFINED.,$.,(${fmtId(contextId)}),${fmtId(unitAssignId)});`);
 
-  // Building
-  p(`#${defaultBuilding.id}=IFCBUILDING(${ifcString(defaultBuilding.name)},${ifcString(defaultBuilding.name)},$,${ownerHistoryId},$,$,${ifcString('.')},$,.,.,${fin(0)},$,${ifcString(defaultBuilding.compositionType)});`);
+  // Site: IfcSite(GlobalId, OwnerHistory, Name, Description, ObjectType,
+  //               ObjectPlacement, Representation, LongName, CompositionType,
+  //               RefLatitude, RefLongitude, RefElevation, LandTitleNumber, SiteAddress)
+  p(`${fmtId(defaultSite.id)}=IFCSITE(${ifcString(defaultSite.name)},${fmtId(ownerHistoryId)},${ifcString(defaultSite.name)},$,.NOTDEFINED.,$,.NOTDEFINED.,.,.ELEMENT.,$,$,.0.,$,$);`);
 
-  // Aggregate: Project → Site → Building
-  p(`#${project.id}=IFCRELAGGREGATES(${ifcString('ProjectSite')},$,$,${project.id},(${defaultSite.id}));`);
-  p(`#${project.id}=IFCRELAGGREGATES(${ifcString('SiteBuilding')},$,$,${defaultSite.id},(${defaultBuilding.id}));`);
+  // Building: IfcBuilding(GlobalId, OwnerHistory, Name, Description, ObjectType,
+  //                       ObjectPlacement, Representation, LongName, CompositionType,
+  //                       ElevationOfRefHeight, ElevationOfTerrain, BuildingAddress)
+  p(`${fmtId(defaultBuilding.id)}=IFCBUILDING(${ifcString(defaultBuilding.name)},${fmtId(ownerHistoryId)},${ifcString(defaultBuilding.name)},$,.NOTDEFINED.,$,.NOTDEFINED.,.,.ELEMENT.,${fin(0)},$,.);`);
+
+  // Aggregate: Project → Site → Building  (each relationship gets its own ID)
+  const aggrSiteId = nextId();
+  p(`${fmtId(aggrSiteId)}=IFCRELAGGREGATES(${ifcString('ProjectSite')},${fmtId(ownerHistoryId)},$,.,${fmtId(project.id)},(${fmtId(defaultSite.id)}));`);
+  const aggrBuildingId = nextId();
+  p(`${fmtId(aggrBuildingId)}=IFCRELAGGREGATES(${ifcString('SiteBuilding')},${fmtId(ownerHistoryId)},$,.,${fmtId(defaultSite.id)},(${fmtId(defaultBuilding.id)}));`);
 
   // Storeys
   const storeyRefs: string[] = [];
-  for (const storey of storeys) {
+  for (let si = 0; si < storeys.length; si++) {
+    const storey = storeys[si];
     const storeyPlacement = nextId();
     const storeyPoint = nextId();
-    p(`#${storeyPoint}=IFCCARTESIANPOINT((${fin(0)},${fin(0)},${fin(storey.elevation)}));`);
-    p(`#${storeyPlacement}=IFCLOCALPLACEMENT(${storeyRefs.length > 0 ? storeyRefs[storeyRefs.length - 1] : defaultBuilding.id},${storeyPoint});`);
-    p(`#${storey.id}=IFCBUILDINGSTOREY(${ifcString(storey.name)},${ifcString(storey.name)},$,${ownerHistoryId},${storeyPlacement},$,$,${ifcString('.')},.,${fin(storey.elevation)},${fin(0)});`);
-    storeyRefs.push(storey.id);
+    p(`${fmtId(storeyPoint)}=IFCCARTESIANPOINT((${fin(0)},${fin(0)},${fin(storey.elevation)}));`);
+    const parentPlacement = si > 0 ? storeyRefs[si - 1] : fmtId(defaultBuilding.id);
+    p(`${fmtId(storeyPlacement)}=IFCLOCALPLACEMENT(${parentPlacement},${fmtId(storeyPoint)});`);
+    // IfcBuildingStorey(GlobalId, OwnerHistory, Name, Description, ObjectType,
+    //                    ObjectPlacement, Representation, LongName, CompositionType, Elevation)
+    p(`${fmtId(storey.id)}=IFCBUILDINGSTOREY(${ifcString(storey.name)},${fmtId(ownerHistoryId)},${ifcString(storey.name)},$,.NOTDEFINED.,${fmtId(storeyPlacement)},$,.NOTDEFINED.,.,${fin(storey.elevation)});`);
+    storeyRefs.push(fmtId(storey.id));
   }
 
   // Aggregate: Building → Storeys
   if (storeyRefs.length > 0) {
-    p(`#${nextId()}=IFCRELAGGREGATES(${ifcString('BuildingStoreys')},$,$,${defaultBuilding.id},(${storeyRefs.join(',')}));`);
+    const aggrStoreyId = nextId();
+    p(`${fmtId(aggrStoreyId)}=IFCRELAGGREGATES(${ifcString('BuildingStoreys')},${fmtId(ownerHistoryId)},$,.,${fmtId(defaultBuilding.id)},(${storeyRefs.join(',')}));`);
   }
 
-  // Helper: create a polyline representation for a polygon
+  // ── Helper: create a polyline representation for a polygon ──
   function createPolylineRep(points: { x: number; y: number }[], elevation: number): string {
     const pointIds: string[] = [];
     for (const pt of points) {
       const pid = nextId();
-      p(`#${pid}=IFCCARTESIANPOINT((${fin(pt.x)},${fin(pt.y)},${fin(elevation)}));`);
-      pointIds.push(pid);
+      p(`${fmtId(pid)}=IFCCARTESIANPOINT((${fin(pt.x)},${fin(pt.y)},${fin(elevation)}));`);
+      pointIds.push(fmtId(pid));
     }
     // Close the polyline
     if (points.length > 0) {
-      const firstPid = pointIds[0];
-      pointIds.push(firstPid);
+      pointIds.push(pointIds[0]);
     }
     const polylineId = nextId();
-    p(`#${polylineId}=IFCPOLYLINE((${pointIds.join(',')}));`);
-    return polylineId;
+    p(`${fmtId(polylineId)}=IFCPOLYLINE((${pointIds.join(',')}));`);
+    return fmtId(polylineId);
   }
 
   function createArbitraryClosedProfileDef(outerCurveId: string): string {
     const profId = nextId();
-    p(`#${profId}=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${outerCurveId});`);
-    return profId;
+    p(`${fmtId(profId)}=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${outerCurveId});`);
+    return fmtId(profId);
   }
 
   function createLocalPlacement(x: number, y: number, z: number, parent?: string): string {
     const pointId = nextId();
     const placementId = nextId();
-    p(`#${pointId}=IFCCARTESIANPOINT((${fin(x)},${fin(y)},${fin(z)}));`);
+    p(`${fmtId(pointId)}=IFCCARTESIANPOINT((${fin(x)},${fin(y)},${fin(z)}));`);
     if (parent) {
-      p(`#${placementId}=IFCLOCALPLACEMENT(${parent},#${pointId});`);
+      p(`${fmtId(placementId)}=IFCLOCALPLACEMENT(${parent},${fmtId(pointId)});`);
     } else {
-      p(`#${placementId}=IFCLOCALPLACEMENT($,$#${pointId});`);
+      p(`${fmtId(placementId)}=IFCLOCALPLACEMENT($,${fmtId(pointId)});`);
     }
-    return placementId;
+    return fmtId(placementId);
   }
 
   // Walls
@@ -448,23 +485,22 @@ export function exportToIfc(document: ProjectDocument): string {
     // Axis representation
     const startPt = nextId();
     const endPt = nextId();
-    p(`#${startPt}=IFCCARTESIANPOINT((${fin(wall.startX)},${fin(wall.startY)},${fin(0)}));`);
-    p(`#${endPt}=IFCCARTESIANPOINT((${fin(wall.endX)},${fin(wall.endY)},${fin(0)}));`);
+    p(`${fmtId(startPt)}=IFCCARTESIANPOINT((${fin(wall.startX)},${fin(wall.startY)},${fin(0)}));`);
+    p(`${fmtId(endPt)}=IFCCARTESIANPOINT((${fin(wall.endX)},${fin(wall.endY)},${fin(0)}));`);
 
     const axisId = nextId();
-    p(`#${axisId}=IFCPOLYLINE((${startPt},${endPt}));`);
+    p(`${fmtId(axisId)}=IFCPOLYLINE((${fmtId(startPt)},${fmtId(endPt)}));`);
 
     // Extrusion: sweep solid from axis
     const dirId = nextId();
-    p(`#${dirId}=IFCDIRECTION((0.,1.,0.));`);
+    p(`${fmtId(dirId)}=IFCDIRECTION((0.,1.,0.));`);
 
     const axis2Placement = nextId();
     const axis2Loc = nextId();
-    p(`#${axis2Loc}=IFCCARTESIANPOINT((${fin(wall.startX)},${fin(wall.startY)},${fin(0)}));`);
-    p(`#${axis2Placement}=IFCAXIS2PLACEMENT3D(#${axis2Loc},#${dirId},$);`);
+    p(`${fmtId(axis2Loc)}=IFCCARTESIANPOINT((${fin(wall.startX)},${fin(wall.startY)},${fin(0)}));`);
+    p(`${fmtId(axis2Placement)}=IFCAXIS2PLACEMENT3D(${fmtId(axis2Loc)},${fmtId(dirId)},$);`);
 
     // Use extruded area solid: a rectangle cross-section swept along the wall axis
-    // Simplified: rectangular profile
     const polylineId = createPolylineRep([
       { x: -wall.thickness / 2, y: 0 },
       { x: wall.thickness / 2, y: 0 },
@@ -480,18 +516,18 @@ export function exportToIfc(document: ProjectDocument): string {
     const len = Math.hypot(dx, dy);
     const ux = len > 0 ? dx / len : 1;
     const uy = len > 0 ? dy / len : 0;
-    p(`#${extDir}=IFCDIRECTION((${fin(ux)},${fin(uy)},0.));`);
+    p(`${fmtId(extDir)}=IFCDIRECTION((${fin(ux)},${fin(uy)},0.));`);
 
     const repId = nextId();
-    p(`#${repId}=IFCEXTRIUDEDAREASOLID(${profId},#${axis2Placement},#${extDir},${fin(wallLen)});`);
+    p(`${fmtId(repId)}=IFCEXTRIUDEDAREASOLID(${profId},${fmtId(axis2Placement)},${fmtId(extDir)},${fin(wallLen)});`);
 
     // Shape representation
     const shapeRepId = nextId();
-    p(`#${shapeRepId}=IFCSHAPEREPRESENTATION(${contextId},${ifcString('Body')},${ifcString('SweptSolid')},(${repId}));`);
+    p(`${fmtId(shapeRepId)}=IFCSHAPEREPRESENTATION(${fmtId(contextId)},${ifcString('Body')},${ifcString('SweptSolid')},(${fmtId(repId)}));`);
 
     // Product definition shape
     const prodShapeId = nextId();
-    p(`#${prodShapeId}=IFCPRODUCTDEFINITIONSHAPE($,$,(${shapeRepId}));`);
+    p(`${fmtId(prodShapeId)}=IFCPRODUCTDEFINITIONSHAPE($,$,(${fmtId(shapeRepId)}));`);
 
     // Local placement at midpoint
     const midX = (wall.startX + wall.endX) / 2;
@@ -500,14 +536,14 @@ export function exportToIfc(document: ProjectDocument): string {
 
     // IfcWallStandardCase
     const wallId = nextId();
-    p(`#${wallId}=IFCWALLSTANDARDCASE(${ifcString(wall.name)},${ifcString(wall.name)},$,${ownerHistoryId},#${wallPlacement},${prodShapeId},$);`);
-    wallProductIds.push(wallId);
+    p(`${fmtId(wallId)}=IFCWALLSTANDARDCASE(${ifcString(wall.name)},${fmtId(ownerHistoryId)},${ifcString(wall.name)},$,.NOTDEFINED.,${wallPlacement},${prodShapeId},$);`);
+    wallProductIds.push(fmtId(wallId));
 
     // Contain in storey
     const relId = nextId();
-    const storeyRef = storeyRefs[0] || '';
+    const storeyRef = storeyRefs.length > 0 ? storeyRefs[0] : '';
     if (storeyRef) {
-      p(`#${relId}=IFCRELCONTAINEDINSPATIALSTRUCTURE(${ifcString('')},$,$,(${wallId}),${storeyRef});`);
+      p(`${fmtId(relId)}=IFCRELCONTAINEDINSPATIALSTRUCTURE(${ifcString('')},${fmtId(ownerHistoryId)},$,.,(${fmtId(wallId)}),${storeyRef});`);
     }
   }
 
@@ -515,50 +551,51 @@ export function exportToIfc(document: ProjectDocument): string {
   for (const door of doors) {
     const doorPlacement = createLocalPlacement(door.x, door.y, defaultLayerElevation);
     const doorId = nextId();
-    // Simplified representation
-    const repId = nextId();
     const pt1 = nextId();
     const pt2 = nextId();
     const pt3 = nextId();
     const pt4 = nextId();
-    p(`#${pt1}=IFCCARTESIANPOINT((${fin(0)},${fin(0)},0.));`);
-    p(`#${pt2}=IFCCARTESIANPOINT((${fin(door.width)},${fin(0)},0.));`);
-    p(`#${pt3}=IFCCARTESIANPOINT((${fin(door.width)},${fin(0)},${fin(door.height)}));`);
-    p(`#${pt4}=IFCCARTESIANPOINT((${fin(0)},${fin(0)},${fin(door.height)}));`);
+    p(`${fmtId(pt1)}=IFCCARTESIANPOINT((${fin(0)},${fin(0)},0.));`);
+    p(`${fmtId(pt2)}=IFCCARTESIANPOINT((${fin(door.width)},${fin(0)},0.));`);
+    p(`${fmtId(pt3)}=IFCCARTESIANPOINT((${fin(door.width)},${fin(0)},${fin(door.height)}));`);
+    p(`${fmtId(pt4)}=IFCCARTESIANPOINT((${fin(0)},${fin(0)},${fin(door.height)}));`);
     const polylineId = nextId();
-    p(`#${polylineId}=IFCPOLYLINE((${pt1},${pt2},${pt3},${pt4},${pt1}));`);
+    p(`${fmtId(polylineId)}=IFCPOLYLINE((${fmtId(pt1)},${fmtId(pt2)},${fmtId(pt3)},${fmtId(pt4)},${fmtId(pt1)}));`);
     const faceId = nextId();
-    p(`#${faceId}=IFCFACE(${polylineId});`);
+    p(`${fmtId(faceId)}=IFCFACE(${fmtId(polylineId)});`);
     const shapeRepId = nextId();
-    p(`#${shapeRepId}=IFCSHAPEREPRESENTATION(${contextId},${ifcString('Body')},${ifcString('Brep')},(${faceId}));`);
+    p(`${fmtId(shapeRepId)}=IFCSHAPEREPRESENTATION(${fmtId(contextId)},${ifcString('Body')},${ifcString('Brep')},(${fmtId(faceId)}));`);
     const prodShapeId = nextId();
-    p(`#${prodShapeId}=IFCPRODUCTDEFINITIONSHAPE($,$,(${shapeRepId}));`);
+    p(`${fmtId(prodShapeId)}=IFCPRODUCTDEFINITIONSHAPE($,$,(${fmtId(shapeRepId)}));`);
 
-    p(`#${doorId}=IFCDOOR(${ifcString(door.name)},${ifcString(door.name)},$,${ownerHistoryId},#${doorPlacement},${prodShapeId},$,${ifcString('')},${fin(door.width)},${fin(door.height)});`);
+    // IfcDoor(GlobalId, OwnerHistory, Name, Description, ObjectType,
+    //         ObjectPlacement, Representation, OverallWidth, OverallHeight)
+    p(`${fmtId(doorId)}=IFCDOOR(${ifcString(door.name)},${fmtId(ownerHistoryId)},${ifcString(door.name)},$,.NOTDEFINED.,${doorPlacement},${prodShapeId},${fin(door.width)},${fin(door.height)});`);
   }
 
   // Windows
   for (const win of windows) {
     const winPlacement = createLocalPlacement(win.x, win.y, defaultLayerElevation);
     const winId = nextId();
-    // Simplified window representation
     const pt1 = nextId();
     const pt2 = nextId();
     const pt3 = nextId();
     const pt4 = nextId();
-    p(`#${pt1}=IFCCARTESIANPOINT((${fin(0)},${fin(0)},0.));`);
-    p(`#${pt2}=IFCCARTESIANPOINT((${fin(win.width)},${fin(0)},0.));`);
-    p(`#${pt3}=IFCCARTESIANPOINT((${fin(win.width)},${fin(0)},${fin(win.height)}));`);
-    p(`#${pt4}=IFCCARTESIANPOINT((${fin(0)},${fin(0)},${fin(win.height)}));`);
+    p(`${fmtId(pt1)}=IFCCARTESIANPOINT((${fin(0)},${fin(0)},0.));`);
+    p(`${fmtId(pt2)}=IFCCARTESIANPOINT((${fin(win.width)},${fin(0)},0.));`);
+    p(`${fmtId(pt3)}=IFCCARTESIANPOINT((${fin(win.width)},${fin(0)},${fin(win.height)}));`);
+    p(`${fmtId(pt4)}=IFCCARTESIANPOINT((${fin(0)},${fin(0)},${fin(win.height)}));`);
     const polylineId = nextId();
-    p(`#${polylineId}=IFCPOLYLINE((${pt1},${pt2},${pt3},${pt4},${pt1}));`);
+    p(`${fmtId(polylineId)}=IFCPOLYLINE((${fmtId(pt1)},${fmtId(pt2)},${fmtId(pt3)},${fmtId(pt4)},${fmtId(pt1)}));`);
     const faceId = nextId();
-    p(`#${faceId}=IFCFACE(${polylineId});`);
+    p(`${fmtId(faceId)}=IFCFACE(${fmtId(polylineId)});`);
     const shapeRepId = nextId();
-    p(`#${shapeRepId}=IFCSHAPEREPRESENTATION(${contextId},${ifcString('Body')},${ifcString('Brep')},(${faceId}));`);
+    p(`${fmtId(shapeRepId)}=IFCSHAPEREPRESENTATION(${fmtId(contextId)},${ifcString('Body')},${ifcString('Brep')},(${fmtId(faceId)}));`);
     const prodShapeId = nextId();
-    p(`#${prodShapeId}=IFCPRODUCTDEFINITIONSHAPE($,$,(${shapeRepId}));`);
-    p(`#${winId}=IFCWINDOW(${ifcString(win.name)},${ifcString(win.name)},$,${ownerHistoryId},#${winPlacement},${prodShapeId},$,${fin(win.width)},${fin(win.height)});`);
+    p(`${fmtId(prodShapeId)}=IFCPRODUCTDEFINITIONSHAPE($,$,(${fmtId(shapeRepId)}));`);
+    // IfcWindow(GlobalId, OwnerHistory, Name, Description, ObjectType,
+    //           ObjectPlacement, Representation, OverallHeight, OverallWidth)
+    p(`${fmtId(winId)}=IFCWINDOW(${ifcString(win.name)},${fmtId(ownerHistoryId)},${ifcString(win.name)},$,.NOTDEFINED.,${winPlacement},${prodShapeId},${fin(win.height)},${fin(win.width)});`);
   }
 
   // Slabs
@@ -567,41 +604,40 @@ export function exportToIfc(document: ProjectDocument): string {
     const polylineId = createPolylineRep(slab.vertices, 0);
     const profId = createArbitraryClosedProfileDef(polylineId);
     const extDir = nextId();
-    p(`#${extDir}=IFCDIRECTION((0.,0.,1.));`);
+    p(`${fmtId(extDir)}=IFCDIRECTION((0.,0.,1.));`);
     const slabPlacementId = createLocalPlacement(0, 0, slab.elevation);
     const repId = nextId();
-    p(`#${repId}=IFCEXTRIUDEDAREASOLID(${profId},#${slabPlacementId},#${extDir},${fin(slab.thickness)});`);
+    p(`${fmtId(repId)}=IFCEXTRIUDEDAREASOLID(${profId},${slabPlacementId},${fmtId(extDir)},${fin(slab.thickness)});`);
     const shapeRepId = nextId();
-    p(`#${shapeRepId}=IFCSHAPEREPRESENTATION(${contextId},${ifcString('Body')},${ifcString('SweptSolid')},(${repId}));`);
+    p(`${fmtId(shapeRepId)}=IFCSHAPEREPRESENTATION(${fmtId(contextId)},${ifcString('Body')},${ifcString('SweptSolid')},(${fmtId(repId)}));`);
     const prodShapeId = nextId();
-    p(`#${prodShapeId}=IFCPRODUCTDEFINITIONSHAPE($,$,(${shapeRepId}));`);
+    p(`${fmtId(prodShapeId)}=IFCPRODUCTDEFINITIONSHAPE($,$,(${fmtId(shapeRepId)}));`);
 
-    // Use a proper local placement at 0,0,slab.elevation
     const slabPlacement2 = createLocalPlacement(0, 0, slab.elevation);
 
     const slabId = nextId();
-    p(`#${slabId}=IFCSLAB(${ifcString(slab.name)},${ifcString(slab.name)},$,${ownerHistoryId},#${slabPlacement2},${prodShapeId},$,${ifcString('FLOOR')});`);
+    p(`${fmtId(slabId)}=IFCSLAB(${ifcString(slab.name)},${fmtId(ownerHistoryId)},${ifcString(slab.name)},$,.NOTDEFINED.,${slabPlacement2},${prodShapeId},.FLOOR.);`);
   }
 
   // Columns
   for (const column of columns) {
     const colPlacement = createLocalPlacement(column.x, column.y, defaultLayerElevation);
     const colId = nextId();
-    p(`#${colId}=IFCCOLUMN(${ifcString(column.name)},${ifcString(column.name)},$,${ownerHistoryId},#${colPlacement},$,$,${ifcString('COLUMN')});`);
+    p(`${fmtId(colId)}=IFCCOLUMN(${ifcString(column.name)},${fmtId(ownerHistoryId)},${ifcString(column.name)},$,.NOTDEFINED.,${colPlacement},$,.COLUMN.);`);
   }
 
   // Beams
   for (const beam of beams) {
     const beamPlacement = createLocalPlacement(beam.startX, beam.startY, defaultLayerElevation + 2.5);
     const beamId = nextId();
-    p(`#${beamId}=IFCBEAM(${ifcString(beam.name)},${ifcString(beam.name)},$,${ownerHistoryId},#${beamPlacement},$,$,${ifcString('BEAM')});`);
+    p(`${fmtId(beamId)}=IFCBEAM(${ifcString(beam.name)},${fmtId(ownerHistoryId)},${ifcString(beam.name)},$,.NOTDEFINED.,${beamPlacement},$,.BEAM.);`);
   }
 
   // Stairs
   for (const stair of stairs) {
     const stairPlacement = createLocalPlacement(stair.startX, stair.startY, defaultLayerElevation);
     const stairId = nextId();
-    p(`#${stairId}=IFCSTAIR(${ifcString(stair.name)},${ifcString(stair.name)},$,${ownerHistoryId},#${stairPlacement},$,$,${ifcString('STAIR')});`);
+    p(`${fmtId(stairId)}=IFCSTAIR(${ifcString(stair.name)},${fmtId(ownerHistoryId)},${ifcString(stair.name)},$,.NOTDEFINED.,${stairPlacement},$,.STAIR.);`);
   }
 
   // Roofs
@@ -610,18 +646,18 @@ export function exportToIfc(document: ProjectDocument): string {
     const polylineId = createPolylineRep(roof.vertices, 0);
     const profId = createArbitraryClosedProfileDef(polylineId);
     const extDir = nextId();
-    p(`#${extDir}=IFCDIRECTION((0.,0.,1.));`);
+    p(`${fmtId(extDir)}=IFCDIRECTION((0.,0.,1.));`);
     const roofElevation = roof.elevation;
     const roofPlacementId = createLocalPlacement(0, 0, roofElevation);
     const repId = nextId();
-    p(`#${repId}=IFCEXTRIUDEDAREASOLID(${profId},#${roofPlacementId},#${extDir},${fin(0.2)});`);
+    p(`${fmtId(repId)}=IFCEXTRIUDEDAREASOLID(${profId},${roofPlacementId},${fmtId(extDir)},${fin(0.2)});`);
     const shapeRepId = nextId();
-    p(`#${shapeRepId}=IFCSHAPEREPRESENTATION(${contextId},${ifcString('Body')},${ifcString('SweptSolid')},(${repId}));`);
+    p(`${fmtId(shapeRepId)}=IFCSHAPEREPRESENTATION(${fmtId(contextId)},${ifcString('Body')},${ifcString('SweptSolid')},(${fmtId(repId)}));`);
     const prodShapeId = nextId();
-    p(`#${prodShapeId}=IFCPRODUCTDEFINITIONSHAPE($,$,(${shapeRepId}));`);
+    p(`${fmtId(prodShapeId)}=IFCPRODUCTDEFINITIONSHAPE($,$,(${fmtId(shapeRepId)}));`);
     const roofPlacement2 = createLocalPlacement(0, 0, roofElevation);
     const roofId = nextId();
-    p(`#${roofId}=IFCROOF(${ifcString(roof.name)},${ifcString(roof.name)},$,${ownerHistoryId},#${roofPlacement2},${prodShapeId},$,${ifcString(roof.roofType.toUpperCase())});`);
+    p(`${fmtId(roofId)}=IFCROOF(${ifcString(roof.name)},${fmtId(ownerHistoryId)},${ifcString(roof.name)},$,.NOTDEFINED.,${roofPlacement2},${prodShapeId},.${ifcString(roof.roofType.toUpperCase())}.);`);
   }
 
   // Spaces from rooms
@@ -630,17 +666,17 @@ export function exportToIfc(document: ProjectDocument): string {
     const polylineId = createPolylineRep(space.vertices, 0);
     const profId = createArbitraryClosedProfileDef(polylineId);
     const extDir = nextId();
-    p(`#${extDir}=IFCDIRECTION((0.,0.,1.));`);
+    p(`${fmtId(extDir)}=IFCDIRECTION((0.,0.,1.));`);
     const spacePlacementId = createLocalPlacement(0, 0, space.elevation);
     const repId = nextId();
-    p(`#${repId}=IFCEXTRIUDEDAREASOLID(${profId},#${spacePlacementId},#${extDir},${fin(2.7)});`);
+    p(`${fmtId(repId)}=IFCEXTRIUDEDAREASOLID(${profId},${spacePlacementId},${fmtId(extDir)},${fin(2.7)});`);
     const shapeRepId = nextId();
-    p(`#${shapeRepId}=IFCSHAPEREPRESENTATION(${contextId},${ifcString('Body')},${ifcString('SweptSolid')},(${repId}));`);
+    p(`${fmtId(shapeRepId)}=IFCSHAPEREPRESENTATION(${fmtId(contextId)},${ifcString('Body')},${ifcString('SweptSolid')},(${fmtId(repId)}));`);
     const prodShapeId = nextId();
-    p(`#${prodShapeId}=IFCPRODUCTDEFINITIONSHAPE($,$,(${shapeRepId}));`);
+    p(`${fmtId(prodShapeId)}=IFCPRODUCTDEFINITIONSHAPE($,$,(${fmtId(shapeRepId)}));`);
     const spacePlacement2 = createLocalPlacement(0, 0, space.elevation);
     const spaceId = nextId();
-    p(`#${spaceId}=IFCSPACE(${ifcString(space.name)},${ifcString(space.longName)},$,${ownerHistoryId},#${spacePlacement2},${prodShapeId},$,${ifcString('SPACE')});`);
+    p(`${fmtId(spaceId)}=IFCSPACE(${ifcString(space.name)},${fmtId(ownerHistoryId)},${ifcString(space.longName)},$,.NOTDEFINED.,${spacePlacement2},${prodShapeId},.SPACE.);`);
   }
 
   p('ENDSEC;');

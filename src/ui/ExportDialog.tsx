@@ -105,7 +105,7 @@ export function ExportDialog({ db, document, activeLayerId, flush, onClose }: Ex
       <label><input type="radio" checked={format === 'project'} onChange={() => setFormat('project')} /> Editable project backup</label>
       <label><input type="radio" checked={format === 'svg'} onChange={() => setFormat('svg')} /> Clean SVG</label>
       <label><input type="radio" checked={format === 'png'} onChange={() => setFormat('png')} /> PNG image</label>
-      {hasSheets && <label><input type="radio" checked={format === 'pdf'} onChange={() => setFormat('pdf')} /> Multi-sheet PDF ({document.sheets.length} sheet{document.sheets.length !== 1 ? 's' : ''})</label>}
+      {hasSheets && <label><input type="radio" checked={format === 'pdf'} onChange={() => setFormat('pdf')} /> Raster PDF ({document.sheets.length} sheet{document.sheets.length !== 1 ? 's' : ''})</label>}
       <label><input type="radio" checked={format === 'csv'} onChange={() => setFormat('csv')} /> Schedules CSV</label>
       <label><input type="radio" checked={format === 'dxf'} onChange={() => setFormat('dxf')} /> DXF drawing</label>
     </fieldset>

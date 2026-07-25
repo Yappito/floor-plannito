@@ -17,4 +17,20 @@ describe('entity editability', () => {
     expect(isEntityEditable(document, lockedLabel.id)).toBe(false);
     expect(areEntitiesEditable(document, [unlockedLabel.id, lockedLabel.id])).toBe(false);
   });
+
+  it('resolves room layer and editability', () => {
+    const document = createDefaultProject();
+    const unlockedLayer = document.layers[0];
+    const lockedLayer = { ...unlockedLayer, id: createId(), levelId: createId(), name: 'Locked', locked: true };
+    document.layers.push(lockedLayer);
+    const unlockedRoom = { id: createId(), layerId: unlockedLayer.id, name: 'Room', wallIds: [], labelPosition: { x: 0, y: 0 }, fill: null, materialTag: null, ceilingHeight: null, hatchPattern: 'none' as const, hatchScale: 1, hatchColor: null };
+    const lockedRoom = { ...unlockedRoom, id: createId(), layerId: lockedLayer.id, name: 'Locked Room' };
+    document.rooms.push(unlockedRoom, lockedRoom);
+
+    expect(entityLayerId(document, unlockedRoom.id)).toBe(unlockedLayer.id);
+    expect(entityLayerId(document, lockedRoom.id)).toBe(lockedLayer.id);
+    expect(isEntityEditable(document, unlockedRoom.id)).toBe(true);
+    expect(isEntityEditable(document, lockedRoom.id)).toBe(false);
+    expect(areEntitiesEditable(document, [unlockedRoom.id, lockedRoom.id])).toBe(false);
+  });
 });

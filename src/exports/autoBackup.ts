@@ -11,6 +11,14 @@ export interface AutoBackupStatus {
   lastResult: 'success' | 'error' | null;
 }
 
+// Name pattern for application-owned backups (ISO timestamp, no suffix conflict with manual exports).
+const BACKUP_NAME_PATTERN = /^floor-plannito-backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.floorplannito$/;
+
+/** Check if a file name matches the application-owned backup naming grammar. */
+export function isAppOwnedBackup(name: string): boolean {
+  return BACKUP_NAME_PATTERN.test(name);
+}
+
 // The File System Access API is experimental; default DOM lib types don't include
 // queryPermission, values(), getFileHandle, createWritable, or removeEntry.
 // We define a local interface for the subset we use.
@@ -25,7 +33,7 @@ interface BackupFileHandle {
   createWritable(): Promise<BackupWritable>;
 }
 interface BackupWritable {
-  write(data: string): Promise<void>;
+  write(data: Blob | Uint8Array | string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -73,13 +81,19 @@ export async function requestBackupFolder(): Promise<void> {
   }
 }
 
+/** Set an externally-detected error in the auto-backup state (e.g. archive creation failure). */
+export function setAutoBackupError(message: string): void {
+  _state = { ..._state, error: message };
+  notify();
+}
+
 export function revokeBackupFolder(): void {
   folderHandle = null;
   _state = { ..._state, permissionGranted: false, folderName: null, error: null };
   notify();
 }
 
-export async function writeBackup(json: string, maxBackups = 10): Promise<void> {
+export async function writeBackup(archiveBlob: Blob, maxBackups = 10): Promise<void> {
   if (!folderHandle) {
     _state = { ..._state, error: 'No backup folder selected' };
     notify();
@@ -104,13 +118,15 @@ export async function writeBackup(json: string, maxBackups = 10): Promise<void> 
     // Create the backup file
     const fileHandle = await h.getFileHandle(fileName, { create: true });
     const writable = await fileHandle.createWritable();
-    await writable.write(json);
+    await writable.write(archiveBlob);
     await writable.close();
 
-    // Rotate: keep only the last N backups
+    // Rotate: keep only the last N application-owned backups.
+    // Only delete files matching the generated backup name grammar so that
+    // manual exports, legacy files, and unknown files are never removed.
     const entries: { name: string }[] = [];
     for await (const entry of h.values()) {
-      if (entry.kind === 'file' && entry.name.endsWith('.floorplannito')) {
+      if (entry.kind === 'file' && isAppOwnedBackup(entry.name)) {
         entries.push({ name: entry.name });
       }
     }

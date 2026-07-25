@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createDefaultProject } from '../domain/defaults';
 import { createId } from '../domain/defaults';
-import { createSnapshot, compareSnapshots, entityCountDiff } from './snapshots';
+import { createSnapshot, compareSnapshots, entityCountDiff, normalizeSnapshotJson, MAX_SNAPSHOT_PAYLOAD_BYTES } from './snapshots';
 
 describe('createSnapshot', () => {
   it('creates a snapshot with the given name', () => {
@@ -19,6 +19,44 @@ describe('createSnapshot', () => {
     doc.metadata.name = 'Changed';
     expect(JSON.parse(snapshot.documentJson).metadata.name).toBe('Test');
   });
+
+  it('excludes the snapshot collection from the payload', () => {
+    const doc = createDefaultProject('Test', 'metric') as Record<string, unknown>;
+    doc.snapshots = [{ id: 'nested', name: 'Nested', createdAt: '2026-01-01', description: '', documentJson: '{}' }];
+    const snapshot = createSnapshot(doc as never, 'Test snapshot');
+    const parsed = JSON.parse(snapshot.documentJson);
+    expect(parsed.snapshots).toBeUndefined();
+  });
+
+  it('rejects oversized payloads', () => {
+    const doc = createDefaultProject('Test', 'metric');
+    // Add enough data to exceed the limit
+    const bigStr = 'x'.repeat(MAX_SNAPSHOT_PAYLOAD_BYTES + 1);
+    doc.metadata.description = bigStr;
+    expect(() => createSnapshot(doc, 'Oversized')).toThrow('exceeds');
+  });
+});
+
+describe('normalizeSnapshotJson', () => {
+  it('strips embedded snapshots from legacy payloads', () => {
+    const doc = createDefaultProject('Test', 'metric');
+    const withSnapshots = { ...doc, snapshots: [{ id: 's1', name: 'Legacy', createdAt: '', description: '', documentJson: '{}' }] };
+    const json = JSON.stringify(withSnapshots);
+    const normalized = normalizeSnapshotJson(json);
+    const parsed = JSON.parse(normalized);
+    expect(parsed.snapshots).toBeUndefined();
+    expect(parsed.metadata.name).toBe('Test');
+  });
+
+  it('returns original JSON when no snapshots are embedded', () => {
+    const doc = createDefaultProject('Test', 'metric');
+    const json = JSON.stringify(doc);
+    expect(normalizeSnapshotJson(json)).toBe(json);
+  });
+
+  it('handles invalid JSON gracefully', () => {
+    expect(normalizeSnapshotJson('not json')).toBe('not json');
+  });
 });
 
 describe('compareSnapshots', () => {
@@ -35,13 +73,15 @@ describe('compareSnapshots', () => {
     const doc = createDefaultProject('Test', 'metric');
     const a = createSnapshot(doc, 'A');
     const layerId = doc.layers[0].id;
+    const startId = createId();
+    const endId = createId();
     doc.walls.push({
-      id: createId(), layerId, startVertexId: createId(), endVertexId: createId(),
+      id: createId(), layerId, startVertexId: startId, endVertexId: endId,
       thickness: 0.2, height: 3,
     });
     doc.vertices.push(
-      { id: createId(), layerId, x: 0, y: 0 },
-      { id: createId(), layerId, x: 5, y: 0 },
+      { id: startId, layerId, x: 0, y: 0 },
+      { id: endId, layerId, x: 5, y: 0 },
     );
     const b = createSnapshot(doc, 'B');
     const diff = compareSnapshots(a, b);

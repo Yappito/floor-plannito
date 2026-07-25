@@ -1,6 +1,12 @@
 import type { ProjectDocument, Snapshot } from '../domain/model';
 import { createId } from '../domain/defaults';
+import { migrateProjectDocument } from '../domain/migrations';
+
 import { generatePlanSvg } from './planExport';
+
+export const MAX_SNAPSHOTS = 20;
+export const MAX_SNAPSHOT_PAYLOAD_BYTES = 2 * 1024 * 1024; // 2 MiB per snapshot
+export const MAX_SNAPSHOT_AGGREGATE_BYTES = 8 * 1024 * 1024; // 8 MiB aggregate
 
 export interface SnapshotDiff {
   nameA: string;
@@ -12,16 +18,46 @@ export interface SnapshotDiff {
 }
 
 function parseDoc(snapshot: Snapshot): ProjectDocument {
-  return JSON.parse(snapshot.documentJson) as ProjectDocument;
+  const raw = JSON.parse(snapshot.documentJson);
+  return migrateProjectDocument(raw);
+}
+
+/** Normalize a snapshot's document JSON by stripping any embedded snapshot collection.
+ *  This handles legacy snapshots that were created before snapshots were excluded
+ *  from the payload. Returns the cleaned JSON string, or the original if no snapshots found. */
+export function normalizeSnapshotJson(original: string): string {
+  try {
+    const parsed = JSON.parse(original);
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.snapshots) && parsed.snapshots.length > 0) {
+      delete parsed.snapshots;
+      return JSON.stringify(parsed);
+    }
+  } catch {
+    // If parsing fails, return the original
+  }
+  return original;
+}
+
+function stripSnapshots(document: ProjectDocument): Record<string, unknown> {
+  const copy = { ...document } as unknown as Record<string, unknown>;
+  delete copy.snapshots;
+  return copy;
 }
 
 export function createSnapshot(document: ProjectDocument, name: string, description?: string): Snapshot {
+  // Exclude the snapshot collection from the payload to prevent recursive growth.
+  const payload = stripSnapshots(document);
+  const documentJson = JSON.stringify(payload);
+  const byteSize = new TextEncoder().encode(documentJson).length;
+  if (byteSize > MAX_SNAPSHOT_PAYLOAD_BYTES) {
+    throw new Error(`Snapshot payload (${byteSize} bytes) exceeds the ${MAX_SNAPSHOT_PAYLOAD_BYTES} byte limit.`);
+  }
   return {
     id: createId(),
     name,
     createdAt: new Date().toISOString(),
     description: description ?? '',
-    documentJson: JSON.stringify(document),
+    documentJson,
   };
 }
 

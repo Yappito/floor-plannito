@@ -18,7 +18,9 @@ export interface DerivedRoom {
  * earlier degree-two walk for the P0.2 corpus and existing callers.
  */
 export function deriveClosedRooms(document: Pick<ProjectDocument, 'vertices' | 'walls'>, layerId: string): DerivedRoom[] {
-  return extractRooms(document, layerId);
+  const result = extractRooms(document, layerId);
+  if (result.kind === 'too-complex') return [];
+  return result.rooms;
 }
 
 export function pointInPolygon(point: Vec2, polygon: readonly Vec2[]): boolean {

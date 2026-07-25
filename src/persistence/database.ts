@@ -169,7 +169,16 @@ export async function saveProject(
     if (current.persistedRevision !== expectedRevision) {
       throw new ProjectConflictError(document.id, expectedRevision, current.persistedRevision);
     }
-    const row = toRow(document, expectedRevision + 1);
+    // Preserve row-owned metadata (starred, tags, notes, viewState) that are not
+    // part of the document-owned fields. saveProject() updates only document-owned
+    // fields, timestamps, name, and the persisted revision.
+    const row: ProjectRow = {
+      ...toRow(document, expectedRevision + 1),
+      starred: current.starred,
+      tags: current.tags,
+      notes: current.notes,
+      viewState: current.viewState,
+    };
     await db.projects.put(row);
     return row;
   });
@@ -187,6 +196,29 @@ export async function renameProject(
   document.metadata.name = name.trim();
   document.metadata.updatedAt = new Date().toISOString();
   return saveProject(db, document, expectedRevision);
+}
+
+/** Remap asset metadata IDs in a document, including backgrounds and title-block logos. */
+function remapDocumentAssetIds(doc: Record<string, unknown>, assetIds: Map<string, string>): Record<string, unknown> {
+  const clone = structuredClone(doc);
+  // Remap backgrounds
+  if (Array.isArray(clone.backgrounds)) {
+    clone.backgrounds = (clone.backgrounds as { assetId: string }[]).map((bg) => ({
+      ...bg,
+      assetId: assetIds.get(bg.assetId) ?? bg.assetId,
+    }));
+  }
+  // Remap title-block logo references
+  if (Array.isArray(clone.sheets)) {
+    clone.sheets = (clone.sheets as { titleBlock: { logoAssetId: string | null } }[]).map((sheet) => ({
+      ...sheet,
+      titleBlock: {
+        ...sheet.titleBlock,
+        logoAssetId: sheet.titleBlock.logoAssetId ? (assetIds.get(sheet.titleBlock.logoAssetId) ?? sheet.titleBlock.logoAssetId) : null,
+      },
+    }));
+  }
+  return clone;
 }
 
 export async function duplicateProject(db: FloorPlanDatabase, id: string): Promise<ProjectRow> {
@@ -211,6 +243,24 @@ export async function duplicateProject(db: FloorPlanDatabase, id: string): Promi
       ...background,
       assetId: assetIds.get(background.assetId) ?? background.assetId,
     }));
+    // Remap title-block logo asset references
+    if (document.sheets) {
+      document.sheets = document.sheets.map((sheet) => ({
+        ...sheet,
+        titleBlock: {
+          ...sheet.titleBlock,
+          logoAssetId: sheet.titleBlock.logoAssetId ? (assetIds.get(sheet.titleBlock.logoAssetId) ?? sheet.titleBlock.logoAssetId) : null,
+        },
+      }));
+    }
+    // Remap snapshot asset metadata references
+    if (document.snapshots) {
+      document.snapshots = document.snapshots.map((snapshot) => {
+        const restored = JSON.parse(snapshot.documentJson);
+        const remapped = remapDocumentAssetIds(restored, assetIds);
+        return { ...snapshot, documentJson: JSON.stringify(remapped) };
+      });
+    }
 
     const row = toRow(validateProjectDocument(document), 0);
     await db.projects.add(row);

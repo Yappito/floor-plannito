@@ -431,7 +431,7 @@ export function deriveElevationView(
 
   // For each wall, project its face
   // We look at wall center and check if it's in view
-  const wallFaces: { x: number; baseElev: number; height: number; color: string; openings: { x: number; h: number; w: number }[] }[] = [];
+  const wallFaces: { x: number; width: number; baseElev: number; height: number; distAlongView: number; color: string; openings: { x: number; h: number; w: number }[] }[] = [];
 
   for (const wall of document.walls) {
     const startV = indexes.verticesById.get(wall.startVertexId);
@@ -485,8 +485,10 @@ export function deriveElevationView(
 
     wallFaces.push({
       x: faceX,
+      width: faceW,
       baseElev,
       height: Math.min(wall.height, viewHeight),
+      distAlongView,
       color: '#e0e8e0',
       openings: openingRects,
     });
@@ -519,14 +521,14 @@ export function deriveElevationView(
   // Ground line at elevation 0
   parts.push(`<line x1="${margin}" y1="${toSvgY(0)}" x2="${svgW - margin}" y2="${toSvgY(0)}" stroke="#333" stroke-width="0.6"/>`);
 
-  // Sort wall faces by distance along view direction (back to front)
-  wallFaces.sort((a, b) => a.x - b.x);
+  // Sort wall faces by distance along view direction (front to back)
+  wallFaces.sort((a, b) => a.distAlongView - b.distAlongView);
 
   // Draw wall faces
   for (const face of wallFaces) {
     const x = toSvgX(face.x);
     const y = toSvgY(face.baseElev + face.height);
-    const w = face.x < viewWidth ? scale * 0.3 : scale * 0.3; // approximate width
+    const w = Math.max(face.width * scale, 2); // projected facade width, minimum 2px
     const h = face.height * scale;
 
     parts.push(`<rect x="${x - w / 2}" y="${y}" width="${w}" height="${h}" fill="${face.color}" stroke="#314a40" stroke-width="0.4"/>`);

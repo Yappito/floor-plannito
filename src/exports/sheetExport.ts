@@ -22,6 +22,31 @@ function n(value: number): string {
   return String(Number(value.toFixed(5)));
 }
 
+/** Extract child content from a full SVG document, stripping the outer `<svg>` wrapper
+ *  and any XML declaration. Returns only the inner elements.
+ *  This is used to embed generated SVGs (plan, section, elevation) into a parent sheet SVG
+ *  while guaranteeing exactly one valid SVG/XML root in the final output. */
+function extractSvgContent(fullSvg: string): string {
+  let s = fullSvg.replace(/^(?:<\?xml[^>]*\?>)?\s*/i, '').trim();
+  const openIdx = s.indexOf('<svg');
+  if (openIdx === -1) return s;
+  const closeOpen = s.indexOf('>', openIdx);
+  if (closeOpen === -1) return s;
+  s = s.slice(closeOpen + 1);
+  const closeIdx = s.lastIndexOf('</svg>');
+  if (closeIdx !== -1) s = s.slice(0, closeIdx);
+  return s.trim();
+}
+
+/** Maximum safe canvas dimension in pixels (browser limit). */
+const MAX_CANVAS_PX = 16_384;
+/** Maximum megapixels per PDF page. */
+const MAX_MP_PER_PAGE = 40;
+/** Maximum aggregate megapixels across all pages. */
+const MAX_MP_AGGREGATE = 120;
+/** Maximum total viewport renders across all sheets. */
+const MAX_VIEWPORT_RENDERS = 200;
+
 function escapeXml(value: string): string {
   return value.replace(/[&<>"']/g, (ch) =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[ch]!,
@@ -112,12 +137,14 @@ async function viewportMarkup(
       if (sectionLine) {
         const cutResult = deriveSectionCut(document, sectionLine);
         const sectionSvg = renderSectionToSvg(cutResult);
+        // Section SVGs are generated at 100 px per metre; scale to viewport scale
+        const sectionScale = (1000 / scale) / 100;
         parts.push(`<g class="viewport" transform="translate(${n(viewport.sheetX)}, ${n(viewport.sheetY)})">
           <clipPath id="${vpId}">
             <rect x="0" y="0" width="${n(viewport.sheetWidth)}" height="${n(viewport.sheetHeight)}"/>
           </clipPath>
-          <g clip-path="url(#${vpId})">
-            ${sectionSvg.replace(/^<svg[^>]*>/i, '').replace(/<\/svg>$/i, '')}
+          <g clip-path="url(#${vpId})" transform="scale(${n(sectionScale)})">
+            ${extractSvgContent(sectionSvg)}
           </g>
           <rect x="0" y="0" width="${n(viewport.sheetWidth)}" height="${n(viewport.sheetHeight)}" fill="none" stroke="black" stroke-width="0.3"/>
           <text x="${n(2)}" y="${n(10)}" font-family="sans-serif" font-size="3" fill="black">${escapeXml(viewport.name)}</text>
@@ -131,12 +158,14 @@ async function viewportMarkup(
       const elevation = document.elevations.find((e) => e.id === viewport.elevationId);
       if (elevation) {
         const elevResult = deriveElevationView(document, elevation);
+        // Elevation SVGs are generated at 80 px per metre; scale to viewport scale
+        const elevScale = (1000 / scale) / 80;
         parts.push(`<g class="viewport" transform="translate(${n(viewport.sheetX)}, ${n(viewport.sheetY)})">
           <clipPath id="${vpId}">
             <rect x="0" y="0" width="${n(viewport.sheetWidth)}" height="${n(viewport.sheetHeight)}"/>
           </clipPath>
-          <g clip-path="url(#${vpId})">
-            ${elevResult.svg.replace(/^<svg[^>]*>/i, '').replace(/<\/svg>$/i, '')}
+          <g clip-path="url(#${vpId})" transform="scale(${n(elevScale)})">
+            ${extractSvgContent(elevResult.svg)}
           </g>
           <rect x="0" y="0" width="${n(viewport.sheetWidth)}" height="${n(viewport.sheetHeight)}" fill="none" stroke="black" stroke-width="0.3"/>
           <text x="${n(2)}" y="${n(10)}" font-family="sans-serif" font-size="3" fill="black">${escapeXml(viewport.name)}</text>
@@ -194,7 +223,7 @@ async function viewportMarkup(
         <rect x="0" y="0" width="${n(viewport.sheetWidth)}" height="${n(viewport.sheetHeight)}"/>
       </clipPath>
       <g clip-path="url(#${vpId})" transform="scale(${n(mmPerMetre)}) translate(${n(-regionX)}, ${n(-regionY)})">
-        ${planSvgResult.svg.replace(/^<svg[^>]*>/i, '').replace(/<\/svg>$/i, '')}
+        ${extractSvgContent(planSvgResult.svg)}
       </g>
       <rect x="0" y="0" width="${n(viewport.sheetWidth)}" height="${n(viewport.sheetHeight)}" fill="none" stroke="black" stroke-width="0.3"/>
       <text x="${n(2)}" y="${n(10)}" font-family="sans-serif" font-size="3" fill="black">${escapeXml(viewport.name)} 1:${scale}</text>
@@ -244,19 +273,76 @@ async function svgToPngBlob(svg: string, widthPx: number, heightPx: number): Pro
       ctx.fillRect(0, 0, widthPx, heightPx);
       ctx.drawImage(img, 0, 0, widthPx, heightPx);
       canvas.toBlob((blob) => {
+        // Clear canvas dimensions after use to free GPU/CPU memory
+        canvas.width = 0;
+        canvas.height = 0;
         if (blob) resolve(blob);
         else reject(new Error('PNG encoding failed'));
       }, 'image/png');
     };
-    img.onerror = () => reject(new Error('SVG rendering failed'));
+    img.onerror = () => {
+      canvas.width = 0;
+      canvas.height = 0;
+      reject(new Error('SVG rendering failed'));
+    };
     img.src = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`;
   });
+}
+
+/** Preflight checks for PDF export: enforce safe canvas and viewport budgets. */
+function preflightPdf(document: ProjectDocument): void {
+  const DPI = 150;
+  let totalMp = 0;
+  let totalViewports = 0;
+
+  for (const sheet of document.sheets) {
+    const { wMm, hMm } = sheetSvgSizeMm(sheet);
+    const widthPx = Math.round(wMm * DPI / 25.4);
+    const heightPx = Math.round(hMm * DPI / 25.4);
+
+    // Per-page canvas side limit
+    if (widthPx > MAX_CANVAS_PX || heightPx > MAX_CANVAS_PX) {
+      throw new Error(
+        `Sheet "${sheet.name}" (${wMm.toFixed(0)}×${hMm.toFixed(0)} mm at ${DPI} DPI = ${widthPx}×${heightPx} px) ` +
+        `exceeds the ${MAX_CANVAS_PX} px per-side limit. Use a smaller sheet size or lower DPI.`,
+      );
+    }
+
+    // Per-page megapixel limit
+    const mpPerPage = (widthPx * heightPx) / 1_000_000;
+    if (mpPerPage > MAX_MP_PER_PAGE) {
+      throw new Error(
+        `Sheet "${sheet.name}" is ${mpPerPage.toFixed(1)} MP, exceeding the ${MAX_MP_PER_PAGE} MP per-page limit.`,
+      );
+    }
+
+    totalMp += mpPerPage;
+    totalViewports += sheet.viewports.length;
+  }
+
+  // Aggregate megapixel limit
+  if (totalMp > MAX_MP_AGGREGATE) {
+    throw new Error(
+      `Total PDF raster area is ${totalMp.toFixed(1)} MP, exceeding the ${MAX_MP_AGGREGATE} MP aggregate limit. ` +
+      `Reduce the number or size of sheets.`,
+    );
+  }
+
+  // Total viewport renders limit
+  if (totalViewports > MAX_VIEWPORT_RENDERS) {
+    throw new Error(
+      `Total viewport count is ${totalViewports}, exceeding the ${MAX_VIEWPORT_RENDERS} viewport render limit.`,
+    );
+  }
 }
 
 /** Generate a complete multi-sheet PDF blob from all sheets in a document. */
 export async function renderSheetsToPdf(
   document: ProjectDocument,
 ): Promise<Blob> {
+  // Preflight before allocating any canvas
+  preflightPdf(document);
+
   const { PDFDocument } = await import('pdf-lib');
   const pdfDoc = await PDFDocument.create();
   const DPI = 150;
@@ -280,6 +366,7 @@ export async function renderSheetsToPdf(
       x: 0, y: 0,
       width: wPt, height: hPt,
     });
+
   }
 
   const pdfBytes = await pdfDoc.save() as Uint8Array;

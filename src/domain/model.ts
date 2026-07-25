@@ -742,15 +742,22 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       } else if (start.x === end.x && start.y === end.y) {
         context.addIssue({ code: 'custom', message: `Wall ${wall.id} must have a positive length` });
       } else if (wall.curve) {
-        // Validate arc curve: center must be finite, start/end must not coincide with center.
+        // Validate arc curve: center must be finite, start/end must not coincide with center,
+        // radius must be finite positive, and endpoint radii must be equal within tolerance.
         const dxc = start.x - wall.curve.centerX;
         const dyc = start.y - wall.curve.centerY;
         const dxc2 = end.x - wall.curve.centerX;
         const dyc2 = end.y - wall.curve.centerY;
         const r1 = Math.hypot(dxc, dyc);
         const r2 = Math.hypot(dxc2, dyc2);
-        if (r1 < 1e-9 || r2 < 1e-9) {
+        if (!Number.isFinite(r1) || !Number.isFinite(r2) || r1 < 1e-9 || r2 < 1e-9) {
           context.addIssue({ code: 'custom', message: `Wall ${wall.id} arc center must not coincide with an endpoint` });
+        }
+        // Scale-aware tolerance: use POINT_EPSILON * 100 relative to the larger radius
+        const ARC_RADIUS_TOLERANCE = 1e-7;
+        const maxR = Math.max(r1, r2);
+        if (maxR > 0 && Math.abs(r1 - r2) > ARC_RADIUS_TOLERANCE * Math.max(1, maxR)) {
+          context.addIssue({ code: 'custom', message: `Wall ${wall.id} arc endpoint radii must be equal within tolerance` });
         }
       }
     }
@@ -826,7 +833,180 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
   });
 }
 
-export const projectDocumentV1Schema = createProjectDocumentSchema(1, projectOpeningV1Schema);
+export const projectDocumentV1Schema = z.object({
+  schemaVersion: z.literal(1),
+  id,
+  metadata: z.object({
+    name: z.string().trim().min(1).max(120),
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+    description: z.string().max(1000),
+  }).strict(),
+  settings: z.object({
+    displayUnit: displayUnitSchema,
+    grid: z.object({
+      enabled: z.boolean(), spacing: positive, subdivisions: z.number().int().min(1).max(20),
+    }).strict(),
+    snap: z.object({
+      enabled: z.boolean(), grid: z.boolean(), vertices: z.boolean(), walls: z.boolean(), tolerance: positive,
+    }).strict(),
+  }).strict(),
+  layers: z.array(
+    z.object({
+      id,
+      name: z.string().trim().min(1).max(80),
+      elevation: finite,
+      height: positive,
+      visible: z.boolean(),
+      locked: z.boolean(),
+    }).strict(),
+  ).min(1).max(PROJECT_COLLECTION_LIMITS.layers),
+  vertices: z.array(z.object({ id, layerId: id, x: finite, y: finite }).strict()).max(PROJECT_COLLECTION_LIMITS.vertices),
+  walls: z.array(
+    z.object({
+      id, layerId: id, startVertexId: id, endVertexId: id, thickness: positive, height: positive,
+    }).strict(),
+  ).max(PROJECT_COLLECTION_LIMITS.walls),
+  openings: z.array(projectOpeningV1Schema).max(PROJECT_COLLECTION_LIMITS.openings),
+  items: z.array(
+    z.object({
+      id,
+      layerId: id,
+      category: furnitureCategorySchema,
+      catalogItemId: z.string().min(1).nullable(),
+      customItemId: z.string().min(1).nullable(),
+      transform: z.object({ x: finite, y: finite, elevation: finite, rotation: finite }).strict(),
+      width: positive,
+      depth: positive,
+      height: positive,
+    }).strict()
+    .refine((item) => (item.catalogItemId === null) !== (item.customItemId === null), {
+      message: 'An item must have either a catalog item ID or a custom item ID',
+    }),
+  ).max(PROJECT_COLLECTION_LIMITS.items),
+  customFurnitureDefinitions: z.array(
+    z.object({
+      id,
+      name: z.string().trim().min(1).max(120),
+      category: furnitureCategorySchema,
+      width: positive,
+      depth: positive,
+      height: positive,
+      color: z.string().regex(/^#[0-9a-f]{6}$/i).nullable(),
+    }).strict(),
+  ).max(PROJECT_COLLECTION_LIMITS.customFurnitureDefinitions),
+  labels: z.array(
+    z.object({ id, layerId: id, text: z.string().max(500), position: point, rotation: finite, fontSize: positive }).strict(),
+  ).max(PROJECT_COLLECTION_LIMITS.labels),
+  dimensions: z.array(dimensionSchema).max(PROJECT_COLLECTION_LIMITS.dimensions),
+  backgrounds: z.array(
+    z.object({
+      id,
+      layerId: id,
+      assetId: id,
+      kind: z.enum(['image', 'pdf-page']),
+      pageNumber: z.number().int().positive().nullable(),
+      pixelWidth: z.number().int().positive().max(16_384),
+      pixelHeight: z.number().int().positive().max(16_384),
+      opacity: finite.min(0).max(1),
+      transform: z.object({ x: finite, y: finite, rotation: finite, scaleX: positive, scaleY: positive }).strict(),
+      metresPerPixel: positive,
+    }).strict()
+    .refine((background) => (background.kind === 'pdf-page') === (background.pageNumber !== null), {
+      message: 'PDF page backgrounds require a page number',
+    })
+    .refine((background) => background.pixelWidth <= Math.floor(50_000_000 / background.pixelHeight), {
+      message: 'Background exceeds the 50 megapixel limit',
+    }),
+  ).max(PROJECT_COLLECTION_LIMITS.backgrounds),
+  assets: z.array(assetMetadataSchema).max(PROJECT_COLLECTION_LIMITS.assets),
+}).strict()
+  .superRefine((document, context) => {
+    const idOwners = new Map<string, string>();
+    const collections: readonly (readonly [string, readonly { id: string }[]])[] = [
+      ['layer', document.layers],
+      ['vertex', document.vertices],
+      ['wall', document.walls],
+      ['opening', document.openings],
+      ['item', document.items],
+      ['custom furniture definition', document.customFurnitureDefinitions],
+      ['label', document.labels],
+      ['dimension', document.dimensions],
+      ['background', document.backgrounds],
+      ['asset', document.assets],
+    ];
+    for (const [name, entries] of collections) {
+      for (const entry of entries) {
+        const owner = idOwners.get(entry.id);
+        if (owner) {
+          context.addIssue({ code: 'custom', message: `Duplicate global ID used by ${owner} and ${name}: ${entry.id}` });
+        }
+        idOwners.set(entry.id, name);
+      }
+    }
+    const layers = new Set(document.layers.map((l) => l.id));
+    const layerEntries: (readonly { layerId: string }[])[] = [
+      document.vertices, document.walls, document.openings, document.items,
+      document.labels, document.dimensions, document.backgrounds,
+    ];
+    for (const entries of layerEntries) {
+      for (const entry of entries) {
+        if (!layers.has(entry.layerId)) {
+          context.addIssue({ code: 'custom', message: `Missing layer reference: ${entry.layerId}` });
+        }
+      }
+    }
+    const vertices = new Map(document.vertices.map((v) => [v.id, v]));
+    for (const wall of document.walls) {
+      const start = vertices.get(wall.startVertexId);
+      const end = vertices.get(wall.endVertexId);
+      if (!start || !end) {
+        context.addIssue({ code: 'custom', message: `Wall ${wall.id} has a missing endpoint` });
+      } else if (start.layerId !== wall.layerId || end.layerId !== wall.layerId) {
+        context.addIssue({ code: 'custom', message: `Wall ${wall.id} endpoints must be on its layer` });
+      } else if (wall.startVertexId === wall.endVertexId) {
+        context.addIssue({ code: 'custom', message: `Wall ${wall.id} endpoints must differ` });
+      } else if (start.x === end.x && start.y === end.y) {
+        context.addIssue({ code: 'custom', message: `Wall ${wall.id} must have a positive length` });
+      }
+    }
+    const walls = new Map(document.walls.map((w) => [w.id, w]));
+    for (const opening of document.openings) {
+      const wall = walls.get(opening.wallId);
+      if (!wall) {
+        context.addIssue({ code: 'custom', message: `Opening ${opening.id} has a missing wall` });
+      } else if (wall.layerId !== opening.layerId) {
+        context.addIssue({ code: 'custom', message: `Opening ${opening.id} must be on its wall's layer` });
+      } else {
+        const ws = vertices.get(wall.startVertexId);
+        const we = vertices.get(wall.endVertexId);
+        if (ws && we) {
+          const wLen = Math.hypot(we.x - ws.x, we.y - ws.y);
+          if (opening.offset + opening.width > wLen) {
+            context.addIssue({ code: 'custom', message: `Opening ${opening.id} extends beyond the wall` });
+          }
+          if (opening.sillHeight + opening.height > wall.height) {
+            context.addIssue({ code: 'custom', message: `Opening ${opening.id} extends above the wall` });
+          }
+          if (opening.kind === 'door' && opening.sillHeight !== 0) {
+            context.addIssue({ code: 'custom', message: `Door ${opening.id} must start at floor level` });
+          }
+        }
+      }
+    }
+    for (const background of document.backgrounds) {
+      const assets = new Set(document.assets.map((a) => a.id));
+      if (!assets.has(background.assetId)) {
+        context.addIssue({ code: 'custom', message: `Background ${background.id} has a missing asset` });
+      }
+    }
+    const customFurnitureDefinitions = new Set(document.customFurnitureDefinitions.map((d) => d.id));
+    for (const item of document.items) {
+      if (item.customItemId !== null && !customFurnitureDefinitions.has(item.customItemId)) {
+        context.addIssue({ code: 'custom', message: `Item ${item.id} has a missing custom furniture definition: ${item.customItemId}` });
+      }
+    }
+  });
 export const projectDocumentSchema = createProjectDocumentSchema(CURRENT_PROJECT_SCHEMA_VERSION, openingSchema);
 
 const snapshotSchema = z.object({

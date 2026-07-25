@@ -46,6 +46,7 @@ describe('registerSw', () => {
       value: {
         register: vi.fn().mockResolvedValue(reg),
         controller: {} as ServiceWorker,
+        addEventListener: vi.fn(),
       },
       configurable: true,
     });
@@ -66,6 +67,7 @@ describe('registerSw', () => {
       value: {
         register: vi.fn().mockRejectedValue(new Error('net err')),
         controller: null,
+        addEventListener: vi.fn(),
       },
       configurable: true,
     });
@@ -95,6 +97,7 @@ describe('registerSw', () => {
       value: {
         register: vi.fn().mockResolvedValue(reg),
         controller: {} as ServiceWorker,
+        addEventListener: vi.fn(),
       },
       configurable: true,
     });

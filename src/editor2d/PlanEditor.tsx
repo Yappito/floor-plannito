@@ -62,6 +62,8 @@ type RectangleRoomDraft = { first: Vec2; pointerId: number; layerId: string; sna
 type DragState = { start: Vec2; current: Vec2; ids: string[] };
 type FurnitureChoice = Pick<PlanItem, 'category' | 'catalogItemId' | 'customItemId' | 'width' | 'depth' | 'height'>;
 
+import { isPhaseVisible } from './phaseUtils';
+
 const SNAP_LABEL: Record<SnapKind, string> = {
   none: '', grid: 'Grid', vertex: 'Vertex', midpoint: 'Midpoint',
   wall: 'Wall', extension: 'Extension', perpendicular: 'Perpendicular',
@@ -111,13 +113,8 @@ const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
   { tool: 'fillet', icon: '⌒', commandId: 'drafting.fillet' },
   { tool: 'chamfer', icon: '∠', commandId: 'drafting.chamfer' },
   { tool: 'array', icon: '⊞', commandId: 'drafting.array' },
-  // Pro-mode annotation tools (effectiveProMode check is applied at render)
-  { tool: 'leader', icon: '↗', commandId: 'tool.leader' },
-  { tool: 'north-arrow', icon: '↑', commandId: 'tool.north-arrow' },
-  { tool: 'scale-bar', icon: '⊞', commandId: 'tool.scale-bar' },
-  { tool: 'section-mark', icon: '⊕', commandId: 'tool.section-mark' },
 ];
-const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'dimension', 'label', 'calibrate', 'split', 'guide-line', 'guide-point', 'offset', 'trim', 'extend', 'fillet', 'chamfer', 'array', 'leader', 'north-arrow', 'scale-bar', 'section-mark', 'elevation-marker', 'revision-cloud']);
+const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'dimension', 'label', 'calibrate', 'split', 'guide-line', 'guide-point', 'offset', 'trim', 'extend', 'fillet', 'chamfer', 'array']);
 const MAX_TYPED_RECTANGLE_DIAGONAL_METRES = Math.SQRT2 * MAX_RECTANGLE_ROOM_SIDE_METRES;
 /**
  * Evidence-based threshold (P0.5) above which the interactive viewport switches
@@ -146,8 +143,30 @@ export function setCanvasViewportThresholdOverride(value: number | null): void {
  * label 1; each dimension 5; each background 1 image. Exported for tests.
  */
 // eslint-disable-next-line react-refresh/only-export-components -- exported for threshold tests.
-export function estimateSvgElementCount(document: Pick<ProjectDocument, 'walls' | 'openings' | 'items' | 'labels' | 'dimensions' | 'backgrounds' | 'columns' | 'beams' | 'wiringPolylines' | 'slabs' | 'stairs' | 'railings' | 'roofs' | 'leaders' | 'markers' | 'revisionClouds'>): number {
-  return document.walls.length * 4 + document.openings.length * 3 + document.items.length * 2 + document.labels.length + document.dimensions.length * 5 + document.backgrounds.length + document.columns.length * 2 + document.beams.length * 2 + document.wiringPolylines.length * 2 + document.slabs.length * 2 + document.stairs.length * 2 + document.railings.length * 2 + document.roofs.length * 3 + document.leaders.length * 4 + document.markers.length * 3 + document.revisionClouds.length * 6;
+export function estimateSvgElementCount(document: Pick<ProjectDocument, 'walls' | 'openings' | 'items' | 'labels' | 'dimensions' | 'backgrounds' | 'columns' | 'beams' | 'wiringPolylines' | 'slabs' | 'stairs' | 'railings' | 'roofs' | 'leaders' | 'markers' | 'revisionClouds' | 'wallTypes'>): number {
+  let count = 0;
+  count += document.walls.length * 4; // wall-line, entity-hit, 2 handles
+  // Arc walls generate ~8 additional tessellated segments per curved wall.
+  count += document.walls.filter((w) => 'curve' in w && w.curve).length * 8;
+  count += document.openings.length * 3;
+  count += document.items.length * 2;
+  count += document.labels.length;
+  count += document.dimensions.length * 5;
+  count += document.backgrounds.length;
+  count += document.columns.length * 2;
+  count += document.beams.length * 2;
+  count += document.wiringPolylines.length * 2;
+  count += document.slabs.length * 2;
+  // Stairs: polygon + centroid + tread lines (up to 20) + arrow
+  count += document.stairs.length * (2 + Math.min(20, 10));
+  count += document.railings.length * 2;
+  count += document.roofs.length * 3;
+  count += document.leaders.length * 4;
+  count += document.markers.length * 3;
+  count += document.revisionClouds.length * 6;
+  // Hatch primitives: each wall with a wall type and plot-preview gets ~1 hatch polygon.
+  count += document.wallTypes?.length ? document.walls.filter((w) => w.typeId).length : 0;
+  return count;
 }
 
 function RailCommandButton({ commandId, icon, active, dataTour }: { commandId: CommandId; icon: string; active?: boolean; dataTour?: string }) {
@@ -349,6 +368,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const [calibrationDistance, setCalibrationDistance] = useState('');
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entityId: string } | null>(null);
   const [calibrationUnit, setCalibrationUnit] = useState(document.settings.displayUnit === 'metric' ? 'm' : 'ft');
+  // Touch pointer tracking for pinch-zoom (replaces targetTouches logic).
+  const touchPointers = useRef<Map<number, { x: number; y: number }>>(new Map());
   const [pinchDistance, setPinchDistance] = useState<number | null>(null);
   // Pro drafting state
   const [guideDraft, setGuideDraft] = useState<{ start: Vec2; current: Vec2 } | null>(null);
@@ -521,7 +542,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const drawingResolution = tool === 'rectangle-room' ? rectangleRoomResolution : tool === 'wall' ? wallResolution : null;
   const drawingInputError = drawingText !== null ? drawingResolution?.error ?? rectangleRoomPreviewState.error ?? (drawingLengthStatus.status === 'invalid' ? drawingLengthStatus.message : drawingGestureError) : null;
 
-  const reportError = (error: unknown) => setMessage(error instanceof Error ? error.message : 'The edit could not be completed.');
+  const reportError = useCallback((error: unknown) => setMessage(error instanceof Error ? error.message : 'The edit could not be completed.'), [setMessage]);
   const reportLockedLayer = () => setMessage('Unlock the layer before editing its entities.');
   const canEditEntities = (ids: readonly string[]) => {
     if (areEntitiesEditable(store.getState().document, ids)) return true;
@@ -727,8 +748,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.vertices = draftDocument.vertices.filter((vertex) => !endpointCandidateSet.has(vertex.id) || usedVertices.has(vertex.id));
       });
       select([]);
-    } catch (error) { reportError(error); }
-  }, [select, selectedIds, store]);
+      } catch (error) { reportError(error); }
+  }, [select, selectedIds, store, reportError]);
 
   const nudgeSelection = useCallback((delta: Vec2) => {
     if (!selectedIds.length) return;
@@ -772,7 +793,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         });
       });
     } catch (error) { reportError(error); }
-  }, [selectedIds, store]);
+  }, [selectedIds, store, reportError]);
 
   const duplicateSelection = useCallback(() => {
     if (!selectedIds.length) return;
@@ -843,7 +864,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       });
       select(newIds);
     } catch (error) { reportError(error); }
-  }, [select, selectedIds, store]);
+  }, [select, selectedIds, store, reportError]);
 
   const toggleDrawingAngle = useCallback(() => {
     const anchor = tool === 'wall' ? draft?.start : tool === 'rectangle-room' ? rectangleRoomDraft?.first : null;
@@ -887,13 +908,53 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     const keydown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.matches('input, textarea, select, button, a[href], [contenteditable="true"]') || target?.closest('[role="dialog"], .guided-tour') || globalThis.document.querySelector('.guided-tour')) return;
-      if (event.code === 'Space') { event.preventDefault(); setSpaceDown(true); }
+      if (event.code === 'Space') { event.preventDefault(); setSpaceDown(true); return; }
+      // Resolve Delete/Backspace against current state at event time.
+      if ((event.key === 'Delete' || event.key === 'Backspace') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const state = useWorkspaceStore.getState();
+        if (state.selectedIds.length > 0) {
+          event.preventDefault();
+          const doc = store.getState().document;
+          if (areEntitiesEditable(doc, state.selectedIds)) {
+            store.getState().execute('Delete selection', (draftDocument) => {
+              const selectedIdSet = new Set(state.selectedIds);
+              const wallIds = new Set(draftDocument.walls.filter((wall) => selectedIdSet.has(wall.id)).map((wall) => wall.id));
+              const endpointCandidates = draftDocument.walls.filter((wall) => wallIds.has(wall.id)).flatMap((wall) => [wall.startVertexId, wall.endVertexId]);
+              draftDocument.walls = draftDocument.walls.filter((wall) => !wallIds.has(wall.id));
+              draftDocument.openings = draftDocument.openings.filter((opening) => !selectedIdSet.has(opening.id) && !wallIds.has(opening.wallId));
+              draftDocument.items = draftDocument.items.filter((item) => !selectedIdSet.has(item.id));
+              draftDocument.labels = draftDocument.labels.filter((label) => !selectedIdSet.has(label.id));
+              draftDocument.dimensions = draftDocument.dimensions.filter((dimension) => !selectedIdSet.has(dimension.id));
+              draftDocument.backgrounds = draftDocument.backgrounds.filter((background) => !selectedIdSet.has(background.id));
+              draftDocument.guideLines = draftDocument.guideLines.filter((gl) => !selectedIdSet.has(gl.id));
+              draftDocument.guidePoints = draftDocument.guidePoints.filter((gp) => !selectedIdSet.has(gp.id));
+              draftDocument.columns = draftDocument.columns.filter((col) => !selectedIdSet.has(col.id));
+              draftDocument.beams = draftDocument.beams.filter((beam) => !selectedIdSet.has(beam.id));
+              draftDocument.wiringPolylines = draftDocument.wiringPolylines.filter((polyline) => !selectedIdSet.has(polyline.id));
+              draftDocument.slabs = draftDocument.slabs.filter((slab) => !selectedIdSet.has(slab.id));
+              draftDocument.stairs = draftDocument.stairs.filter((stair) => !selectedIdSet.has(stair.id));
+              draftDocument.railings = draftDocument.railings.filter((railing) => !selectedIdSet.has(railing.id));
+              draftDocument.roofs = draftDocument.roofs.filter((roof) => !selectedIdSet.has(roof.id));
+              draftDocument.leaders = draftDocument.leaders.filter((entry) => !selectedIdSet.has(entry.id));
+              draftDocument.markers = draftDocument.markers.filter((entry) => !selectedIdSet.has(entry.id));
+              draftDocument.revisionClouds = draftDocument.revisionClouds.filter((entry) => !selectedIdSet.has(entry.id));
+              const usedVertices = new Set(draftDocument.walls.flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
+              const endpointCandidateSet = new Set(endpointCandidates);
+              draftDocument.vertices = draftDocument.vertices.filter((vertex) => !endpointCandidateSet.has(vertex.id) || usedVertices.has(vertex.id));
+            });
+            state.select([]);
+            setMessage('Selection deleted.');
+          } else {
+            setMessage('Unlock every selected entity layer before deleting.');
+          }
+        }
+      }
     };
     const keyup = (event: KeyboardEvent) => { if (event.code === 'Space') setSpaceDown(false); };
     const blur = () => setSpaceDown(false);
     window.addEventListener('keydown', keydown); window.addEventListener('keyup', keyup); window.addEventListener('blur', blur);
     return () => { window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup); window.removeEventListener('blur', blur); };
-  }, []);
+  }, [store, setMessage]);
 
   const vertexPointerDown = (vertexId: string, wallId: string, event: ReactPointerEvent<SVGElement>) => {
     if (tool !== 'select') return;
@@ -957,15 +1018,13 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     const isTouchPan = event.pointerType === 'touch' && tool === 'select' && selectedIds.length === 0 && !(event.target as Element)?.closest?.('[data-eid]');
     if (event.button === 1 || spaceDown || isTouchPan) { event.preventDefault(); setPan({ client: { x: event.clientX, y: event.clientY }, camera }); event.currentTarget.setPointerCapture(event.pointerId); return; }
     if (event.button !== 0) return;
-    // Detect multi-touch for pinch-zoom
-    if (event.pointerType === 'touch' && 'targetTouches' in event.nativeEvent) {
-      const touches = (event.nativeEvent as { targetTouches: TouchList }).targetTouches;
-      if (touches.length >= 2 && pinchDistance === null) {
-        const touch1 = touches[0];
-        const touch2 = touches[1];
-        if (touch1 && touch2) {
-          setPinchDistance(Math.hypot(touch1.clientX - touch2.clientX, touch1.clientY - touch2.clientY));
-        }
+    // Detect multi-touch for pinch-zoom via pointer tracking.
+    if (event.pointerType === 'touch') {
+      touchPointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (touchPointers.current.size >= 2 && pinchDistance === null) {
+        const pointers = Array.from(touchPointers.current.values());
+        const dist = Math.hypot(pointers[0].x - pointers[1].x, pointers[0].y - pointers[1].y);
+        setPinchDistance(dist);
       }
     }
     if (tool === 'select') { select([]); return; }
@@ -1035,20 +1094,19 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
 
   const svgPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (pan) { setCamera({ ...pan.camera, x: pan.camera.x + event.clientX - pan.client.x, y: pan.camera.y + event.clientY - pan.client.y }); return; }
-    // Pinch zoom for touch
-    if (pinchDistance !== null && event.pointerType === 'touch' && 'targetTouches' in event.nativeEvent) {
-      const touches = (event.nativeEvent as { targetTouches: TouchList }).targetTouches;
-      if (touches.length >= 2) {
-        const touch1 = touches[0];
-        const touch2 = touches[1];
-        const newDist = Math.hypot(touch1.clientX - touch2.clientX, touch1.clientY - touch2.clientY);
-        const scale = newDist / pinchDistance;
-        const midX = (touch1.clientX + touch2.clientX) / 2;
-        const midY = (touch1.clientY + touch2.clientY) / 2;
-        const rect = event.currentTarget.getBoundingClientRect();
-        setCamera((value) => zoomAroundClient(value, { x: midX, y: midY }, scale, { x: rect.left, y: rect.top }));
-        setPinchDistance(newDist);
-      }
+    // Pinch zoom for touch via pointer tracking
+    if (event.pointerType === 'touch') {
+      touchPointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    }
+    if (pinchDistance !== null && event.pointerType === 'touch' && touchPointers.current.size >= 2) {
+      const pointers = Array.from(touchPointers.current.values());
+      const newDist = Math.hypot(pointers[0].x - pointers[1].x, pointers[0].y - pointers[1].y);
+      const scale = newDist / pinchDistance;
+      const midX = (pointers[0].x + pointers[1].x) / 2;
+      const midY = (pointers[0].y + pointers[1].y) / 2;
+      const rect = event.currentTarget.getBoundingClientRect();
+      setCamera((value) => zoomAroundClient(value, { x: midX, y: midY }, scale, { x: rect.left, y: rect.top }));
+      setPinchDistance(newDist);
       return;
     }
     const point = worldPoint(event.clientX, event.clientY);
@@ -1093,6 +1151,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       commitRectangleRoom(finalDraft, resolution);
       return;
     }
+    if (event.pointerType === 'touch') touchPointers.current.delete(event.pointerId);
     setPinchDistance(null);
     setPan(null);
     finishWallDrag();
@@ -1100,6 +1159,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   };
 
   const svgPointerCancel = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.pointerType === 'touch') touchPointers.current.delete(event.pointerId);
     if (rectangleRoomDraft) {
       if (event.pointerId !== rectangleRoomDraft.pointerId) return;
       clearRectangleRoomDraft();
@@ -1576,7 +1636,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       setDraftingVerbState({ kind: null, step: 0, wallIds: [], point1: null, point2: null, value: '', numValue: 0, error: null });
       return;
     }
-  }, [tool, draftingVerbState, activeLayerId, document, snapped, formatLength, store]);
+  }, [tool, draftingVerbState, activeLayerId, document, snapped, store]);
 
   const mergeSelectedWalls = () => {
     if (selectedIds.length !== 2) { setMessage('Select exactly two adjacent walls to merge.'); return; }
@@ -1656,10 +1716,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     ['drafting.fillet', { handler: () => activateTool('fillet'), active: tool === 'fillet', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['drafting.chamfer', { handler: () => activateTool('chamfer'), active: tool === 'chamfer', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['drafting.array', { handler: () => activateTool('array'), active: tool === 'array', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
-    ['tool.leader', { handler: () => activateTool('leader'), active: tool === 'leader', disabledReason: !effectiveProMode ? 'Pro mode only' : null }],
-    ['tool.north-arrow', { handler: () => activateTool('north-arrow'), active: tool === 'north-arrow', disabledReason: !effectiveProMode ? 'Pro mode only' : null }],
-    ['tool.scale-bar', { handler: () => activateTool('scale-bar'), active: tool === 'scale-bar', disabledReason: !effectiveProMode ? 'Pro mode only' : null }],
-    ['tool.section-mark', { handler: () => activateTool('section-mark'), active: tool === 'section-mark', disabledReason: !effectiveProMode ? 'Pro mode only' : null }],
+
   ]);
 
   const contextMenuItems: ContextMenuItem[] = [];
@@ -1831,7 +1888,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
               const fillColor = room.fill ?? 'rgba(80, 112, 100, 0.06)';
               return <polygon key={room.id} data-eid={room.id} className={`room-fill ${selectedIds.includes(room.id) ? 'is-selected' : ''}`} points={geometry.points.map((p) => `${p.x},${p.y}`).join(' ')} fill={fillColor} stroke={selectedIds.includes(room.id) ? '#c15e3e' : 'none'} strokeWidth={selectedIds.includes(room.id) ? 2 / camera.zoom : 0} onPointerDown={(event) => entityPointerDown(room.id, event)} />;
             })}
-            {document.walls.filter((wall) => wall.layerId === layer.id && (document.settings.phaseFilter === 'all' || !wall.phase || wall.phase === document.settings.phaseFilter)).map((wall) => {
+            {document.walls.filter((wall) => wall.layerId === layer.id && isPhaseVisible(wall.phase, document.settings.phaseFilter)).map((wall) => {
               const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId); if (!start || !end) return null;
               const openings = indexes.openingsByWallId.get(wall.id) ?? []; const isSelected = selectedIds.includes(wall.id);
               const wallIsCurved = isCurvedWall(wall);
@@ -1869,7 +1926,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
                 {useCanvasViewport && openings.map((opening) => { const begin = pointAtWallOffset(start, end, opening.offset, wall); const finish = pointAtWallOffset(start, end, opening.offset + opening.width, wall); return <line key={opening.id} data-eid={opening.id} className="entity-hit" x1={begin.x} y1={begin.y} x2={finish.x} y2={finish.y} onPointerDown={(event) => entityPointerDown(opening.id, event)} />; })}
               </g>;
             })}
-            {!useCanvasViewport && document.items.filter((item) => item.layerId === layer.id && (document.settings.phaseFilter === 'all' || !item.phase || item.phase === document.settings.phaseFilter)).map((item) => { const dragging = drag?.ids.includes(item.id); return <g key={item.id} data-eid={item.id} transform={`translate(${item.transform.x + (dragging ? dragDelta.x : 0)} ${item.transform.y + (dragging ? dragDelta.y : 0)}) rotate(${item.transform.rotation * 180 / Math.PI})`} className={`plan-item ${selectedIds.includes(item.id) ? 'is-selected' : ''}${item.phase && item.phase !== 'existing' ? ` phase-${item.phase}` : ''}`} onPointerDown={(event) => entityPointerDown(item.id, event)}><FurnitureSymbol item={item} /></g>; })}
+            {!useCanvasViewport && document.items.filter((item) => item.layerId === layer.id && isPhaseVisible(item.phase, document.settings.phaseFilter)).map((item) => { const dragging = drag?.ids.includes(item.id); return <g key={item.id} data-eid={item.id} transform={`translate(${item.transform.x + (dragging ? dragDelta.x : 0)} ${item.transform.y + (dragging ? dragDelta.y : 0)}) rotate(${item.transform.rotation * 180 / Math.PI})`} className={`plan-item ${selectedIds.includes(item.id) ? 'is-selected' : ''}${item.phase && item.phase !== 'existing' ? ` phase-${item.phase}` : ''}`} onPointerDown={(event) => entityPointerDown(item.id, event)}><FurnitureSymbol item={item} /></g>; })}
             {useCanvasViewport && document.items.filter((item) => item.layerId === layer.id).map((item) => { const dragging = drag?.ids.includes(item.id); const cx = item.transform.x + (dragging ? dragDelta.x : 0); const cy = item.transform.y + (dragging ? dragDelta.y : 0); return <rect key={item.id} data-eid={item.id} className="entity-hit" x={cx - item.width / 2} y={cy - item.depth / 2} width={item.width} height={item.depth} transform={`rotate(${item.transform.rotation * 180 / Math.PI} ${cx} ${cy})`} onPointerDown={(event) => entityPointerDown(item.id, event)} />; })}
             {!useCanvasViewport && document.labels.filter((label) => label.layerId === layer.id).map((label) => { const dragging = drag?.ids.includes(label.id); return <text key={label.id} data-eid={label.id} className={`plan-label ${selectedIds.includes(label.id) ? 'is-selected' : ''}`} x={label.position.x + (dragging ? dragDelta.x : 0)} y={label.position.y + (dragging ? dragDelta.y : 0)} fontSize={label.fontSize} transform={`rotate(${label.rotation * 180 / Math.PI} ${label.position.x} ${label.position.y})`} onPointerDown={(event) => entityPointerDown(label.id, event)}>{label.text}</text>; })}
             {useCanvasViewport && document.labels.filter((label) => label.layerId === layer.id).map((label) => { const dragging = drag?.ids.includes(label.id); const x = label.position.x + (dragging ? dragDelta.x : 0); const y = label.position.y + (dragging ? dragDelta.y : 0); return <rect key={label.id} data-eid={label.id} className="entity-hit" x={x - 0.5} y={y - label.fontSize} width={1} height={label.fontSize * 1.2} onPointerDown={(event) => entityPointerDown(label.id, event)} />; })}

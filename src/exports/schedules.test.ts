@@ -143,6 +143,26 @@ describe('CSV export', () => {
     const csv = scheduleToCsv({ name: 'Test', columns: [{ key: 'v', label: 'Value' }], rows: [{ v: 'a,b' }] });
     expect(csv).toContain('"a,b"');
   });
+
+  it('neutralizes formula injection in cells', () => {
+    const injectionValues = ['=SUM(A1:A10)', '+1+1', '-1+1', '@SUM', '\t=cmd', '\r=cmd', '\n=cmd', '=HYPERLINK("http://bad")'];
+    for (const val of injectionValues) {
+      const csv = scheduleToCsv({ name: 'Test', columns: [{ key: 'v', label: 'Value' }], rows: [{ v: val }] });
+      // The csv should have a single-quote prefix neutralizing the formula
+      expect(csv, `value "${val}" should be neutralized`).toContain("'");
+    }
+  });
+
+  it('preserves genuinely numeric cells', () => {
+    const numericValues = ['42', '3.14', '-5', '0'];
+    for (const val of numericValues) {
+      const csv = scheduleToCsv({ name: 'Test', columns: [{ key: 'v', label: 'Value' }], rows: [{ v: val }] });
+      // Numeric values should appear as-is, without a leading single-quote
+      const lines = csv.split('\n');
+      const dataLine = lines[1]; // second line = first data row
+      expect(dataLine, `value "${val}" should preserve numeric form`).toBe(val);
+    }
+  });
 });
 
 describe('SVG rendering', () => {

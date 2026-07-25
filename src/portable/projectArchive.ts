@@ -155,7 +155,12 @@ function assertImage(bytes: Uint8Array, mime: AssetMime): RasterDimensions {
 }
 
 function referencedAssetIds(document: ProjectDocument): Set<string> {
-  return new Set(document.backgrounds.map((background) => background.assetId));
+  const ids = new Set(document.backgrounds.map((background) => background.assetId));
+  // Include title-block logo assets
+  for (const sheet of document.sheets ?? []) {
+    if (sheet.titleBlock.logoAssetId) ids.add(sheet.titleBlock.logoAssetId);
+  }
+  return ids;
 }
 
 function assertReferencedDimensions(document: ProjectDocument, assetId: string, dimensions: RasterDimensions): void {
@@ -286,7 +291,46 @@ export async function validateProjectArchive(file: Blob): Promise<ValidatedProje
   document.metadata.updatedAt = now;
   document.assets = document.assets.map((metadata) => ({ ...metadata, id: idMap.get(metadata.id)!, createdAt: now }));
   document.backgrounds = document.backgrounds.map((background) => ({ ...background, assetId: idMap.get(background.assetId)! }));
+  // Remap title-block logo asset references
+  if (document.sheets) {
+    document.sheets = document.sheets.map((sheet) => ({
+      ...sheet,
+      titleBlock: {
+        ...sheet.titleBlock,
+        logoAssetId: sheet.titleBlock.logoAssetId ? (idMap.get(sheet.titleBlock.logoAssetId) ?? null) : null,
+      },
+    }));
+  }
+  // Remap snapshot embedded asset references
+  if (document.snapshots) {
+    document.snapshots = document.snapshots.map((snapshot) => {
+      const restored = JSON.parse(snapshot.documentJson);
+      const remapped = remapImportAssetIds(restored, idMap);
+      return { ...snapshot, documentJson: JSON.stringify(remapped) };
+    });
+  }
   return { document: validateProjectDocument(document), assets };
+}
+
+/** Remap asset IDs within an imported document (backgrounds and title-block logos). */
+function remapImportAssetIds(doc: Record<string, unknown>, idMap: Map<string, string>): Record<string, unknown> {
+  const clone = structuredClone(doc);
+  if (Array.isArray(clone.backgrounds)) {
+    clone.backgrounds = (clone.backgrounds as { assetId: string }[]).map((bg) => ({
+      ...bg,
+      assetId: idMap.get(bg.assetId) ?? bg.assetId,
+    }));
+  }
+  if (Array.isArray(clone.sheets)) {
+    clone.sheets = (clone.sheets as { titleBlock: { logoAssetId: string | null } }[]).map((sheet) => ({
+      ...sheet,
+      titleBlock: {
+        ...sheet.titleBlock,
+        logoAssetId: sheet.titleBlock.logoAssetId ? (idMap.get(sheet.titleBlock.logoAssetId) ?? null) : null,
+      },
+    }));
+  }
+  return clone;
 }
 
 export async function importProjectArchive(db: FloorPlanDatabase, file: Blob): Promise<ProjectRow> {

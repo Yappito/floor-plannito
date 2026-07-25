@@ -121,10 +121,52 @@ describe('portable project archives', () => {
   it('imports a format-1/schema-1 archive as a persisted V2 project', async () => {
     const { db, archive } = await fixture();
     const legacy = await rewrite(archive, (entries) => {
-      const manifest = JSON.parse(strFromU8(entries['manifest.json'])); const project = JSON.parse(strFromU8(entries['project.json']));
-      manifest.projectSchemaVersion = 1; project.schemaVersion = 1;
-      delete project.openings[0].hingeSide; delete project.openings[0].swingSide; delete project.openings[0].subtype;
-      entries['manifest.json'] = strToU8(JSON.stringify(manifest)); entries['project.json'] = strToU8(JSON.stringify(project));
+      const manifest = JSON.parse(strFromU8(entries['manifest.json']));
+      const project = JSON.parse(strFromU8(entries['project.json']));
+      manifest.projectSchemaVersion = 1;
+      // Build a proper V1 document without V2-only fields and keep the asset
+      const assetMeta = project.assets[0];
+      const v1Project = {
+        schemaVersion: 1,
+        id: project.id,
+        metadata: project.metadata,
+        settings: {
+          displayUnit: project.settings.displayUnit,
+          grid: { enabled: project.settings.grid.enabled, spacing: project.settings.grid.spacing, subdivisions: project.settings.grid.subdivisions },
+          snap: project.settings.snap,
+        },
+        layers: project.layers.map((l: { id: string; name: string; elevation: number; height: number; visible: boolean; locked: boolean }) =>
+          ({ id: l.id, name: l.name, elevation: l.elevation, height: l.height, visible: l.visible, locked: l.locked })),
+        vertices: project.vertices,
+        walls: project.walls.map((w: Record<string, unknown>) => {
+          const { typeId, curve, phase, ...rest } = w;
+          void typeId; void curve; void phase;
+          return rest;
+        }),
+        openings: project.openings.map((o: Record<string, unknown>) => ({
+          id: o.id, layerId: o.layerId, wallId: o.wallId, kind: o.kind,
+          offset: o.offset, width: o.width, sillHeight: o.sillHeight, height: o.height,
+        })),
+        items: project.items.map((i: Record<string, unknown>) => {
+          const { locked, color, materialTag, phase, ...rest } = i;
+          void locked; void color; void materialTag; void phase;
+          return rest;
+        }),
+        customFurnitureDefinitions: [],
+        labels: [],
+        dimensions: [],
+        backgrounds: [{
+          id: project.backgrounds[0].id, layerId: project.backgrounds[0].layerId,
+          assetId: assetMeta.id, kind: 'image', pageNumber: null,
+          pixelWidth: project.backgrounds[0].pixelWidth, pixelHeight: project.backgrounds[0].pixelHeight,
+          opacity: project.backgrounds[0].opacity,
+          transform: project.backgrounds[0].transform,
+          metresPerPixel: project.backgrounds[0].metresPerPixel,
+        }],
+        assets: [{ id: assetMeta.id, fileName: assetMeta.fileName, mimeType: assetMeta.mimeType, byteSize: assetMeta.byteSize, createdAt: assetMeta.createdAt }],
+      };
+      entries['project.json'] = strToU8(JSON.stringify(v1Project));
+      entries['manifest.json'] = strToU8(JSON.stringify(manifest));
     });
 
     const validated = await validateProjectArchive(legacy);
@@ -203,6 +245,51 @@ describe('portable project archives', () => {
     await expect(validateProjectArchive(new Blob([localForgery]))).rejects.toThrow(/inconsistent/);
     await expect(validateProjectArchive(new Blob([setEntryFlags(stored, 'manifest.json', 8)]))).rejects.toThrow(/data descriptors/);
     await expect(validateProjectArchive(new Blob([overlapStoredEntryData()]))).rejects.toThrow(/overlap/);
+  });
+
+  it('round-trips a backup archive with assets (write and re-import)', async () => {
+    const { db, archive } = await fixture();
+
+    // The archive should be importable through the production validator
+    const validated = await validateProjectArchive(archive);
+    expect(validated.document.id).not.toBe((await db.projects.toCollection().first())!.id);
+    expect(validated.assets.length).toBe(1);
+    expect(validated.assets[0].blob.type).toBe('image/png');
+
+    // Import the backup — this is the same path auto-backup uses
+    const imported = await importProjectArchive(db, archive);
+    expect(imported.document.backgrounds[0].assetId).toBe(imported.document.assets[0].id);
+    expect(imported.document.openings[0]).toMatchObject({ hingeSide: 'end', swingSide: 'negative' });
+  });
+
+  it('includes title-block logo assets in the archive', async () => {
+    const db = makeDatabase();
+    const row = await createProject(db, 'Logo test');
+    const assetId = createId();
+    const blob = new Blob([pngBytes], { type: 'image/png' });
+    const metadata = { id: assetId, fileName: 'logo.png', mimeType: 'image/png' as const, byteSize: blob.size, createdAt: new Date().toISOString() };
+    row.document.assets.push(metadata);
+
+    // Add a sheet with a title-block logo reference (no backgrounds use this asset)
+    const sheetId = createId();
+    (row.document as Record<string, unknown>).sheets = [{
+      id: sheetId, name: 'Sheet 1', sheetSize: 'a4', orientation: 'landscape',
+      viewports: [], revisionTable: [],
+      titleBlock: { projectName: '', projectAddress: '', sheetNumber: '', sheetTitle: '', date: '', revision: '',
+        designedBy: '', checkedBy: '', logoAssetId: assetId },
+    }];
+    await saveProject(db, row.document, 0);
+    await putAsset(db, row.id, metadata, blob);
+
+    const archive = await createProjectArchive(db, row.document);
+    const entries = unzipSync(new Uint8Array(await archive.arrayBuffer()));
+    const manifest = JSON.parse(strFromU8(entries['manifest.json']));
+    expect(manifest.assets.length).toBe(1);
+    expect(manifest.assets[0].id).toBe(assetId);
+
+    const validated = await validateProjectArchive(archive);
+    expect(validated.assets.length).toBe(1);
+    expect(validated.assets[0].metadata.id).toBe(validated.document.assets[0].id);
   });
 
   it('rejects intrinsic dimension mismatches and the former 12-byte PNG prefix payload', async () => {

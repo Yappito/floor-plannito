@@ -1,6 +1,8 @@
 import type { ProjectDocument } from '../domain/model';
 import { formatLength, formatArea } from '../geometry/units';
 import { indexProjectDocument } from '../domain/documentIndexes';
+import { isCurvedWall, signedArcLength } from '../geometry/arc';
+import { computeRoomGeometry } from '../domain/rooms';
 
 /** A single row in a schedule table. */
 export interface ScheduleRow {
@@ -141,7 +143,7 @@ export function quantityTakeoff(document: ProjectDocument): Schedule[] {
     const start = indexes.verticesById.get(wall.startVertexId);
     const end = indexes.verticesById.get(wall.endVertexId);
     if (!start || !end) continue;
-    const length = Math.hypot(end.x - start.x, end.y - start.y);
+    const length = isCurvedWall(wall) ? signedArcLength(wall.curve, start, end) : Math.hypot(end.x - start.x, end.y - start.y);
     const area = length * wall.height;
     const wallType = wall.typeId ? wallTypes.get(wall.typeId) : undefined;
     const typeName = wallType?.name ?? 'Generic';
@@ -229,28 +231,17 @@ export function quantityTakeoff(document: ProjectDocument): Schedule[] {
     });
   }
 
-  // Room finish areas
+  // Room finish areas — uses canonical measured geometry, never targetArea
   if (document.rooms.length > 0) {
     let totalFloorArea = 0;
     let totalWallArea = 0;
     for (const room of document.rooms) {
-      if (room.targetArea) totalFloorArea += room.targetArea;
-    }
-    for (const room of document.rooms) {
-      const wallIds = room.wallIds;
-      let perimeter = 0;
-      let height = 2.7;
-      for (const wallId of wallIds) {
-        const wall = indexes.wallsById.get(wallId);
-        if (!wall) continue;
-        const start = indexes.verticesById.get(wall.startVertexId);
-        const end = indexes.verticesById.get(wall.endVertexId);
-        if (!start || !end) continue;
-        perimeter += Math.hypot(end.x - start.x, end.y - start.y);
+      const geom = computeRoomGeometry(room, document);
+      if (geom) {
+        totalFloorArea += geom.area;
+        const height = document.layers.find((l) => l.id === room.layerId)?.height ?? 2.7;
+        totalWallArea += geom.perimeter * height;
       }
-      const layer = document.layers.find((l) => l.id === room.layerId);
-      if (layer) height = layer.height;
-      totalWallArea += perimeter * height;
     }
 
     schedules.push({
@@ -279,6 +270,22 @@ export function scheduleToCsv(schedule: Schedule): string {
 }
 
 function escapeCsv(value: string): string {
+  // Preserve genuinely numeric values (integer or decimal, optionally negative)
+  const trimmed = value.trim();
+  if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+    // Numeric — no quoting needed; safe from formula injection
+    if (value.includes(',') || value.includes('"') || value.includes('\n')) {
+      return `"${value.replace(/"/g, '""')}"`;
+    }
+    return value;
+  }
+
+  // Neutralize formula injection: cells beginning (after optional whitespace)
+  // with = + - @ tab CR or LF
+  if (/^[=+\-@\t\r\n]/.test(trimmed)) {
+    value = "'" + value;
+  }
+
   if (value.includes(',') || value.includes('"') || value.includes('\n')) {
     return `"${value.replace(/"/g, '""')}"`;
   }

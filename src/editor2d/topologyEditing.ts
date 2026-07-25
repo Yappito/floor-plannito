@@ -11,7 +11,7 @@ export interface TopologyMutations {
   addVertices: Vertex[];
   addWalls: Wall[];
   updateVertices: { id: string; x: number; y: number }[];
-  updateOpenings: { id: string; wallId: string; offset?: number; width?: number }[];
+  updateOpenings: { id: string; wallId: string; offset?: number; width?: number; hingeSide?: 'start' | 'end'; swingSide?: 'positive' | 'negative' }[];
   removeWallIds: string[];
   removeVertexIds: string[];
 }
@@ -55,8 +55,8 @@ export function splitWallAt(
 
   const splitT = projection.t;
   const newVertex: Vertex = { id: createId(), layerId: wall.layerId, x: projection.point.x, y: projection.point.y };
-  const newWall1: Wall = { id: createId(), layerId: wall.layerId, startVertexId: wall.startVertexId, endVertexId: newVertex.id, thickness: wall.thickness, height: wall.height };
-  const newWall2: Wall = { id: createId(), layerId: wall.layerId, startVertexId: newVertex.id, endVertexId: wall.endVertexId, thickness: wall.thickness, height: wall.height };
+  const newWall1: Wall = { id: createId(), layerId: wall.layerId, startVertexId: wall.startVertexId, endVertexId: newVertex.id, thickness: wall.thickness, height: wall.height, typeId: wall.typeId, phase: wall.phase };
+  const newWall2: Wall = { id: createId(), layerId: wall.layerId, startVertexId: newVertex.id, endVertexId: wall.endVertexId, thickness: wall.thickness, height: wall.height, typeId: wall.typeId, phase: wall.phase };
 
   const splitOffset = splitT * wallLength;
   const openingsOnWall = document.openings.filter((o) => o.wallId === wallId);
@@ -102,18 +102,20 @@ function splitCurvedWallAt(
   const newPoint = pointAtArcT(wall.curve, start, end, closest.t);
   const newVertex: Vertex = { id: createId(), layerId: wall.layerId, x: newPoint.x, y: newPoint.y };
 
-  // Both resulting walls keep the same center and sweep.
+  // Both resulting walls keep the same center, sweep, type, and phase.
   const newWall1: Wall = {
     id: createId(), layerId: wall.layerId,
     startVertexId: wall.startVertexId, endVertexId: newVertex.id,
     thickness: wall.thickness, height: wall.height,
     curve: { centerX: wall.curve.centerX, centerY: wall.curve.centerY, sweep: wall.curve.sweep },
+    typeId: wall.typeId, phase: wall.phase,
   };
   const newWall2: Wall = {
     id: createId(), layerId: wall.layerId,
     startVertexId: newVertex.id, endVertexId: wall.endVertexId,
     thickness: wall.thickness, height: wall.height,
     curve: { centerX: wall.curve.centerX, centerY: wall.curve.centerY, sweep: wall.curve.sweep },
+    typeId: wall.typeId, phase: wall.phase,
   };
 
   const openingsOnWall = document.openings.filter((o) => o.wallId === wall.id);
@@ -155,6 +157,9 @@ export function mergeCollinearWalls(
   const wall2 = document.walls.find((w) => w.id === wallId2);
   if (!wall1 || !wall2) throw new Error('Wall not found');
   if (wall1.layerId !== wall2.layerId) throw new Error('Walls must be on the same layer');
+  // Reject incompatible wall types and phases
+  if (wall1.typeId !== wall2.typeId) throw new Error('Cannot merge walls with different wall types');
+  if (wall1.phase !== wall2.phase) throw new Error('Cannot merge walls with different phases');
 
   // Find shared vertex
   const sharedVertexId =
@@ -189,6 +194,8 @@ export function mergeCollinearWalls(
     endVertexId: outer2Id,
     thickness: wall1.thickness,
     height: wall1.height,
+    typeId: wall1.typeId,
+    phase: wall1.phase,
   };
 
   // Reassign openings
@@ -198,26 +205,36 @@ export function mergeCollinearWalls(
 
   // For wall1: if outer1 is start, openings keep their offset; otherwise they reverse
   const wall1OuterIsStart = wall1.startVertexId === outer1Id;
+  const wall1Reversed = !wall1OuterIsStart;
   const wall1Length = distance(outer1, shared);
   for (const opening of openings1) {
-    openingUpdates.push({
+    const upd: TopologyMutations['updateOpenings'][number] = {
       id: opening.id,
       wallId: mergedWall.id,
       offset: wall1OuterIsStart ? opening.offset : wall1Length - opening.offset - opening.width,
-    });
+    };
+    if (wall1Reversed && opening.kind === 'door') {
+      upd.hingeSide = opening.hingeSide === 'start' ? 'end' : 'start';
+    }
+    openingUpdates.push(upd);
   }
 
   // For wall2: openings are offset by wall1 length
   // Wall2 direction: if it starts at the shared vertex, it goes shared→outer2;
   // if it ends at the shared vertex, it goes outer2→shared (reversed).
   const wall2StartsAtShared = wall2.startVertexId === sharedVertexId;
+  const wall2Reversed = !wall2StartsAtShared;
   const wall2Length = distance(outer2, shared);
   for (const opening of openings2) {
-    openingUpdates.push({
+    const upd: TopologyMutations['updateOpenings'][number] = {
       id: opening.id,
       wallId: mergedWall.id,
       offset: wall2StartsAtShared ? opening.offset + wall1Length : (wall2Length - opening.offset - opening.width) + wall1Length,
-    });
+    };
+    if (wall2Reversed && opening.kind === 'door') {
+      upd.hingeSide = opening.hingeSide === 'start' ? 'end' : 'start';
+    }
+    openingUpdates.push(upd);
   }
 
   return {

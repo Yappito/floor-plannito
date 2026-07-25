@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultProject, createId } from './defaults';
 import { ORIGINAL_CATALOG } from './catalog';
+import { PROJECT_TEMPLATES, createDemoApartmentDocument } from './templates';
 import { CURRENT_PROJECT_SCHEMA_VERSION, PROJECT_COLLECTION_LIMITS, assertProjectCollectionLimits, projectDocumentSchema, validateProjectDocument, validateProjectDocumentV1 } from './model';
 
 describe('project V2 model', () => {
@@ -27,6 +28,24 @@ describe('project V2 model', () => {
     expect(() => validateProjectDocument(document)).toThrow(/collections/);
   });
 
+  function v1Fixture(): Record<string, unknown> {
+    const layerId = createId();
+    return {
+      schemaVersion: 1,
+      id: createId(),
+      metadata: { name: 'V1 test', description: '', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+      settings: {
+        displayUnit: 'metric',
+        grid: { enabled: true, spacing: 0.5, subdivisions: 5 },
+        snap: { enabled: true, grid: true, vertices: true, walls: true, tolerance: 0.12 },
+      },
+      layers: [{ id: layerId, name: 'Ground floor', elevation: 0, height: 2.7, visible: true, locked: false }],
+      vertices: [], walls: [], openings: [], items: [],
+      customFurnitureDefinitions: [], labels: [], dimensions: [],
+      backgrounds: [], assets: [],
+    };
+  }
+
   it('keeps V1 and V2 opening shapes independently strict', () => {
     const document = createDefaultProject(); const layerId = document.layers[0].id;
     const startVertexId = createId(); const endVertexId = createId(); const wallId = createId();
@@ -36,11 +55,11 @@ describe('project V2 model', () => {
     document.openings.push(door);
     expect(validateProjectDocument(document)).toEqual(document);
 
-    const legacy = structuredClone(document) as unknown as Record<string, unknown>;
-    legacy.schemaVersion = 1;
-    delete (legacy.openings as Record<string, unknown>[])[0].hingeSide;
-    delete (legacy.openings as Record<string, unknown>[])[0].swingSide;
-    delete (legacy.openings as Record<string, unknown>[])[0].subtype;
+    const legacy = v1Fixture();
+    const legacyLayerId = (legacy.layers as { id: string }[])[0].id;
+    (legacy.vertices as unknown[]).push({ id: startVertexId, layerId: legacyLayerId, x: 0, y: 0 }, { id: endVertexId, layerId: legacyLayerId, x: 4, y: 0 });
+    (legacy.walls as unknown[]).push({ id: wallId, layerId: legacyLayerId, startVertexId, endVertexId, thickness: .2, height: 2.7 });
+    (legacy.openings as unknown[]).push({ id: createId(), layerId: legacyLayerId, wallId, kind: 'door', offset: 1, width: .9, sillHeight: 0, height: 2.1 });
     expect(validateProjectDocumentV1(legacy)).toEqual(legacy);
     (legacy.openings as Record<string, unknown>[])[0].hingeSide = 'start';
     expect(() => validateProjectDocumentV1(legacy)).toThrow();
@@ -367,6 +386,97 @@ describe('project V2 model', () => {
       });
       const result = projectDocumentSchema.safeParse(document);
       expect(result.success).toBe(false);
+    });
+  });
+
+  describe('V1 frozen schema rejects post-V1 fields', () => {
+    it('rejects V1 walls with curve', () => {
+      const doc = v1Fixture();
+      const layerId = (doc.layers as { id: string }[])[0].id;
+      (doc.vertices as unknown[]).push({ id: createId(), layerId, x: 0, y: 0 }, { id: createId(), layerId, x: 4, y: 0 });
+      (doc.walls as unknown[]).push({
+        id: createId(), layerId, startVertexId: (doc.vertices as { id: string }[])[0].id,
+        endVertexId: (doc.vertices as { id: string }[])[1].id, thickness: 0.2, height: 2.7,
+        curve: { centerX: 2, centerY: 0, sweep: 1 },
+      });
+      expect(() => validateProjectDocumentV1(doc)).toThrow();
+    });
+
+    it('rejects V1 items with phase', () => {
+      const doc = v1Fixture();
+      const layerId = (doc.layers as { id: string }[])[0].id;
+      (doc.items as unknown[]).push({
+        id: createId(), layerId, category: 'chair', catalogItemId: 'chair-1', customItemId: null,
+        transform: { x: 0, y: 0, elevation: 0, rotation: 0 }, width: 0.6, depth: 0.6, height: 0.9,
+        phase: 'existing',
+      });
+      expect(() => validateProjectDocumentV1(doc)).toThrow();
+    });
+
+    it('rejects V1 with rooms collection', () => {
+      const doc = v1Fixture();
+      (doc as Record<string, unknown>).rooms = [];
+      expect(() => validateProjectDocumentV1(doc)).toThrow();
+    });
+
+    it('rejects V1 with roofs collection', () => {
+      const doc = v1Fixture();
+      (doc as Record<string, unknown>).roofs = [];
+      expect(() => validateProjectDocumentV1(doc)).toThrow();
+    });
+
+    it('rejects V1 with levels collection', () => {
+      const doc = v1Fixture();
+      (doc as Record<string, unknown>).levels = [];
+      expect(() => validateProjectDocumentV1(doc)).toThrow();
+    });
+
+    it('rejects V1 with sheets collection', () => {
+      const doc = v1Fixture();
+      (doc as Record<string, unknown>).sheets = [];
+      expect(() => validateProjectDocumentV1(doc)).toThrow();
+    });
+
+    it('rejects V1 with snapshots collection', () => {
+      const doc = v1Fixture();
+      (doc as Record<string, unknown>).snapshots = [];
+      expect(() => validateProjectDocumentV1(doc)).toThrow();
+    });
+  });
+
+  describe('built-in template validation', () => {
+    const catalogIds = new Set(ORIGINAL_CATALOG.map((item) => item.id));
+
+    it.each(PROJECT_TEMPLATES.map((t) => [t.id] as const))(
+      'calls createDefaultProject for %s and validates it',
+      (templateId) => {
+        const document = createDefaultProject(templateId);
+        const validated = validateProjectDocument(JSON.parse(JSON.stringify(document)));
+        expect(validated.schemaVersion).toBe(CURRENT_PROJECT_SCHEMA_VERSION);
+        expect(validated.layers.length).toBeGreaterThanOrEqual(1);
+      },
+    );
+
+    it('creates a valid demo-apartment document through createDemoApartmentDocument', () => {
+      for (const displayUnit of ['metric', 'imperial'] as const) {
+        const document = createDemoApartmentDocument(displayUnit);
+        const validated = validateProjectDocument(JSON.parse(JSON.stringify(document)));
+        expect(validated.schemaVersion).toBe(CURRENT_PROJECT_SCHEMA_VERSION);
+        expect(validated.settings.displayUnit).toBe(displayUnit);
+        expect(validated.rooms).toHaveLength(2);
+        // Catalog items referenced by the template
+        for (const item of validated.items) {
+          if (item.catalogItemId !== null) {
+            expect(catalogIds.has(item.catalogItemId)).toBe(true);
+          }
+        }
+      }
+    });
+
+    it('creates a valid demo-apartment document through createDefaultProject', () => {
+      const document = createDefaultProject('Demo Apartment', 'metric');
+      const validated = validateProjectDocument(JSON.parse(JSON.stringify(document)));
+      expect(validated.schemaVersion).toBe(CURRENT_PROJECT_SCHEMA_VERSION);
     });
   });
 });

@@ -93,8 +93,12 @@ export function reconcileRooms(
   // Extract faces for each layer that has walls.
   const allFaces: ExtractedFace[] = [];
   for (const layer of document.layers) {
-    const faces = extractRooms(document as Pick<ProjectDocument, 'vertices' | 'walls'>, layer.id);
-    for (const face of faces) {
+    const result = extractRooms(document as Pick<ProjectDocument, 'vertices' | 'walls'>, layer.id);
+    if (result.kind === 'too-complex') {
+      // Too complex — return existing rooms unchanged rather than partial geometry.
+      return [...persistedRooms];
+    }
+    for (const face of result.rooms) {
       allFaces.push({ layerId: face.layerId, wallIds: face.wallIds, points: face.points });
     }
   }
@@ -144,13 +148,6 @@ export function reconcileRooms(
         hatchScale: 1,
         hatchColor: null,
       });
-    }
-  }
-
-  // Keep unmatched persisted rooms (orphaned during editing).
-  for (const pr of persistedRooms) {
-    if (!usedPersistedIds.has(pr.id)) {
-      updatedRooms.push(pr);
     }
   }
 

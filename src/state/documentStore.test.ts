@@ -543,6 +543,141 @@ describe('document command store', () => {
     expect(() => store.getState().offsetWall(wall.id, 0.5)).toThrow('Unlock the layer');
   });
 
+  describe('Package 8 — topology operations with undo/redo', () => {
+    const wallId1 = createId();
+    const wallId2 = createId();
+
+    it.each([
+      { desc: 'split wall', action: (store: ReturnType<typeof createDocumentStore>) => store.getState().splitWall(wallId1, { x: 2, y: 0 }), id: wallId1 },
+      { desc: 'merge walls', action: (store: ReturnType<typeof createDocumentStore>) => store.getState().mergeWalls(wallId1, wallId2), id1: wallId1, id2: wallId2 },
+    ])('$desc and undo/redo preserves wall count', ({ action }) => {
+      const document = createDefaultProject();
+      const layerId = document.layers[0].id;
+      const v0 = { id: createId(), layerId, x: 0, y: 0 };
+      const v1 = { id: createId(), layerId, x: 4, y: 0 };
+      const v2 = { id: createId(), layerId, x: 10, y: 0 };
+      document.vertices.push(v0, v1, v2);
+      document.walls.push(
+        { id: wallId1, layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7 },
+        { id: wallId2, layerId, startVertexId: v1.id, endVertexId: v2.id, thickness: 0.2, height: 2.7 },
+      );
+      const store = createDocumentStore(document);
+      const beforeCount = store.getState().document.walls.length;
+
+      action(store);
+      expect(store.getState().document.walls.length).not.toBe(beforeCount);
+      expect(store.getState().undoStack).toHaveLength(1);
+
+      store.getState().undo();
+      expect(store.getState().document.walls).toHaveLength(beforeCount);
+
+      store.getState().redo();
+      expect(store.getState().document.walls.length).not.toBe(beforeCount);
+    });
+
+    it('offset wall with undo/redo preserves typeId and phase', () => {
+      const document = createDefaultProject();
+      const layerId = document.layers[0].id;
+      const v0 = { id: createId(), layerId, x: 0, y: 0 };
+      const v1 = { id: createId(), layerId, x: 4, y: 0 };
+      const wid = createId();
+      document.vertices.push(v0, v1);
+      document.walls.push({ id: wid, layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7, typeId: document.wallTypes[0].id, phase: 'demolition' as const });
+      const store = createDocumentStore(document);
+
+      store.getState().offsetWall(wid, 0.5);
+      const newWall = store.getState().document.walls.find((w) => w.id !== wid);
+      expect(newWall).toBeDefined();
+      expect(newWall!.typeId).toBe(document.wallTypes[0].id);
+      expect(newWall!.phase).toBe('demolition');
+
+      store.getState().undo();
+      expect(store.getState().document.walls).toHaveLength(1);
+
+      store.getState().redo();
+      const restored = store.getState().document.walls.find((w) => w.id !== wid);
+      expect(restored).toBeDefined();
+      expect(restored!.typeId).toBe(document.wallTypes[0].id);
+    });
+
+    it('fillet walls with undo/redo preserves type and sweep', () => {
+      const document = createDefaultProject();
+      const layerId = document.layers[0].id;
+      const v0 = { id: createId(), layerId, x: 0, y: 0 };
+      const v1 = { id: createId(), layerId, x: 4, y: 0 };
+      const v2 = { id: createId(), layerId, x: 4, y: 4 };
+      const wid1 = createId();
+      const wid2 = createId();
+      document.vertices.push(v0, v1, v2);
+      document.walls.push(
+        { id: wid1, layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7, typeId: document.wallTypes[0].id, phase: 'new' as const },
+        { id: wid2, layerId, startVertexId: v1.id, endVertexId: v2.id, thickness: 0.2, height: 2.7, typeId: document.wallTypes[0].id, phase: 'new' as const },
+      );
+      const store = createDocumentStore(document);
+
+      store.getState().filletWalls(wid1, wid2, 1);
+      const arcWall = store.getState().document.walls.find((w) => w.curve);
+      expect(arcWall).toBeDefined();
+      expect(arcWall!.typeId).toBe(document.wallTypes[0].id);
+      expect(arcWall!.phase).toBe('new');
+      // Sweep should be the minor arc
+      expect(arcWall!.curve!.sweep).toBe(1);
+
+      store.getState().undo();
+      expect(store.getState().document.walls).toHaveLength(2);
+      expect(store.getState().document.walls.some((w) => w.curve)).toBe(false);
+
+      store.getState().redo();
+      const restoredArc = store.getState().document.walls.find((w) => w.curve);
+      expect(restoredArc).toBeDefined();
+      expect(restoredArc!.curve!.sweep).toBe(1);
+    });
+
+    it('chamfer walls with undo/redo preserves type and phase', () => {
+      const document = createDefaultProject();
+      const layerId = document.layers[0].id;
+      const v0 = { id: createId(), layerId, x: 0, y: 0 };
+      const v1 = { id: createId(), layerId, x: 4, y: 0 };
+      const v2 = { id: createId(), layerId, x: 4, y: 4 };
+      const wid1 = createId();
+      const wid2 = createId();
+      document.vertices.push(v0, v1, v2);
+      document.walls.push(
+        { id: wid1, layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7, typeId: document.wallTypes[0].id, phase: 'existing' as const },
+        { id: wid2, layerId, startVertexId: v1.id, endVertexId: v2.id, thickness: 0.2, height: 2.7, typeId: document.wallTypes[0].id, phase: 'existing' as const },
+      );
+      const store = createDocumentStore(document);
+
+      store.getState().chamferWalls(wid1, wid2, 1, 1);
+      const newWalls = store.getState().document.walls;
+      for (const w of newWalls) {
+        expect(w.typeId).toBe(document.wallTypes[0].id);
+        expect(w.phase).toBe('existing');
+      }
+
+      store.getState().undo();
+      expect(store.getState().document.walls).toHaveLength(2);
+    });
+
+    it('merge walls rejects incompatible phase via store', () => {
+      const document = createDefaultProject();
+      const layerId = document.layers[0].id;
+      const v0 = { id: createId(), layerId, x: 0, y: 0 };
+      const v1 = { id: createId(), layerId, x: 4, y: 0 };
+      const v2 = { id: createId(), layerId, x: 10, y: 0 };
+      const wid1 = createId();
+      const wid2 = createId();
+      document.vertices.push(v0, v1, v2);
+      document.walls.push(
+        { id: wid1, layerId, startVertexId: v0.id, endVertexId: v1.id, thickness: 0.2, height: 2.7 },
+        { id: wid2, layerId, startVertexId: v1.id, endVertexId: v2.id, thickness: 0.2, height: 2.7, phase: 'demolition' },
+      );
+      const store = createDocumentStore(document);
+      expect(() => store.getState().mergeWalls(wid1, wid2)).toThrow('different phases');
+      expect(store.getState().undoStack).toHaveLength(0);
+    });
+  });
+
   it('undo/redo stack content is independently recorded via named history steps', () => {
     const store = createDocumentStore(createDefaultProject());
     const layerId = store.getState().document.layers[0].id;

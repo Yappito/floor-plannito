@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'vitest';
 import { formatLength, formatArea } from './geometry/units';
 import { snapPoint } from './editor2d/snapping';
 

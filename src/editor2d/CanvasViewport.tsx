@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ProjectDocument } from '../domain/model';
 import type { ProjectDocumentIndexes } from '../domain/documentIndexes';
 import { doorSubtypeGeometry, doorSwingClearance, doorWalkwayClearance, windowSubtypeGeometry } from '../geometry/doors';
@@ -7,6 +7,7 @@ import { distance, normalize, type Vec2 } from '../geometry/vector';
 import { pointAtWallOffset, wallPlanSegments } from './wallGeometry';
 import { isCurvedWall, signedArcLength, arcTangentAtT } from '../geometry/arc';
 import { cameraViewBox, type ViewportCamera, type ViewportSize } from './viewport';
+
 
 interface CanvasViewportProps {
   document: ProjectDocument;
@@ -37,6 +38,7 @@ interface CanvasViewportProps {
 export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
   const { document, indexes, camera, viewport, selectedIds, activeLayerId, assetUrls, dragDelta, draft, draftLabel, measure, rectangleRoomPreview, placementPreview, displayUnit } = props;
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [loadTick, setLoadTick] = useState(0); // increments when background images load/fail
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -99,7 +101,7 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
         const url = assetUrls.get(background.assetId);
         if (!url) continue;
         const img = imageCache.get(url);
-        if (!img) { loadImage(url); continue; }
+        if (!img) { loadImage(url, () => setLoadTick((t) => t + 1)); continue; }
         const dragging = dragDelta && selectedIds.includes(background.id);
         ctx.save();
         ctx.globalAlpha = opacity * background.opacity;
@@ -111,6 +113,36 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
         if (selectedSet.has(background.id)) { ctx.shadowColor = '#b95f43'; ctx.shadowBlur = 4 / scale; }
         ctx.drawImage(img, 0, 0, background.pixelWidth, background.pixelHeight);
         ctx.restore();
+      }
+
+      // Room fills — derive geometry from wall boundary traversal.
+      const roomPointsCache = new Map<string, Vec2[]>();
+      for (const room of document.rooms) {
+        const points: Vec2[] = [];
+        for (const wallId of room.wallIds) {
+          const wall = document.walls.find((w) => w.id === wallId);
+          if (!wall) { points.length = 0; break; }
+          const start = document.vertices.find((v) => v.id === wall.startVertexId);
+          const end = document.vertices.find((v) => v.id === wall.endVertexId);
+          if (!start || !end) { points.length = 0; break; }
+          if (points.length === 0) { points.push({ x: start.x, y: start.y }); }
+          points.push({ x: end.x, y: end.y });
+        }
+        if (points.length >= 3) roomPointsCache.set(room.id, points);
+      }
+      for (const room of document.rooms.filter((r) => r.layerId === layer.id)) {
+        const geometryPoints = roomPointsCache.get(room.id);
+        if (!geometryPoints || geometryPoints.length < 3) continue;
+        const fillColor = room.fill ?? 'rgba(80, 112, 100, 0.06)';
+        ctx.fillStyle = fillColor;
+        ctx.strokeStyle = selectedSet.has(room.id) ? '#c15e3e' : 'transparent';
+        ctx.lineWidth = 2 / scale;
+        ctx.beginPath();
+        ctx.moveTo(geometryPoints[0].x, geometryPoints[0].y);
+        for (let i = 1; i < geometryPoints.length; i += 1) ctx.lineTo(geometryPoints[i].x, geometryPoints[i].y);
+        ctx.closePath();
+        ctx.fill();
+        if (selectedSet.has(room.id)) ctx.stroke();
       }
 
       // Walls + openings.
@@ -771,17 +803,18 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
     }
 
     ctx.restore();
-  }, [activeLayerId, assetUrls, displayUnit, document, dragDelta, draft, draftLabel, indexes, measure, placementPreview, rectangleRoomPreview, selectedIds, viewport, camera]);
+  }, [activeLayerId, assetUrls, displayUnit, document, dragDelta, draft, draftLabel, indexes, measure, placementPreview, rectangleRoomPreview, selectedIds, viewport, camera, loadTick]);
 
   return <canvas ref={canvasRef} className="plan-canvas" aria-hidden="true" style={{ position: 'absolute', inset: 0, width: viewport.width, height: viewport.height, pointerEvents: 'none' }} />;
 }
 
 const imageCache = new Map<string, HTMLImageElement>();
 
-function loadImage(url: string): void {
-  if (imageCache.has(url)) return;
+function loadImage(url: string, onDone?: () => void): void {
+  if (imageCache.has(url)) { onDone?.(); return; }
   const img = new Image();
-  img.onload = () => { imageCache.set(url, img); };
+  img.onload = () => { imageCache.set(url, img); onDone?.(); };
+  img.onerror = () => onDone?.(); // Trigger redraw even on error so the UI does not hang.
   img.src = url;
 }
 

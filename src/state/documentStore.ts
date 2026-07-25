@@ -178,6 +178,9 @@ export interface DocumentState {
 }
 
 const MAX_HISTORY = 100;
+const MAX_SNAPSHOTS = 20;
+const MAX_SNAPSHOT_AGGREGATE_BYTES = 8 * 1024 * 1024; // 8 MiB aggregate
+const MAX_SNAPSHOT_PAYLOAD_BYTES = 2 * 1024 * 1024; // 2 MiB per snapshot
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Unable to save the project';
@@ -215,6 +218,8 @@ export function applyTopologyMutations(draft: Draft<ProjectDocument>, mutations:
       opening.wallId = update.wallId;
       if (update.offset !== undefined) opening.offset = update.offset;
       if (update.width !== undefined) opening.width = update.width;
+      if (update.hingeSide !== undefined && 'hingeSide' in opening) (opening as Record<string, unknown>).hingeSide = update.hingeSide;
+      if (update.swingSide !== undefined && 'swingSide' in opening) (opening as Record<string, unknown>).swingSide = update.swingSide;
     }
   }
 
@@ -451,6 +456,9 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       draft.stairs = draft.stairs.filter((entry) => entry.layerId !== id);
       draft.railings = draft.railings.filter((entry) => entry.layerId !== id);
       draft.roofs = draft.roofs.filter((entry) => entry.layerId !== id);
+      draft.rooms = draft.rooms.filter((entry) => entry.layerId !== id);
+      draft.guideLines = draft.guideLines.filter((entry) => entry.layerId !== id);
+      draft.guidePoints = draft.guidePoints.filter((entry) => entry.layerId !== id);
       draft.leaders = draft.leaders.filter((entry) => entry.layerId !== id);
       draft.markers = draft.markers.filter((entry) => entry.layerId !== id);
       draft.revisionClouds = draft.revisionClouds.filter((entry) => entry.layerId !== id);
@@ -796,6 +804,17 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       draft.designOptionEntities = draft.designOptionEntities.filter((e) => e.entityId !== entityId);
     }),
     addSnapshot: (snapshot) => get().execute('Add snapshot', (draft) => {
+      if (draft.snapshots.length >= MAX_SNAPSHOTS) {
+        throw new Error(`Cannot exceed ${MAX_SNAPSHOTS} snapshots.`);
+      }
+      const newBytes = new TextEncoder().encode(snapshot.documentJson).length;
+      if (newBytes > MAX_SNAPSHOT_PAYLOAD_BYTES) {
+        throw new Error(`Snapshot payload (${newBytes} bytes) exceeds the ${MAX_SNAPSHOT_PAYLOAD_BYTES} byte limit.`);
+      }
+      const aggregateBytes = draft.snapshots.reduce((sum, s) => sum + new TextEncoder().encode(s.documentJson).length, 0);
+      if (aggregateBytes + newBytes > MAX_SNAPSHOT_AGGREGATE_BYTES) {
+        throw new Error(`Aggregate snapshot payload exceeds the ${MAX_SNAPSHOT_AGGREGATE_BYTES} byte limit.`);
+      }
       draft.snapshots.push(snapshot);
     }),
     deleteSnapshot: (id) => get().execute('Delete snapshot', (draft) => {
@@ -806,11 +825,25 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       const current = get();
       const snapshot = current.document.snapshots.find((s) => s.id === snapshotId);
       if (!snapshot) throw new Error(`Snapshot not found: ${snapshotId}`);
-      // Restore by replacing the entire document from the JSON string
       current.execute(`Restore snapshot: ${snapshot.name}`, (draft) => {
-        const restored = JSON.parse(snapshot.documentJson) as typeof draft;
+        // Normalize legacy recursively nested snapshot payloads
+        const raw = JSON.parse(snapshot.documentJson);
+        const { snapshots: _snapshots, ...noSnapshots } = raw as Record<string, unknown>;
+    void _snapshots;
+        const restored = validateProjectDocument(noSnapshots);
+        const before = {
+          id: draft.id,
+          snapshots: draft.snapshots,
+          metadata: {
+            ...draft.metadata,
+            updatedAt: new Date().toISOString(),
+          },
+        };
         Object.assign(draft, restored);
-        draft.metadata.updatedAt = new Date().toISOString();
+        // Preserve destination identity and snapshot history
+        draft.id = before.id;
+        draft.snapshots = before.snapshots;
+        draft.metadata = before.metadata;
       });
     },
     });

@@ -6,12 +6,9 @@ import {
   checkCorridorWidth,
   checkStairRiserTread,
   checkMinimumRoomArea,
-  checkMinimumRoomHeight,
   checkWheelchairTurningCircle,
   checkDaylightRatio,
-  checkVentilationRatio,
   checkUValue,
-  checkHeatLoss,
   checkKitchenTriangle,
   runComplianceChecks,
 } from './compliance';

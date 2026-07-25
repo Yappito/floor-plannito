@@ -15,7 +15,7 @@ if (import.meta.env.VITE_PERFORMANCE_HARNESS === '1') {
 // This is feature-detected and does nothing in environments without SW support.
 // The SW uses a versioned same-origin cache; no project data passes through it.
 // See src/pwa/registerSw.ts and public/sw.js for design rationale (D-024).
-if (!import.meta.env.VITE_PERFORMANCE_HARNESS) {
+if (import.meta.env.VITE_PERFORMANCE_HARNESS !== '1') {
   registerSw((status) => {
     if (status.kind === 'update-available') {
       // Dispatch a custom event so React components can react.

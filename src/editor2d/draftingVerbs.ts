@@ -41,6 +41,8 @@ export function offsetWall(
     id: createId(), layerId: wall.layerId,
     startVertexId: newStart.id, endVertexId: newEnd.id,
     thickness: wall.thickness, height: wall.height,
+    typeId: wall.typeId,
+    phase: wall.phase,
   };
 
   return {
@@ -113,6 +115,8 @@ export function trimWall(
     startVertexId: keepStartFromVertex ? trimWall.startVertexId : newVertex.id,
     endVertexId: keepStartFromVertex ? newVertex.id : trimWall.endVertexId,
     thickness: trimWall.thickness, height: trimWall.height,
+    typeId: trimWall.typeId,
+    phase: trimWall.phase,
   };
 
   // Reassign openings that fall within the kept segment
@@ -217,7 +221,7 @@ export function extendWall(
  * @param radius - Fillet radius
  */
 export function filletWalls(
-  document: Pick<ProjectDocument, 'vertices' | 'walls'>,
+  document: Pick<ProjectDocument, 'vertices' | 'walls' | 'openings'>,
   wallId1: string,
   wallId2: string,
   radius: number,
@@ -259,11 +263,11 @@ export function filletWalls(
   const centerDist = radius / Math.sin(halfAngle);
   const center: Vec2 = { x: shared.x + bisectorDir.x * centerDist, y: shared.y + bisectorDir.y * centerDist };
 
-  // Determine sweep: the arc should go from v1 to v2 along the shorter path
-  // For an exterior fillet, we want a convex arc. The sweep is CCW (1) or CW (-1)
-  // by checking the cross product of dir1 and dir2
+  // Determine sweep: the arc should be the minor (≤180°) fillet sweep.
+  // The cross product of dir1×dir2 gives the turning direction; we negate it
+  // so the arc follows the shorter path (minor arc) rather than the complementary 270°.
   const cross = dir1.x * dir2.y - dir1.y * dir2.x;
-  const sweep = cross > 0 ? 1 : -1;
+  const sweep = cross < 0 ? 1 : -1;
 
   // Replace old walls with shortened versions + arc
   const newW1Start = w1.startVertexId === shared.id ? v1.id : outer1.id;
@@ -271,20 +275,53 @@ export function filletWalls(
   const newW2Start = w2.startVertexId === shared.id ? v2.id : outer2.id;
   const newW2End = w2.endVertexId === shared.id ? v2.id : outer2.id;
 
-  const newW1: Wall = { id: createId(), layerId: w1.layerId, startVertexId: newW1Start, endVertexId: newW1End, thickness: w1.thickness, height: w1.height };
-  const newW2: Wall = { id: createId(), layerId: w2.layerId, startVertexId: newW2Start, endVertexId: newW2End, thickness: w2.thickness, height: w2.height };
+  const newW1: Wall = { id: createId(), layerId: w1.layerId, startVertexId: newW1Start, endVertexId: newW1End, thickness: w1.thickness, height: w1.height, typeId: w1.typeId, phase: w1.phase };
+  const newW2: Wall = { id: createId(), layerId: w2.layerId, startVertexId: newW2Start, endVertexId: newW2End, thickness: w2.thickness, height: w2.height, typeId: w2.typeId, phase: w2.phase };
   const arcWall: Wall = {
     id: createId(), layerId: w1.layerId,
     startVertexId: v1.id, endVertexId: v2.id,
     thickness: w1.thickness, height: w1.height,
     curve: { centerX: center.x, centerY: center.y, sweep },
+    typeId: w1.typeId, phase: w1.phase,
   };
+
+  // Handle openings: reassign those that fall within the kept wall portions
+  const openingUpdates: TopologyMutations['updateOpenings'] = [];
+  const w1CornerIsStart = w1.startVertexId === shared.id;
+  const w2CornerIsStart = w2.startVertexId === shared.id;
+  if ('openings' in document) {
+    const doc = document as Pick<ProjectDocument, 'vertices' | 'walls' | 'openings'>;
+    for (const opening of doc.openings.filter((o) => o.wallId === wallId1)) {
+      const openEnd = opening.offset + opening.width;
+      if (w1CornerIsStart) {
+        if (opening.offset >= inset - 1e-9) {
+          openingUpdates.push({ id: opening.id, wallId: newW1.id, offset: opening.offset - inset });
+        }
+      } else {
+        if (openEnd <= len1 - inset + 1e-9) {
+          openingUpdates.push({ id: opening.id, wallId: newW1.id });
+        }
+      }
+    }
+    for (const opening of doc.openings.filter((o) => o.wallId === wallId2)) {
+      const openEnd = opening.offset + opening.width;
+      if (w2CornerIsStart) {
+        if (opening.offset >= inset - 1e-9) {
+          openingUpdates.push({ id: opening.id, wallId: newW2.id, offset: opening.offset - inset });
+        }
+      } else {
+        if (openEnd <= len2 - inset + 1e-9) {
+          openingUpdates.push({ id: opening.id, wallId: newW2.id });
+        }
+      }
+    }
+  }
 
   return {
     addVertices: [v1, v2],
     addWalls: [newW1, newW2, arcWall],
     updateVertices: [],
-    updateOpenings: [],
+    updateOpenings: openingUpdates,
     removeWallIds: [wallId1, wallId2],
     removeVertexIds: [shared.id],
   };
@@ -301,7 +338,7 @@ export function filletWalls(
  * @param distance2 - Distance from corner along wall 2
  */
 export function chamferWalls(
-  document: Pick<ProjectDocument, 'vertices' | 'walls'>,
+  document: Pick<ProjectDocument, 'vertices' | 'walls' | 'openings'>,
   wallId1: string,
   wallId2: string,
   distance1: number,
@@ -337,15 +374,47 @@ export function chamferWalls(
   const newW2Start = w2.startVertexId === shared.id ? v2.id : outer2.id;
   const newW2End = w2.endVertexId === shared.id ? v2.id : outer2.id;
 
-  const newW1: Wall = { id: createId(), layerId: w1.layerId, startVertexId: newW1Start, endVertexId: newW1End, thickness: w1.thickness, height: w1.height };
-  const newW2: Wall = { id: createId(), layerId: w2.layerId, startVertexId: newW2Start, endVertexId: newW2End, thickness: w2.thickness, height: w2.height };
-  const chamferWall: Wall = { id: createId(), layerId: w1.layerId, startVertexId: v1.id, endVertexId: v2.id, thickness: w1.thickness, height: w1.height };
+  const newW1: Wall = { id: createId(), layerId: w1.layerId, startVertexId: newW1Start, endVertexId: newW1End, thickness: w1.thickness, height: w1.height, typeId: w1.typeId, phase: w1.phase };
+  const newW2: Wall = { id: createId(), layerId: w2.layerId, startVertexId: newW2Start, endVertexId: newW2End, thickness: w2.thickness, height: w2.height, typeId: w2.typeId, phase: w2.phase };
+  const chamferWall: Wall = { id: createId(), layerId: w1.layerId, startVertexId: v1.id, endVertexId: v2.id, thickness: w1.thickness, height: w1.height, typeId: w1.typeId, phase: w1.phase };
+
+  // Handle openings: reassign those that fall within the kept wall portions
+  const openingUpdates: TopologyMutations['updateOpenings'] = [];
+  const w1CornerIsStart = w1.startVertexId === shared.id;
+  const w2CornerIsStart = w2.startVertexId === shared.id;
+  if ('openings' in document) {
+    const doc = document as Pick<ProjectDocument, 'vertices' | 'walls' | 'openings'>;
+    for (const opening of doc.openings.filter((o) => o.wallId === wallId1)) {
+      const openEnd = opening.offset + opening.width;
+      if (w1CornerIsStart) {
+        if (opening.offset >= distance1 - 1e-9) {
+          openingUpdates.push({ id: opening.id, wallId: newW1.id, offset: opening.offset - distance1 });
+        }
+      } else {
+        if (openEnd <= len1 - distance1 + 1e-9) {
+          openingUpdates.push({ id: opening.id, wallId: newW1.id });
+        }
+      }
+    }
+    for (const opening of doc.openings.filter((o) => o.wallId === wallId2)) {
+      const openEnd = opening.offset + opening.width;
+      if (w2CornerIsStart) {
+        if (opening.offset >= distance2 - 1e-9) {
+          openingUpdates.push({ id: opening.id, wallId: newW2.id, offset: opening.offset - distance2 });
+        }
+      } else {
+        if (openEnd <= len2 - distance2 + 1e-9) {
+          openingUpdates.push({ id: opening.id, wallId: newW2.id });
+        }
+      }
+    }
+  }
 
   return {
     addVertices: [v1, v2],
     addWalls: [newW1, newW2, chamferWall],
     updateVertices: [],
-    updateOpenings: [],
+    updateOpenings: openingUpdates,
     removeWallIds: [wallId1, wallId2],
     removeVertexIds: [shared.id],
   };

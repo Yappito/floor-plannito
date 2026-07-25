@@ -14,7 +14,8 @@ import { GuidedTour, type GuidedTourStep } from '../ui/GuidedTour';
 import { CommandButton, CommandMenu, useCommandRegistrations } from '../commands/CommandProvider';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { ProBadge } from '../ui/ProBadge';
-import { writeBackup, getAutoBackupState, subscribeAutoBackup, requestBackupFolder, revokeBackupFolder, type AutoBackupState } from '../exports/autoBackup';
+import { writeBackup, getAutoBackupState, subscribeAutoBackup, requestBackupFolder, revokeBackupFolder, setAutoBackupError, type AutoBackupState } from '../exports/autoBackup';
+import { createProjectArchive } from '../portable/projectArchive';
 
 const ThreeDView = lazy(() => import('../editor3d/ThreeDView'));
 
@@ -76,7 +77,10 @@ export function PlannerWorkspace({ db, project, showTour, profileProMode, onTogg
         const ab = getAutoBackupState();
         if (ab.permissionGranted && ab.supported) {
           const doc = store.getState().document;
-          void writeBackup(JSON.stringify(doc));
+          createProjectArchive(db, doc).then((blob) => writeBackup(blob)).catch((err) => {
+            // Surface archive creation failures but do not block the save flow
+            setAutoBackupError(`Backup archive creation failed: ${(err as Error).message}`);
+          });
         }
       } else if (status === 'error' || status === 'conflict') store.getState().markSaveError(error, status === 'conflict');
     },
@@ -177,11 +181,10 @@ export function PlannerWorkspace({ db, project, showTour, profileProMode, onTogg
     ['app.toggleProMode', {
       handler: () => {
         const next = !effectiveProMode;
-        // Update both the project override and the profile default so
-        // the preference carries across projects (progressive disclosure).
+        // Toggle project override only. The profile default is set via
+        // the app settings (OnboardingDialog / Settings) independently.
         store.getState().updateSettings({ proMode: next });
         useProModeStore.getState().setProjectOverride(next);
-        useProModeStore.getState().setProfileDefault(next);
         onToggleProfileProMode(next);
       },
       active: effectiveProMode,
