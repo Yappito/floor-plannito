@@ -26,12 +26,20 @@ const CACHE_NAME = 'floor-plannito-v1';
 const ASSET_CACHE = CACHE_NAME + '-assets';
 const HTML_CACHE = CACHE_NAME + '-html';
 
-// Build-time precache manifest.
-// Populated by the build script; contains app shell + hashed asset URLs.
+// Install-time app shell entries. Hashed assets are cached lazily after
+// their first successful request.
 const PRECACHE = [
   '/',
   '/index.html',
 ];
+
+function offlineResponse() {
+  return new Response('Offline', {
+    status: 503,
+    statusText: 'Service Unavailable',
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+  });
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -99,7 +107,7 @@ self.addEventListener('fetch', (event) => {
         return response;
       }).catch(() =>
         // Fall back to cached HTML when offline.
-        caches.match(request).then((cached) => cached)
+        caches.match(request).then((cached) => cached || offlineResponse())
       )
     );
     return;
@@ -108,13 +116,15 @@ self.addEventListener('fetch', (event) => {
   // All other requests (manifest, icons, etc.): stale-while-revalidate.
   event.respondWith(
     caches.match(request).then((cached) => {
-      const fetchPromise = fetch(request).then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(ASSET_CACHE).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      });
+      const fetchPromise = fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(ASSET_CACHE).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => cached || offlineResponse());
       return cached || fetchPromise;
     })
   );
