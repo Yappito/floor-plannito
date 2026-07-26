@@ -4,10 +4,12 @@ import { CommandProvider } from '../commands/CommandProvider';
 import { createDefaultProject, createId } from '../domain/defaults';
 import type { FloorPlanDatabase } from '../persistence/database';
 import { createDocumentStore } from '../state/documentStore';
+import { useProModeStore } from '../state/proModeStore';
 import { useWorkspaceStore } from '../state/workspaceStore';
-import { PlanEditor } from './PlanEditor';
+import { PlanEditor, setCanvasViewportThresholdOverride } from './PlanEditor';
 
 const capturedPointers = new WeakMap<SVGSVGElement, Set<number>>();
+let originalCanvasGetContext: typeof HTMLCanvasElement.prototype.getContext;
 
 beforeAll(() => {
   class ResizeObserverMock {
@@ -24,6 +26,8 @@ beforeAll(() => {
   }
   vi.stubGlobal('ResizeObserver', ResizeObserverMock);
   vi.stubGlobal('PointerEvent', PointerEventMock);
+  originalCanvasGetContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = vi.fn(() => null);
   Object.defineProperties(SVGSVGElement.prototype, {
     setPointerCapture: { configurable: true, value(this: SVGSVGElement, pointerId: number) {
       const pointers = capturedPointers.get(this) ?? new Set<number>();
@@ -42,14 +46,34 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   useWorkspaceStore.getState().reset();
+  useProModeStore.getState().setProfileDefault(false);
+  useProModeStore.getState().setProjectOverride(null);
+  setCanvasViewportThresholdOverride(null);
 });
 
 afterAll(() => {
   vi.unstubAllGlobals();
+  HTMLCanvasElement.prototype.getContext = originalCanvasGetContext;
   delete (SVGSVGElement.prototype as Partial<SVGSVGElement>).setPointerCapture;
   delete (SVGSVGElement.prototype as Partial<SVGSVGElement>).hasPointerCapture;
   delete (SVGSVGElement.prototype as Partial<SVGSVGElement>).releasePointerCapture;
 });
+
+async function chooseCatalogFurniture(name = 'Writing desk') {
+  const furniture = await screen.findByRole('button', { name: 'Furniture' });
+  await waitFor(() => expect(furniture).toBeEnabled());
+  fireEvent.click(furniture);
+  const choice = await screen.findByRole('button', { name: new RegExp(name) });
+  fireEvent.click(choice);
+}
+
+function addHorizontalWall(document: ReturnType<typeof createDefaultProject>) {
+  const layerId = document.layers[0].id;
+  const start = { id: createId(), layerId, x: -2, y: 0 };
+  const end = { id: createId(), layerId, x: 4, y: 0 };
+  document.vertices.push(start, end);
+  document.walls.push({ id: createId(), layerId, startVertexId: start.id, endVertexId: end.id, thickness: 0.2, height: 2.7 });
+}
 
 describe('rectangle room editor interaction', () => {
   it('shows a measured four-wall drag preview, cancels cleanly, and commits resnapped walls once', async () => {
@@ -275,5 +299,403 @@ describe('numeric two-point drawing interaction', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(store.getState().document.walls).toHaveLength(4);
     expect(store.getState().undoStack).toHaveLength(1);
+  });
+});
+
+describe('placement-kernel wall interaction', () => {
+  it('uses the same CAD-resolved wall endpoint for SVG preview, pointer commit, and Enter commit', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Wall' }));
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 30, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 30, clientX: 500, clientY: 280 });
+    const cadInput = await screen.findByRole('textbox', { name: 'CAD command input' });
+    fireEvent.change(cadInput, { target: { value: '@3,4' } });
+
+    let preview = editor.querySelector('.draft-line line')!;
+    expect(Number(preview.getAttribute('x2'))).toBeCloseTo(3);
+    expect(Number(preview.getAttribute('y2'))).toBeCloseTo(4);
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 30, clientX: 600, clientY: 280 });
+    expect(store.getState().document.vertices.slice(0, 2).map(({ x, y }) => ({ x, y }))).toEqual([{ x: 0, y: 0 }, { x: 3, y: 4 }]);
+    expect(store.getState().undoStack).toHaveLength(1);
+
+    const nextCadInput = await screen.findByRole('textbox', { name: 'CAD command input' });
+    fireEvent.pointerMove(editor, { pointerId: 30, clientX: 550, clientY: 480 });
+    fireEvent.change(nextCadInput, { target: { value: '@-1,2' } });
+    preview = editor.querySelector('.draft-line line')!;
+    expect(Number(preview.getAttribute('x2'))).toBeCloseTo(2);
+    expect(Number(preview.getAttribute('y2'))).toBeCloseTo(6);
+    fireEvent.keyDown(nextCadInput, { key: 'Enter' });
+
+    expect(store.getState().document.vertices.map(({ x, y }) => ({ x, y }))).toEqual([
+      { x: 0, y: 0 }, { x: 3, y: 4 }, { x: 2, y: 6 },
+    ]);
+    expect(store.getState().document.walls).toHaveLength(2);
+    expect(store.getState().undoStack).toHaveLength(2);
+  });
+});
+
+describe('furniture placement interaction', () => {
+  it('closes the modal on Escape without data or history', async () => {
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Furniture' }));
+    const search = await screen.findByRole('searchbox');
+    fireEvent.keyDown(search, { key: 'Escape' });
+
+    expect(screen.queryByRole('dialog', { name: 'Choose furniture' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+    expect(store.getState().document.items).toHaveLength(0);
+    expect(store.getState().document.customFurnitureDefinitions).toHaveLength(0);
+    expect(store.getState().undoStack).toHaveLength(0);
+  });
+
+  it('keeps the snapped hover preview in the SVG overlay above the Canvas threshold and cancels without history', async () => {
+    setCanvasViewportThresholdOverride(-1);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    await chooseCatalogFurniture();
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerMove(editor, { pointerId: 31, clientX: 450, clientY: 330 });
+
+    const preview = editor.querySelector('.placement-primitive-preview.placement-preview');
+    expect(preview).not.toBeNull();
+    expect(preview?.closest('svg')).toBe(editor);
+    expect(editor.parentElement?.querySelector('canvas.plan-canvas')).not.toBeNull();
+    expect(store.getState().document.items).toHaveLength(0);
+    expect(store.getState().undoStack).toHaveLength(0);
+
+    fireEvent.keyDown(editor, { key: 'Escape' });
+    expect(editor.querySelector('.placement-preview')).toBeNull();
+    expect(store.getState().document.items).toHaveLength(0);
+    expect(store.getState().undoStack).toHaveLength(0);
+  });
+
+  it('places catalog furniture in one step, preserving wall flush when rotation is not explicit', async () => {
+    const document = createDefaultProject();
+    addHorizontalWall(document);
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    await chooseCatalogFurniture();
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerMove(editor, { pointerId: 32, clientX: 450, clientY: 280 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 32, clientX: 450, clientY: 280 });
+    fireEvent.pointerUp(editor, { button: 0, pointerId: 32, clientX: 450, clientY: 280 });
+
+    expect(store.getState().document.items).toHaveLength(1);
+    expect(Math.abs(store.getState().document.items[0].transform.y)).toBeCloseTo(0.4);
+    expect(Math.abs(store.getState().document.items[0].transform.rotation)).toBeCloseTo(Math.PI / 2);
+    expect(store.getState().undoStack).toHaveLength(1);
+    store.getState().undo();
+    expect(store.getState().document.items).toHaveLength(0);
+  });
+
+  it('applies bounded numeric rotation to preview and commit instead of wall flush', async () => {
+    const document = createDefaultProject();
+    addHorizontalWall(document);
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    await chooseCatalogFurniture();
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerMove(editor, { pointerId: 33, clientX: 500, clientY: 280 });
+    fireEvent.keyDown(editor, { key: '9' });
+    const angleInput = await screen.findByRole('textbox', { name: 'Furniture angle' });
+    fireEvent.change(angleInput, { target: { value: '90' } });
+    expect(editor.querySelector('.placement-preview')?.getAttribute('transform')).toContain('rotate(90)');
+    fireEvent.keyDown(angleInput, { key: 'Enter' });
+
+    expect(store.getState().document.items).toHaveLength(1);
+    expect(store.getState().document.items[0].transform).toMatchObject({ x: 2, y: 0 });
+    expect(store.getState().document.items[0].transform.rotation).toBeCloseTo(Math.PI / 2);
+    expect(store.getState().undoStack).toHaveLength(1);
+  });
+
+  it('clears stale explicit rotation and blocks pointer commit while angle text is invalid', async () => {
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    await chooseCatalogFurniture();
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerMove(editor, { pointerId: 36, clientX: 500, clientY: 280 });
+    fireEvent.keyDown(editor, { key: '9' });
+    const angleInput = await screen.findByRole('textbox', { name: 'Furniture angle' });
+    fireEvent.change(angleInput, { target: { value: '90' } });
+    expect(editor.querySelector('.placement-preview')?.getAttribute('transform')).toContain('rotate(90)');
+    fireEvent.change(angleInput, { target: { value: '361' } });
+    expect(editor.querySelector('.placement-preview')?.getAttribute('transform')).toContain('rotate(0)');
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 36, clientX: 500, clientY: 280 });
+    fireEvent.pointerUp(editor, { button: 0, pointerId: 36, clientX: 500, clientY: 280 });
+
+    expect(angleInput).toHaveAttribute('aria-invalid', 'true');
+    expect(store.getState().document.items).toHaveLength(0);
+    expect(store.getState().undoStack).toHaveLength(0);
+    expect(editor.querySelector('.placement-preview')).not.toBeNull();
+    fireEvent.change(angleInput, { target: { value: '45' } });
+    fireEvent.keyDown(angleInput, { key: 'Enter' });
+    expect(store.getState().document.items).toHaveLength(1);
+    expect(store.getState().document.items[0].transform.rotation).toBeCloseTo(Math.PI / 4);
+    expect(store.getState().undoStack).toHaveLength(1);
+  });
+
+  it('keeps custom parameters transient, commits definition and item atomically, and Undo removes both', async () => {
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Furniture' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Kernel desk' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Width' }), { target: { value: '1.2' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Depth' }), { target: { value: '0.6' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Height' }), { target: { value: '0.75' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create and place' }));
+
+    expect(store.getState().document.customFurnitureDefinitions).toHaveLength(0);
+    expect(store.getState().document.items).toHaveLength(0);
+    expect(store.getState().undoStack).toHaveLength(0);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerMove(editor, { pointerId: 34, clientX: 450, clientY: 330 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 34, clientX: 450, clientY: 330 });
+    fireEvent.pointerUp(editor, { button: 0, pointerId: 34, clientX: 450, clientY: 330 });
+
+    expect(store.getState().document.customFurnitureDefinitions).toHaveLength(1);
+    expect(store.getState().document.items).toHaveLength(1);
+    expect(store.getState().document.items[0].customItemId).toBe(store.getState().document.customFurnitureDefinitions[0].id);
+    expect(store.getState().undoStack).toHaveLength(1);
+    store.getState().undo();
+    expect(store.getState().document.customFurnitureDefinitions).toHaveLength(0);
+    expect(store.getState().document.items).toHaveLength(0);
+  });
+
+  it('cancels a submitted custom placement without persisting its transient definition', async () => {
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Furniture' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Cancelled desk' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Width' }), { target: { value: '1.2' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Depth' }), { target: { value: '0.6' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Height' }), { target: { value: '0.75' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create and place' }));
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerMove(editor, { pointerId: 35, clientX: 450, clientY: 330 });
+    fireEvent.keyDown(editor, { key: 'Escape' });
+
+    expect(store.getState().document.customFurnitureDefinitions).toHaveLength(0);
+    expect(store.getState().document.items).toHaveLength(0);
+    expect(store.getState().undoStack).toHaveLength(0);
+  });
+
+  it('preserves custom parameters and preview when the atomic store command throws, then allows retry', async () => {
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Furniture' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Retry desk' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Width' }), { target: { value: '1.2' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Depth' }), { target: { value: '0.6' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Height' }), { target: { value: '0.75' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create and place' }));
+    const execute = vi.spyOn(store.getState(), 'execute').mockImplementationOnce(() => { throw new Error('Capacity reached.'); });
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerMove(editor, { pointerId: 37, clientX: 450, clientY: 330 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 37, clientX: 450, clientY: 330 });
+    fireEvent.pointerUp(editor, { button: 0, pointerId: 37, clientX: 450, clientY: 330 });
+
+    expect(store.getState().document.customFurnitureDefinitions).toHaveLength(0);
+    expect(store.getState().document.items).toHaveLength(0);
+    expect(store.getState().undoStack).toHaveLength(0);
+    expect(editor.querySelector('.placement-preview')).not.toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Capacity reached.');
+    execute.mockRestore();
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(store.getState().document.customFurnitureDefinitions).toHaveLength(1);
+    expect(store.getState().document.customFurnitureDefinitions[0].name).toBe('Retry desk');
+    expect(store.getState().document.items).toHaveLength(1);
+    expect(store.getState().undoStack).toHaveLength(1);
+  });
+});
+
+describe('revision-cloud polygon placement interaction', () => {
+  it('is Pro-gated, previews snapped and numeric edges without mutation, commits once, and undoes', async () => {
+    const store = createDocumentStore(createDefaultProject());
+    const view = render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const gated = await screen.findByRole('button', { name: 'Revision cloud' });
+    expect(gated).toBeDisabled();
+    view.unmount();
+    useProModeStore.getState().setProfileDefault(true);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const revisionCloud = await screen.findByRole('button', { name: 'Revision cloud' });
+    await waitFor(() => expect(revisionCloud).toBeEnabled());
+    fireEvent.click(revisionCloud);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 40, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 40, clientX: 500, clientY: 280 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 40, clientX: 500, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 40, clientX: 500, clientY: 380 });
+    expect(editor.querySelector('.polygon-placement-preview polyline')).not.toBeNull();
+    expect(store.getState().document.revisionClouds).toHaveLength(0);
+    expect(store.getState().undoStack).toHaveLength(0);
+
+    fireEvent.keyDown(editor, { key: '2' });
+    const edgeInput = await screen.findByRole('textbox', { name: 'Edge length' });
+    const preview = editor.querySelector('.polygon-placement-preview polyline')!;
+    expect(preview.getAttribute('points')).toContain('2,2');
+    fireEvent.keyDown(edgeInput, { key: 'Enter' });
+    expect(store.getState().document.revisionClouds).toHaveLength(0);
+    expect(screen.getByRole('status')).toHaveTextContent('3 accepted points');
+    fireEvent.keyDown(editor, { key: 'Enter' });
+
+    expect(store.getState().document.revisionClouds).toHaveLength(1);
+    expect(store.getState().document.revisionClouds[0]).toMatchObject({
+      vertices: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 2 }],
+      arcRadius: 0.3,
+      revision: '',
+      date: '',
+      description: '',
+    });
+    expect(store.getState().undoStack).toHaveLength(1);
+    const committedGroup = editor.querySelector('.revision-cloud.is-selected');
+    const committedPath = committedGroup?.querySelector('.revision-cloud__path');
+    expect(committedGroup).not.toBeNull();
+    expect(committedPath).toHaveAttribute('stroke', '#c0392b');
+    expect(committedPath).toHaveAttribute('stroke-width', '2');
+    expect(committedPath).toHaveAttribute('vector-effect', 'non-scaling-stroke');
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 40, clientX: 700, clientY: 500 });
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([]);
+    fireEvent.pointerDown(committedPath!, { button: 0, pointerId: 40 });
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([store.getState().document.revisionClouds[0].id]);
+    fireEvent.pointerUp(editor, { button: 0, pointerId: 40 });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 40, clientX: 600, clientY: 480 });
+    expect(store.getState().document.revisionClouds).toHaveLength(1);
+    expect(store.getState().undoStack).toHaveLength(1);
+    store.getState().undo();
+    expect(store.getState().document.revisionClouds).toHaveLength(0);
+  });
+
+  it('cancels a transient polygon with no document or history write', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Revision cloud' }));
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 41, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 41, clientX: 500, clientY: 280 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 41, clientX: 500, clientY: 280 });
+    fireEvent.keyDown(editor, { key: 'Escape' });
+
+    expect(store.getState().document.revisionClouds).toHaveLength(0);
+    expect(store.getState().undoStack).toHaveLength(0);
+    expect(editor.querySelector('.polygon-placement-preview')).toBeNull();
+  });
+
+  it('closes on the first point after three accepted vertices', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Revision cloud' }));
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 42, clientX: 400, clientY: 280 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 42, clientX: 500, clientY: 280 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 42, clientX: 500, clientY: 380 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 42, clientX: 400, clientY: 280 });
+
+    expect(store.getState().document.revisionClouds).toHaveLength(1);
+    expect(store.getState().document.revisionClouds[0].vertices).toEqual([{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 2 }]);
+    expect(store.getState().undoStack).toHaveLength(1);
+  });
+
+  it('accepts exactly the typed and CAD-resolved edge endpoints shown by preview on pointer click', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Revision cloud' }));
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 43, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 43, clientX: 550, clientY: 480 });
+    fireEvent.keyDown(editor, { key: '5' });
+    await screen.findByRole('textbox', { name: 'Edge length' });
+    const typedPreviewPoints = editor.querySelector('.polygon-placement-preview polyline')!.getAttribute('points');
+    expect(typedPreviewPoints).toMatch(/^0,0 \S+$/);
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 43, clientX: 650, clientY: 280 });
+    expect(screen.getByRole('status')).toHaveTextContent('2 accepted points');
+    expect(editor.querySelector('.polygon-placement-preview polyline')).toHaveAttribute('points', typedPreviewPoints!);
+
+    const cadInput = await screen.findByRole('textbox', { name: 'CAD command input' });
+    fireEvent.pointerMove(editor, { pointerId: 43, clientX: 550, clientY: 480 });
+    fireEvent.change(cadInput, { target: { value: '@2,0' } });
+    const cadPreviewPoints = editor.querySelector('.polygon-placement-preview polyline')!.getAttribute('points');
+    expect(cadPreviewPoints).not.toBe(typedPreviewPoints);
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 43, clientX: 400, clientY: 500 });
+    expect(screen.getByRole('status')).toHaveTextContent('3 accepted points');
+    expect(editor.querySelector('.polygon-placement-preview polyline')).toHaveAttribute('points', cadPreviewPoints!);
+    expect(store.getState().document.revisionClouds).toHaveLength(0);
+  });
+
+  it('blocks pointer acceptance while typed length or CAD input is invalid', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Revision cloud' }));
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 44, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 44, clientX: 500, clientY: 280 });
+    fireEvent.keyDown(editor, { key: '1' });
+    const edgeInput = await screen.findByRole('textbox', { name: 'Edge length' });
+    fireEvent.change(edgeInput, { target: { value: 'bad' } });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 44, clientX: 500, clientY: 280 });
+    expect(edgeInput).toHaveAttribute('aria-invalid', 'true');
+
+    fireEvent.pointerMove(editor, { pointerId: 44, clientX: 400, clientY: 380 });
+    fireEvent.change(edgeInput, { target: { value: '2' } });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 44, clientX: 600, clientY: 280 });
+    expect(screen.getByRole('status')).toHaveTextContent('2 accepted points');
+    const cadInput = screen.getByRole('textbox', { name: 'CAD command input' });
+    fireEvent.change(cadInput, { target: { value: 'bad CAD' } });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 44, clientX: 550, clientY: 380 });
+    fireEvent.change(cadInput, { target: { value: '@1000000,1000000' } });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 44, clientX: 550, clientY: 380 });
+    expect(screen.getByRole('status')).toHaveTextContent('may not exceed');
+    fireEvent.change(cadInput, { target: { value: '' } });
+    fireEvent.pointerMove(editor, { pointerId: 44, clientX: 500, clientY: 380 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 44, clientX: 500, clientY: 380 });
+    expect(screen.getByRole('status')).toHaveTextContent('3 accepted points');
+    expect(store.getState().document.revisionClouds).toHaveLength(0);
+    expect(store.getState().undoStack).toHaveLength(0);
+  });
+
+  it('preserves the polygon when the store command throws and permits a later retry', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Revision cloud' }));
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 45, clientX: 400, clientY: 280 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 45, clientX: 500, clientY: 280 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 45, clientX: 500, clientY: 380 });
+    const addRevisionCloud = vi.spyOn(store.getState(), 'addRevisionCloud').mockImplementationOnce(() => { throw new Error('Cloud capacity reached.'); });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+
+    expect(store.getState().document.revisionClouds).toHaveLength(0);
+    expect(store.getState().undoStack).toHaveLength(0);
+    expect(editor.querySelector('.polygon-placement-preview')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Revision cloud' })).toHaveAttribute('aria-pressed', 'true');
+    addRevisionCloud.mockRestore();
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(store.getState().document.revisionClouds).toHaveLength(1);
+    expect(store.getState().undoStack).toHaveLength(1);
+  });
+
+  it('cancels an active cloud and returns to Select when Pro mode is disabled', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Revision cloud' }));
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 46, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 46, clientX: 500, clientY: 280 });
+    useProModeStore.getState().setProfileDefault(false);
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(editor.querySelector('.polygon-placement-preview')).toBeNull();
+    expect(store.getState().document.revisionClouds).toHaveLength(0);
+    expect(store.getState().undoStack).toHaveLength(0);
   });
 });

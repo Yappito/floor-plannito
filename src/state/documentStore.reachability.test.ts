@@ -23,7 +23,6 @@ const UNREACHABLE_METHOD_REASONS = {
   addDimensionStyle: 'P2.10/P14 de-scopes the dimension-style creation workflow.',
   addLeader: 'P2.10/P14 de-scopes the leader creation workflow.',
   addMarker: 'P2.10/P14 de-scopes the marker creation workflow.',
-  addRevisionCloud: 'P2.10/P14 de-scopes the revision-cloud creation workflow.',
   updateGuideLine: 'The guide-line property editor does not yet call updateGuideLine.',
   updateGuidePoint: 'The guide-point property editor does not yet call updateGuidePoint.',
   updateSlab: 'P5.3 has not yet shipped the slab property workflow.',
@@ -131,8 +130,16 @@ function collectDocumentStatePropertyAccesses(
     if (receiverProperty === documentStateProperty) referencedMethods.add(propertyName as AddOrUpdateMethod);
   };
   for (const fileName of componentSourceFiles) {
-    const sourceFile = program.getSourceFile(fileName);
-    if (!sourceFile) throw new Error(`Unable to load ${fileName} for reachability analysis.`);
+    if (!program.getSourceFile(fileName)) throw new Error(`Unable to load ${fileName} for reachability analysis.`);
+  }
+  const reachableProductionSourceFiles = program.getSourceFiles().filter((sourceFile) => {
+    const fileName = sourceFileName(sourceFile.fileName);
+    return fileName.startsWith(`${PROJECT_ROOT}/src/`)
+      && fileName !== sourceFileName(DOCUMENT_STORE_FILE)
+      && !sourceFile.isDeclarationFile
+      && !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(fileName);
+  });
+  for (const sourceFile of reachableProductionSourceFiles) {
     const visit = (node: ts.Node): void => {
       if (ts.isPropertyAccessExpression(node)) {
         recordReference(checker.getTypeAtLocation(node.expression), node.name.text);
@@ -163,6 +170,7 @@ describe('document store UI reachability', () => {
         import type { StoreApi } from 'zustand';
         import { createDocumentStore, type DocumentState } from './state/documentStore';
         import { stateFromContext } from './reachability-store';
+        import { editFromHelper } from './reachability-helper';
 
         const draftTools = { addSlab: () => undefined };
         const other = { updateLevel: () => undefined };
@@ -179,11 +187,19 @@ describe('document store UI reachability', () => {
         draftTools.addSlab();
         addSlab({} as never);
         updateLevel();
+        editFromHelper(stateFromContext(), { addBeam: () => undefined });
       `,
       '/src/reachability-store.ts': `
         import type { DocumentState } from './state/documentStore';
         export function stateFromContext(): DocumentState {
           return {} as DocumentState;
+        }
+      `,
+      '/src/reachability-helper.ts': `
+        import type { DocumentState } from './state/documentStore';
+        export function editFromHelper(state: DocumentState, unrelated: { addBeam: () => void }) {
+          state.addColumn({} as never);
+          unrelated.addBeam();
         }
       `,
     };
@@ -192,7 +208,7 @@ describe('document store UI reachability', () => {
       fixtureSources,
     );
 
-    expect([...references].sort()).toEqual(['addSlab', 'addWall', 'updateWall']);
+    expect([...references].sort()).toEqual(['addColumn', 'addSlab', 'addWall', 'updateWall']);
   }, 15_000);
 
   it('keeps every add/update API TSX-referenced or explicitly allowlisted', () => {

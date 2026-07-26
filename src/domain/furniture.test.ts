@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateCustomFurnitureInput } from './furniture';
+import { MAX_CUSTOM_FURNITURE_NAME_LENGTH, validateCustomFurnitureInput } from './furniture';
 
 describe('custom furniture validation', () => {
   it('parses project-aware dimensions into metres', () => {
@@ -8,5 +8,9 @@ describe('custom furniture validation', () => {
 
   it('rejects invalid dimensions', () => {
     expect(() => validateCustomFurnitureInput({ name: 'Bench', category: 'custom', width: '0', depth: '1', height: '1' }, 'metric')).toThrow(/positive lengths/);
+  });
+
+  it('rejects names longer than the persisted schema limit', () => {
+    expect(() => validateCustomFurnitureInput({ name: 'x'.repeat(MAX_CUSTOM_FURNITURE_NAME_LENGTH + 1), category: 'custom', width: '1', depth: '1', height: '1' }, 'metric')).toThrow(/120 characters/);
   });
 });

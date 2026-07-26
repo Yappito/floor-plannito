@@ -1,6 +1,8 @@
 import type { CustomFurnitureDefinition, DisplayUnit, FurnitureCategory } from './model';
 import { parseLength } from '../geometry/units';
 
+export const MAX_CUSTOM_FURNITURE_NAME_LENGTH = 120;
+
 export interface CustomFurnitureInput {
   name: string;
   category: FurnitureCategory;
@@ -13,6 +15,7 @@ export interface CustomFurnitureInput {
 export function validateCustomFurnitureInput(input: CustomFurnitureInput, displayUnit: DisplayUnit): Omit<CustomFurnitureDefinition, 'id'> {
   const name = input.name.trim();
   if (!name) throw new RangeError('Enter a furniture name.');
+  if (name.length > MAX_CUSTOM_FURNITURE_NAME_LENGTH) throw new RangeError(`Furniture names may not exceed ${MAX_CUSTOM_FURNITURE_NAME_LENGTH} characters.`);
   const dimensions = [input.width, input.depth, input.height].map((value) => parseLength(value, displayUnit));
   if (dimensions.some((value) => value === null || !Number.isFinite(value) || value <= 0)) {
     throw new RangeError('Width, depth, and height must be positive lengths.');

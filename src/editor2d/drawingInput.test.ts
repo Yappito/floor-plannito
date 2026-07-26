@@ -3,9 +3,11 @@ import { deriveRectangleRoom, MAX_RECTANGLE_ROOM_SIDE_METRES } from '../geometry
 import {
   MAX_CAD_INPUT_LENGTH,
   MAX_DRAWING_INPUT_LENGTH,
+  MAX_TYPED_PLACEMENT_ANGLE_DEGREES,
   MAX_TYPED_WALL_LENGTH_METRES,
   drawingLengthTolerance,
   parseCadInput,
+  parseDrawingAngle,
   parseDrawingLength,
   resolveDrawingEndpoint,
   toggleDrawingAngleLock,
@@ -35,6 +37,16 @@ describe('numeric drawing length parsing', () => {
     const rectangleMaximum = Math.SQRT2 * MAX_RECTANGLE_ROOM_SIDE_METRES;
     expect(parseDrawingLength(`${rectangleMaximum} m`, 'metric', rectangleMaximum)).toMatchObject({ status: 'valid' });
     expect(parseDrawingLength(`${rectangleMaximum + 1} m`, 'metric', rectangleMaximum)).toMatchObject({ status: 'invalid' });
+  });
+});
+
+describe('numeric placement angle parsing', () => {
+  it('parses bounded degree input and rejects nonfinite or out-of-range values', () => {
+    expect(parseDrawingAngle('-90 deg')).toMatchObject({ status: 'valid', degrees: -90, radians: -Math.PI / 2 });
+    expect(parseDrawingAngle('360°')).toMatchObject({ status: 'valid', degrees: MAX_TYPED_PLACEMENT_ANGLE_DEGREES });
+    expect(parseDrawingAngle('361')).toMatchObject({ status: 'invalid' });
+    expect(parseDrawingAngle('Infinity')).toMatchObject({ status: 'invalid' });
+    expect(parseDrawingAngle('')).toEqual({ status: 'empty' });
   });
 });
 
@@ -125,6 +137,16 @@ describe('CAD command-line input parsing', () => {
     }
   });
 
+  it('converts imperial relative coordinates to metres before resolving', () => {
+    const result = parseCadInput('@3,4', anchor, 'imperial', 100);
+    expect(result.kind).toBe('resolved');
+    if (result.kind === 'resolved') {
+      expect(result.point.x).toBeCloseTo(5 + 3 * 0.3048, 12);
+      expect(result.point.y).toBeCloseTo(10 + 4 * 0.3048, 12);
+      expect(result.actualLength).toBeCloseTo(5 * 0.3048, 12);
+    }
+  });
+
   it('resolves @-2.5,1.3 with negative and fractional values', () => {
     const result = parseCadInput('@-2.5,1.3', anchor, 'metric', 100);
     expect(result.kind).toBe('resolved');
@@ -150,6 +172,18 @@ describe('CAD command-line input parsing', () => {
     if (result.kind === 'resolved') {
       expect(result.point.x).toBeCloseTo(5 + 2.5 * Math.cos(-45 * Math.PI / 180), 12);
       expect(result.point.y).toBeCloseTo(10 + 2.5 * Math.sin(-45 * Math.PI / 180), 12);
+    }
+  });
+
+  it('converts imperial polar distances to metres while keeping angles in degrees', () => {
+    for (const text of ['5<90', '@5<90']) {
+      const result = parseCadInput(text, anchor, 'imperial', 100);
+      expect(result.kind).toBe('resolved');
+      if (result.kind === 'resolved') {
+        expect(result.point.x).toBeCloseTo(5, 12);
+        expect(result.point.y).toBeCloseTo(10 + 5 * 0.3048, 12);
+        expect(result.actualLength).toBeCloseTo(5 * 0.3048, 12);
+      }
     }
   });
 
@@ -221,6 +255,15 @@ describe('CAD command-line input parsing', () => {
     expect(result.point).toEqual({ x: 10, y: 20 });
     expect(result.actualLength).toBeCloseTo(11.180, 3);
     expect(result.error).toBeNull();
+  });
+
+  it('enforces total CAD length bounds after resolving relative or polar input', () => {
+    const candidate = { point: { x: 1, y: 0 }, kind: 'none' as const };
+    const tiny = parseCadInput('0.0001<0', { x: 0, y: 0 }, 'metric', 100);
+    const diagonal = parseCadInput('@100,100', { x: 0, y: 0 }, 'metric', 100);
+
+    expect(resolveDrawingEndpoint({ x: 0, y: 0 }, candidate, { status: 'empty' }, null, 100, tiny).error).toContain('at least');
+    expect(resolveDrawingEndpoint({ x: 0, y: 0 }, candidate, { status: 'empty' }, null, 100, diagonal).error).toContain('may not exceed');
   });
 
   it('passes CAD invalid error through resolveDrawingEndpoint', () => {

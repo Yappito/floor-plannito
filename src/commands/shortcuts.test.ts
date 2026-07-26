@@ -19,6 +19,9 @@ describe('command definitions', () => {
     expect(rectangleRoom?.visibility).toEqual({ palette: true, menu: true });
     expect(rectangleRoom?.description).toContain('four measured walls');
     expect(rectangleRoom?.defaultShortcuts).toEqual([]);
+    const revisionCloud = COMMANDS.find((command) => command.id === 'tool.revisionCloud');
+    expect(revisionCloud?.visibility).toEqual({ palette: true, menu: true });
+    expect(revisionCloud?.defaultShortcuts).toEqual([]);
     expect(COMMANDS.every((command) => Array.isArray(command.defaultShortcuts))).toBe(true);
     expect(TARGET_SPECIFIC_ACTIONS_ARE_DIRECT).toBe(true);
     expect(FIXED_GESTURES.map((gesture) => gesture.gesture)).toContain('Space + drag');
@@ -74,6 +77,7 @@ describe('command definitions', () => {
       'tool.door': [],
       'tool.window': [],
       'tool.furniture': [],
+      'tool.revisionCloud': [],
       'tool.dimension': [],
       'tool.label': [],
       'tool.split': [],
