@@ -2,7 +2,8 @@
 roadmap_source: ROADMAP.md
 baseline_commit: c325f99
 last_updated: 2026-07-26
-next_package: "W13 is complete. All 11 packages (P5.11 → P5.1 → P5.2 → P5.3 → P5.4 → P5.5 → P5.6 → P5.7 → P5.8 → P5.9 → P5.10) are done and committed."
+next_package: "W14, package M1 — rebaseline the P0.2 performance corpus for P6's dimension fields. THE SUITE IS CURRENTLY RED (3 failing corpus tests); nothing else may land until M1 closes."
+suite_status: "red — 1084/1087 unit tests pass; 3 P0.2 corpus checksum failures caused by P6 (cdf602a). See W14/M1."
 p5_audit_source: AUDIT_2026-07-25.md
 p14_commit: 252d2d8
 audit_fix_commits: [8d35b0f, 65a04d1, 91f5867]
@@ -112,6 +113,7 @@ Rules:
 | **W11** | P3.3 → P3.5 → P4.5 → P4.6 | Sections/elevations, design options, snapshots + compare, auto-backup | **complete** — all four packages done |
 | **W12** | P4.1 → P4.2 → P4.3 → P4.4 → P4.7 → P4.8 | Roofs, IFC/glTF/DXF-in, walk/sun/WebXR, advisory suite, i18n, PWA decision | **complete** — all six packages done. Subsequent package (P14) adds capability audit and honest UI. |
 | **W13** | P5.11 → P5.1 → P5.2 → P5.3 → P5.4 → P5.5 → P5.6 → P5.7 → P5.8 → P5.9 → P5.10 | **Reachability** — guard first, then interaction kernel, structural/region/stair/MEP tools, live sections, advisory linter, snapshots + options UI, export surface, deferred P1 items | **complete** — all 11 packages done. |
+| **W14** | M1 → M2 → P5.12 | **Repair and close-out** — corpus rebaseline, retroactive P6 record, then multi-page import calibration | **current** — not started. **M1 is blocking: the unit suite is red.** Do not begin P5.12 until M1 closes and `npm run verify` passes. |
 
 ## Batch session protocol
 
@@ -183,7 +185,15 @@ Governs a session that executes a wave (used by the `.opencode/command/wave.md` 
 
 ### Exact next resume point
 
-**W13 (reachability) is complete.** All 11 packages are done and committed. The product now meets the acceptance criteria defined in `ROADMAP.md` §3: the interaction kernel (P5.1), structural tools (P5.2), region tools (P5.3), stair tool (P5.4), wiring tool (P5.5), section-line/elevation tools (P5.6), compliance annotations (P5.7), snapshot/design-option UI (P5.8), IFC/workspace export (P5.9), and auto-furnish (P5.10) are all reachable and tested. Punch-list/photo pins remain deferred (schema change required, out of W13 scope).
+**W14 is current. The next package is M1 — and the unit suite is red until it closes.**
+
+> **Blocking.** `npm run test:unit` fails: **1084/1087 passing, 3 failing**, all in `tests/performance/corpus.test.ts` (small, large, and pro fixtures — byte counts and CRC32s). `npm run verify` therefore fails. Do not start P5.12, or any other work, until M1 restores a green suite.
+
+Cause is established and is *expected drift, not a defect in P6*: commit `cdf602a` added six fields to the dimension schema (`refStartId`, `refEndId`, `refStartKind`, `refEndKind`, `refStartParam`, `refEndParam`) for bidirectional dimensions. That changes serialized document output, so the P0.2 corpus checksums no longer match. The precedent for the fix is P2.3, logged 2026-07-19: *"Performance corpus fixtures regenerated for guide field additions."* Regenerate deliberately and state what changed — detecting unintended serialization drift is exactly what those checksums exist for, so rubber-stamping them destroys the mechanism.
+
+**How this reached `main` red:** P6 was executed entirely outside the package system. It has two commits (`cdf602a`, `7dce758`) and **no wave row, no package row, and no verification-log entry** anywhere in this ledger. Unrecorded work does not pass through the batch protocol's per-package gates, which is precisely why a red suite was committed. M2 exists to close that record retroactively.
+
+**W13 (reachability) is complete.** All 11 packages are done and committed. The product meets the acceptance criteria in `ROADMAP.md` §3: the interaction kernel (P5.1), structural tools (P5.2), region tools (P5.3), stair tool (P5.4), wiring tool (P5.5), section-line/elevation tools (P5.6), compliance annotations (P5.7), snapshot/design-option UI (P5.8), IFC/workspace export (P5.9), and auto-furnish (P5.10) are all reachable and tested. Punch-list/photo pins remain deferred (schema change required, out of W13 scope).
 
 Preceding state, for context:
 
@@ -287,10 +297,20 @@ Constraints for every package below, in addition to the founding four: no new np
 | **P5.5** | **ready** | P5.1, P2.6 | MEP symbol placement from the existing 34-item catalog subset, plus schematic wiring polylines with counts. | Start next. Completes P2.6; `addWiringPolyline` already exists. |
 | **P5.6** | **ready** | P3.3, P3.1, P5.1 recommended | Section-line tool and elevation-orientation picker, with the derived cut rendered as a live view that updates as the plan is edited, placeable on sheets via the existing viewport `viewType`. | Not started. Makes `sectionExport.ts` (556 lines) reachable; completes P3.3. The two-point primitive from P5.1 suits the section line but is not strictly required. |
 | **P5.7** | **ready** | P4.4, P3.6 | Run the 14 `compliance.ts` checks continuously and surface results as inline plan annotations rather than a static panel; promote P3.6 model-audit fixes from advisory descriptions to one-click applications with preview. | Not started. Advisory framing per `ROADMAP.md` §6 is mandatory and unchanged — continuous evaluation must not imply certification. Watch evaluation cost on large plans; debounce or run in the geometry worker if the P0.2 corpus regresses. |
-| **P5.8** | **ready** | P4.5, P3.5 | Snapshot timeline with restore/branch, red/green compare overlay, and design-option set switcher. | Not started. Makes `snapshots.ts` and `designOptions.ts` reachable; completes P3.5/P4.5. Must not imply collaborative or networked history. |
-| **P5.9** | **ready** | P4.2, P1.8 | Reach the IFC exporter from the export dialog alongside DXF/glTF, and add whole-workspace export. | Not started. `ifcExport.ts` is 686 lines with zero UI entry point. Completes P4.2 and the outstanding §1.6 item. |
-| **P5.10** | **ready** | P1.5, P1.9, P1.1 | Rule-based auto-furnish (accepted in P1.5, never built) and punch-list/photo pins (accepted in P1.7 scope, deferred during P1.9). | Not started. Pins require the schema change deferred during P1.9 — the only package in W13 likely to touch the schema. Auto-furnish stays purely rule-based; no ML, no network. |
+| **P5.8** | **done** | P4.5, P3.5 | Snapshot timeline with restore/branch, red/green compare overlay, and design-option set switcher. | Complete, but **committed inside `5d9cbb4` (labelled P5.7)** rather than as its own commit. `addSnapshot`, `restoreSnapshot`, and `addDesignOptionSet` are wired in `PlanEditor.tsx`. **Residual gap:** `updateDesignOptionSet` is still unwired and remains allowlisted in the P5.11 guard as *"P5.8 has not yet shipped the design-option-set editing workflow."* Close it in W14/M2 or reopen P5.8. |
+| **P5.9** | **done** | P4.2, P1.8 | Reach the IFC exporter from the export dialog alongside DXF/glTF, and add whole-workspace export. | Complete and committed as `de81402`. `ifcExport.ts` now has a UI entry point. Completes P4.2 and the outstanding §1.6 item. |
+| **P5.10** | **done** | P1.5, P1.9, P1.1 | Rule-based auto-furnish (accepted in P1.5, never built) and punch-list/photo pins (accepted in P1.7 scope, deferred during P1.9). | Complete for auto-furnish (`src/domain/autoFurnish.ts`), but **committed inside `de81402` (labelled P5.9)** rather than as its own commit. Punch-list/photo pins remain deferred — the schema change was not taken. Auto-furnish is purely rule-based; no ML, no network. |
 | **P5.11** | **done** | None | A test asserting every `add*`/`update*` store method is either referenced from a component or listed in an explicit engine-only allowlist with a stated reason. | Complete. Runtime census covers all 52 APIs; real-project TypeScript semantics cover every production component, including transitive and destructured references, while adversarial unrelated receivers are ignored. All 29 current exceptions are explicit and reasoned. Focused 2/2, verify 894/894 plus build, e2e 5/5, diff check, and final review pass. |
+
+### W14 — repair and close-out
+
+Product scope for P5.12: `ROADMAP.md` §3.12. M1 and M2 are maintenance packages, not roadmap features.
+
+| ID | Status | Dependencies | Deliverable / acceptance summary | Next action |
+| --- | --- | --- | --- | --- |
+| **M1** | **ready** | None | Rebaseline the P0.2 performance corpus for P6's six dimension association fields, restoring a green `npm run verify`. | **Blocking — start here; the suite is red.** 3 failures in `tests/performance/corpus.test.ts` (small/large/pro byte counts and CRC32s), caused by `cdf602a`. Follow the P2.3 precedent (2026-07-19, *"Performance corpus fixtures regenerated for guide field additions"*). Regenerate deliberately and record old→new checksums plus the reason in the verification log. **Do not** rubber-stamp: detecting unintended serialization drift is the whole purpose of these checksums, so confirm the delta is explained entirely by the six new fields before accepting it. |
+| **M2** | **ready** | M1 | Retroactively record P6 in this ledger, and correct the W13 close-out bookkeeping. | Not started. P6 shipped as `cdf602a` + `7dce758` with **no wave row, no package row, and no verification-log entry** — so it never passed the per-package gates, which is how a red suite reached `main`. Add a W15 (or P6) wave row and package rows for P6.1/P6.2 with real evidence. Also: P5.8 and P5.10 were committed inside commits labelled P5.7 and P5.9, violating the protocol's one-commit-per-package rule — note this, and either wire `updateDesignOptionSet` or keep its guard allowlist entry with a dated reason. |
+| **P5.12** | **blocked** | M1, P1.8, P3.4 | Multi-page PDF import calibration: per-page calibration queue with skip and a persistent uncalibrated count; "copy scale from another page"; orphan-`levelId` fix; elevation stacking by storey height. Optional pre-seeded scale estimate from the PDF viewport. | Blocked on M1 (green suite). **Per-floor scale needs no schema work** — import already creates one background per page on its own layer, and `metresPerPixel`/`calibrated` are per-background. The defect is workflow: `ImportDialog` tracks only `firstPage`, so pages 2..N stay provisional silently. Fix `levelId: createId()` creating levels never added to `document.levels` (no referential-integrity check exists, so it validates but the P3.4 level manager never shows them), and `elevation: 0` on every page-layer (a five-storey PDF renders coplanar in 3D). Acceptance requires a reachable workflow plus a focused test, per the status-accuracy rule. |
 
 ## P0.1 detailed acceptance checklist
 

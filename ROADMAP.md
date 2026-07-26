@@ -383,14 +383,45 @@ explicitly listed as engine-only with a reason. Makes the P14 audit rule permane
 mechanical instead of periodic — this single check would have caught all twelve gaps at the
 commit that introduced them.
 
-### 3.12 Bidirectional dimensions (P6.1)
+### 3.12 Multi-page import calibration (P5.12)
+
+Identified 2026-07-26, after W13 closed.
+
+**Per-floor scale is already modeled and needs no schema work.** Multi-page PDF import already
+creates one background per page, each on its own layer (`ImportDialog.tsx`), and `metresPerPixel`
+plus `calibrated` are per-background fields. Each floor's scale is therefore already independently
+settable today: switch to the layer, select its background, run Calibrate.
+
+What is missing is the **workflow**. `ImportDialog` tracks only `firstPage` and offers a single
+"Calibrate imported plan" action against it. Pages 2..N import and remain provisional with no
+prompt, no queue, and no completion tracking. On a five-floor set the user calibrates page 1 and
+the remaining four stay silently wrong — and because they are *provisional* rather than broken,
+every measurement taken on them looks plausible. That silence is the defect.
+
+Scope:
+
+- **Per-page calibration queue** after import ("Page 2 of 5 — calibrate"), skippable, with a
+  persistent "N backgrounds uncalibrated" indicator so deferral is visible rather than silent.
+- **Copy scale from another page** — many multi-page architectural sets share one scale, and
+  forcing five identical calibrations is its own failure mode. One control covers both cases.
+- **Fix orphan levels** — pages 2+ currently get `levelId: createId()` for a level that is never
+  added to `document.levels`. The schema has no referential-integrity check on `levelId`, so this
+  validates, but the P3.4 level manager counts layers via `layers.filter(l => l.levelId === …)`,
+  so imported pages belong to no level and never appear there.
+- **Stack elevations by storey height** — every imported page-layer is created at `elevation: 0`,
+  so a five-storey PDF renders as five coplanar floors in 3D. One page per floor should stack at
+  the layer's existing 2.7 m default.
+- Optional: pre-seed a scale estimate from the PDF page's declared size (`page.getViewport`
+  already exposes it), so calibration corrects an estimate rather than starting from nothing.
+
+### 3.13 Bidirectional dimensions (P6.1)
 
 Dimensions are associative today: move a wall, the dimension follows. Invert it — select the
 dimension text, type `3.6`, and the geometry moves. The associativity graph from P2.10 already
 exists; this makes dimensions a control surface rather than annotation, and is the single
 interaction that most distinguishes CAD from drawing.
 
-### 3.13 Persistent constraints (P6.2)
+### 3.14 Persistent constraints (P6.2)
 
 Snapping v2 is transient: it assists at draw time, then forgets. A persistent constraint layer —
 parallel, perpendicular, equal, collinear, fixed-distance — that re-solves on edit is the line
@@ -398,7 +429,7 @@ between a drawing tool and a parametric modeler. A 2D solver at this scope is se
 dependency-free, so it sits comfortably inside the CSP and zero-backend constraints. Very little
 browser-based tooling offers this.
 
-### 3.14 Open question: tablet and stylus survey mode
+### 3.15 Open question: tablet and stylus survey mode
 
 Desktop-first editing is a deliberate, defensible stance, and touch support is currently pinch
 and pan only. But a browser-local tool on a tablet at a job site — sketch the room, type the
@@ -429,7 +460,7 @@ Recorded here as an explicit open decision rather than an implicit omission. Not
 | **P2** | Pro toggle + drafting verbs, wall types + hatching, dimension system v2, parametric stairs, slabs + shaft openings, phases (existing/demo/new), structural grids | Pro core modeling |
 | **P3** | Sheets/viewports/title blocks, schedules + takeoff, DXF export, level manager, audit panel, sections/elevations, design options | Pro documentation flagship |
 | **P4** | Roofs, IFC/glTF export, DXF import, sun study, walk mode + WebXR, analysis/advisory suite, snapshots + plan compare, auto-backup folder rotation, PWA evaluation, i18n | Engine feature-complete |
-| **P5** | Interaction kernel, structural/region/stair/MEP tools, live sections, advisory linter, snapshots + options UI, export surface, deferred P1 items, reachability guard | Makes the built engine reachable — the catalog above becomes usable rather than merely implemented |
+| **P5** | Interaction kernel, structural/region/stair/MEP tools, live sections, advisory linter, snapshots + options UI, export surface, deferred P1 items, reachability guard, multi-page import calibration | Makes the built engine reachable — the catalog above becomes usable rather than merely implemented |
 | **P6** | Bidirectional dimensions, persistent constraints | Depth: modeler rather than drawing tool |
 
 ---
