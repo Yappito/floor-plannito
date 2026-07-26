@@ -5,8 +5,10 @@ import { generatePlanSvg, rasterizePlanSvg, copyPlanToClipboard } from '../expor
 import { renderSheetsToPdf } from '../exports/sheetExport';
 import { allSchedulesToCsv } from '../exports/schedules';
 import { exportToDxf } from '../exports/dxfExport';
+import { exportToIfc } from '../exports/ifcExport';
 import { createProjectArchive } from '../portable/projectArchive';
 import { getAssetForProject, type FloorPlanDatabase } from '../persistence/database';
+import { strToU8, zipSync, type Zippable } from 'fflate';
 import { useFocusTrap } from './useFocusTrap';
 
 interface ExportDialogProps {
@@ -20,7 +22,7 @@ interface ExportDialogProps {
 export function ExportDialog({ db, document, activeLayerId, flush, onClose }: ExportDialogProps) {
   const dialogRef = useFocusTrap<HTMLFormElement>(true);
   const hasSheets = document.sheets.length > 0;
-  const [format, setFormat] = useState<'project' | 'svg' | 'png' | 'pdf' | 'csv' | 'dxf'>(hasSheets ? 'pdf' : 'project');
+  const [format, setFormat] = useState<'project' | 'svg' | 'png' | 'pdf' | 'csv' | 'dxf' | 'ifc' | 'workspace'>(hasSheets ? 'pdf' : 'project');
   const [layerMode, setLayerMode] = useState<'active' | 'visible'>('active');
   const [includeBackground, setIncludeBackground] = useState(false);
   const [scale, setScale] = useState(2);
@@ -70,6 +72,23 @@ export function ExportDialog({ db, document, activeLayerId, flush, onClose }: Ex
         const dxf = exportToDxf(latest);
         downloadBlob(new Blob([dxf], { type: 'application/dxf' }), `${baseName}.dxf`);
         setStatus('DXF drawing downloaded.');
+      } else if (format === 'ifc') {
+        setStatus('Generating IFC model…');
+        const ifc = exportToIfc(latest);
+        downloadBlob(new Blob([ifc], { type: 'application/octet-stream' }), `${baseName}.ifc`);
+        setStatus('IFC model downloaded.');
+      } else if (format === 'workspace') {
+        setStatus('Preparing workspace export (sheets + IFC model)…');
+        const files: Zippable = {};
+        const ifc = exportToIfc(latest);
+        files[`${baseName}.ifc`] = [strToU8(ifc), { level: 0 }];
+        if (latest.sheets.length > 0) {
+          const pdf = await renderSheetsToPdf(latest);
+          files[`${baseName}.pdf`] = [new Uint8Array(await pdf.arrayBuffer()), { level: 0 }];
+        }
+        const zipped = zipSync(files, { level: 0 });
+        downloadBlob(new Blob([zipped], { type: 'application/zip' }), `${baseName}_workspace.zip`);
+        setStatus('Workspace export downloaded.');
       } else {
         const result = await getSvgResult(latest);
         if (format === 'svg') {
@@ -108,10 +127,12 @@ export function ExportDialog({ db, document, activeLayerId, flush, onClose }: Ex
       {hasSheets && <label><input type="radio" checked={format === 'pdf'} onChange={() => setFormat('pdf')} /> Raster PDF ({document.sheets.length} sheet{document.sheets.length !== 1 ? 's' : ''})</label>}
       <label><input type="radio" checked={format === 'csv'} onChange={() => setFormat('csv')} /> Schedules CSV</label>
       <label><input type="radio" checked={format === 'dxf'} onChange={() => setFormat('dxf')} /> DXF drawing</label>
+      <label><input type="radio" checked={format === 'ifc'} onChange={() => setFormat('ifc')} /> IFC model</label>
+      {hasSheets && <label><input type="radio" checked={format === 'workspace'} onChange={() => setFormat('workspace')} /> Workspace export (PDF + IFC)</label>}
     </fieldset>
-    {format !== 'project' && format !== 'pdf' && format !== 'csv' && format !== 'dxf' && <><fieldset><legend>Layers</legend><label><input type="radio" checked={layerMode === 'active'} onChange={() => setLayerMode('active')} /> Active layer</label><label><input type="radio" checked={layerMode === 'visible'} onChange={() => setLayerMode('visible')} /> All visible layers</label></fieldset><label className="check-row"><input type="checkbox" checked={includeBackground} onChange={(event) => setIncludeBackground(event.target.checked)} /> Include local raster backgrounds</label></>}
+    {format !== 'project' && format !== 'pdf' && format !== 'csv' && format !== 'dxf' && format !== 'ifc' && format !== 'workspace' && <><fieldset><legend>Layers</legend><label><input type="radio" checked={layerMode === 'active'} onChange={() => setLayerMode('active')} /> Active layer</label><label><input type="radio" checked={layerMode === 'visible'} onChange={() => setLayerMode('visible')} /> All visible layers</label></fieldset><label className="check-row"><input type="checkbox" checked={includeBackground} onChange={(event) => setIncludeBackground(event.target.checked)} /> Include local raster backgrounds</label></>}
     {format === 'png' && <div className="export-options"><label>PNG scale<select value={scale} onChange={(event) => setScale(Number(event.target.value))}><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></label><label>Background<select value={background} onChange={(event) => setBackground(event.target.value as typeof background)}><option value="white">White</option><option value="transparent">Transparent</option></select></label></div>}
-    {(format !== 'project' && format !== 'pdf' && format !== 'csv' && format !== 'dxf') && <div className="dialog-actions"><button type="button" className="button button--secondary" disabled={busy} onClick={handleCopyClipboard}>{clipboardCopied ? '✓ Copied' : 'Copy to clipboard'}</button></div>}
+    {(format !== 'project' && format !== 'pdf' && format !== 'csv' && format !== 'dxf' && format !== 'ifc' && format !== 'workspace') && <div className="dialog-actions"><button type="button" className="button button--secondary" disabled={busy} onClick={handleCopyClipboard}>{clipboardCopied ? '✓ Copied' : 'Copy to clipboard'}</button></div>}
     <div className="import-progress" role="status">{status}</div>{error && <div className="form-error" role="alert">{error}</div>}
     <div className="dialog-actions"><button type="button" className="button button--secondary" disabled={busy} onClick={onClose}>Close</button><button className="button button--primary" disabled={busy}>{busy ? 'Exporting…' : 'Export'}</button></div>
   </form></div>;

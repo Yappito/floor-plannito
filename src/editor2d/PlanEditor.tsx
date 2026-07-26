@@ -3,6 +3,7 @@ import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand';
 import { createId } from '../domain/defaults';
 import { ORIGINAL_CATALOG, type CatalogItem } from '../domain/catalog';
+import { applyAutoFurnish } from '../domain/autoFurnish';
 import { areEntitiesEditable, isEntityEditable } from '../domain/entityEditability';
 import { furnitureName } from '../domain/furniture';
 import { indexProjectDocument } from '../domain/documentIndexes';
@@ -622,6 +623,21 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     () => document.rooms.reduce((sum, r) => sum + (roomGeometries.get(r.id)?.perimeter ?? 0), 0),
     [document.rooms, roomGeometries],
   );
+  const handleAutoFurnish = useCallback(() => {
+    if (!effectiveProMode) { setMessage('Auto-furnish requires Pro mode.'); return; }
+    const currentDocument = store.getState().document;
+    const { items } = applyAutoFurnish(currentDocument, ORIGINAL_CATALOG);
+    if (items.length === 0) { setMessage('No rooms need furnishing — they either lack geometry or already have furniture.'); return; }
+    try {
+      store.getState().execute(`Auto-furnish ${items.length} item${items.length !== 1 ? 's' : ''}`, (draft) => {
+        for (const item of items) {
+          draft.items.push(item);
+        }
+      });
+      setMessage(`Auto-furnish placed ${items.length} item${items.length !== 1 ? 's' : ''}.`);
+      select([]);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Auto-furnish could not be completed.'); }
+  }, [effectiveProMode, store, setMessage, select]);
   const releaseRectangleRoomPointer = useCallback((pointerId: number) => {
     const svg = svgRef.current;
     if (svg?.hasPointerCapture(pointerId)) svg.releasePointerCapture(pointerId);
@@ -3729,7 +3745,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
             <label>Name <input defaultValue={room.name} maxLength={80} disabled={!isEntityEditable(document, room.id)} onBlur={(event) => { if (event.target.value.trim()) { try { store.getState().execute('Update room name', (draft) => { const r = draft.rooms.find((entry) => entry.id === room.id); if (r) r.name = event.target.value.trim(); }); } catch (error) { reportError(error); } } }} /></label>
           </div>
         </div>;
-      })}</div><div className="room-summary"><strong>Total</strong><small>{formatArea(totalArea, document.settings.displayUnit)} · {formatLength(totalPerimeter, document.settings.displayUnit)}</small></div></section>}
+      })}</div><div className="room-summary"><strong>Total</strong><small>{formatArea(totalArea, document.settings.displayUnit)} · {formatLength(totalPerimeter, document.settings.displayUnit)}</small></div>{effectiveProMode && document.rooms.length > 0 && <div className="room-actions"><button className="button button--secondary" onClick={handleAutoFurnish} disabled={activeRooms.length === 0}>⚡ Auto-furnish rooms</button></div>}</section>}
       {document.rooms.length > 0 && activeRooms.length > 0 && (() => {
         const room = activeRooms[0];
         const geo = roomGeometries.get(room.id);
