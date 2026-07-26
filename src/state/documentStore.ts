@@ -24,14 +24,16 @@ import type {
   Roof,
   SectionLine,
   Sheet,
+  SitePad,
   Slab,
   Snapshot,
   Stair,
   Vertex,
   Wall,
   WiringPolyline,
+  Zone,
 } from '../domain/model';
-import { MAX_PROJECT_ENTITIES, PROJECT_COLLECTION_LIMITS, validateProjectDocument } from '../domain/model';
+import { MAX_PROJECT_ENTITIES, MAX_SLAB_OPENING_POINTS, PROJECT_COLLECTION_LIMITS, validateProjectDocument } from '../domain/model';
 import { assertLockedLayerEntitiesUnchanged } from '../domain/entityEditability';
 import { createId } from '../domain/defaults';
 import { reconcileRooms } from '../domain/rooms';
@@ -40,6 +42,7 @@ import type { Vec2 } from '../geometry/vector';
 import type { TopologyMutations } from '../editor2d/topologyEditing';
 import { splitWallAt as splitWallComputation, mergeCollinearWalls as mergeWallsComputation, moveWholeWall, moveVertex as moveVertexComputation } from '../editor2d/topologyEditing';
 import { offsetWall as offsetWallComputation, trimWall as trimWallComputation, extendWall as extendWallComputation, filletWalls as filletWallsComputation, chamferWalls as chamferWallsComputation, linearArrayWalls as linearArrayComputation, polarArrayWalls as polarArrayComputation } from '../editor2d/draftingVerbs';
+import { validateSimpleNonzeroRing, validateSlabOpening } from '../geometry/regionGeometry';
 
 enablePatches();
 
@@ -125,6 +128,8 @@ export interface DocumentState {
   addSlab: (slab: Slab) => void;
   updateSlab: (id: string, changes: Partial<Omit<Slab, 'id'>>) => void;
   deleteSlab: (id: string) => void;
+  addSlabOpening: (slabId: string, vertices: Slab['openings'][number]) => void;
+  deleteSlabOpening: (slabId: string, index: number) => void;
   addStair: (stair: Stair) => void;
   updateStair: (id: string, changes: Partial<Omit<Stair, 'id'>>) => void;
   deleteStair: (id: string) => void;
@@ -134,6 +139,12 @@ export interface DocumentState {
   addRoof: (roof: Roof) => void;
   updateRoof: (id: string, changes: Partial<Omit<Roof, 'id'>>) => void;
   deleteRoof: (id: string) => void;
+  addZone: (zone: Zone) => void;
+  updateZone: (id: string, changes: Partial<Omit<Zone, 'id'>>) => void;
+  deleteZone: (id: string) => void;
+  addSitePad: (pad: SitePad) => void;
+  updateSitePad: (id: string, changes: Partial<Omit<SitePad, 'id'>>) => void;
+  deleteSitePad: (id: string) => void;
   addLevel: (level: Level) => void;
   updateLevel: (id: string, changes: Partial<Omit<Level, 'id'>>) => void;
   deleteLevel: (id: string) => void;
@@ -190,6 +201,37 @@ function removeOrphanVertices(document: Draft<ProjectDocument>, candidates: read
   const used = new Set(document.walls.flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
   const candidateSet = new Set(candidates);
   document.vertices = document.vertices.filter((vertex) => !candidateSet.has(vertex.id) || used.has(vertex.id));
+}
+
+function assertSimpleRegion(label: string, vertices: readonly Vec2[]): void {
+  const validation = validateSimpleNonzeroRing(vertices);
+  if (!validation.valid) throw new Error(`${label}: ${validation.reason}`);
+}
+
+function assertSlabGeometry(slab: Slab): void {
+  if (slab.openings.length > 50) throw new Error('A slab cannot have more than 50 openings.');
+  const openingPointCount = slab.openings.reduce((total, opening) => total + opening.length, 0);
+  if (openingPointCount > MAX_SLAB_OPENING_POINTS) throw new Error(`Slab openings cannot exceed ${MAX_SLAB_OPENING_POINTS.toLocaleString('en-US')} total points.`);
+  assertSimpleRegion('Slab boundary is invalid', slab.vertices);
+  for (let index = 0; index < slab.openings.length; index += 1) {
+    const validation = validateSlabOpening(slab.vertices, slab.openings.slice(0, index), slab.openings[index]);
+    if (!validation.valid) throw new Error(`Slab opening ${index + 1} is invalid: ${validation.reason}`);
+  }
+}
+
+function documentHasId(document: ProjectDocument, id: string): boolean {
+  for (const key of Object.keys(PROJECT_COLLECTION_LIMITS) as (keyof typeof PROJECT_COLLECTION_LIMITS)[]) {
+    const entries = document[key] as readonly { id?: string }[];
+    if (entries.some((entry) => entry.id === id)) return true;
+  }
+  return document.settings.site.flatPads.some((pad) => pad.id === id);
+}
+
+function uniqueSitePad(document: ProjectDocument, id: string): SitePad {
+  const matches = document.settings.site.flatPads.filter((pad) => pad.id === id);
+  if (matches.length === 0) throw new Error(`Site pad not found: ${id}`);
+  if (matches.length > 1) throw new Error(`Site pad ID is ambiguous: ${id}`);
+  return matches[0];
 }
 
 export function applyTopologyMutations(draft: Draft<ProjectDocument>, mutations: TopologyMutations): void {
@@ -441,6 +483,7 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       if (draft.layers.length === 1) throw new Error('A project must keep at least one layer');
       if (!draft.layers.some((entry) => entry.id === id)) throw new Error(`Layer not found: ${id}`);
       const walls = new Set(draft.walls.filter((wall) => wall.layerId === id).map((wall) => wall.id));
+      const zones = new Set(draft.zones.filter((zone) => zone.geometry?.layerId === id).map((zone) => zone.id));
       draft.layers = draft.layers.filter((entry) => entry.id !== id);
       draft.vertices = draft.vertices.filter((entry) => entry.layerId !== id);
       draft.walls = draft.walls.filter((entry) => entry.layerId !== id);
@@ -457,6 +500,10 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       draft.railings = draft.railings.filter((entry) => entry.layerId !== id);
       draft.roofs = draft.roofs.filter((entry) => entry.layerId !== id);
       draft.rooms = draft.rooms.filter((entry) => entry.layerId !== id);
+      for (const room of draft.rooms) {
+        if (room.zoneId && zones.has(room.zoneId)) room.zoneId = null;
+      }
+      draft.zones = draft.zones.filter((entry) => !zones.has(entry.id));
       draft.guideLines = draft.guideLines.filter((entry) => entry.layerId !== id);
       draft.guidePoints = draft.guidePoints.filter((entry) => entry.layerId !== id);
       draft.leaders = draft.leaders.filter((entry) => entry.layerId !== id);
@@ -566,15 +613,41 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       if (!draft.wiringPolylines.some((entry) => entry.id === id)) throw new Error(`Wiring polyline not found: ${id}`);
       draft.wiringPolylines = draft.wiringPolylines.filter((entry) => entry.id !== id);
     }),
-    addSlab: (slab) => get().execute('Add slab', (draft) => { draft.slabs.push(slab); }),
-    updateSlab: (id, changes) => get().execute('Update slab', (draft) => {
-      const slab = draft.slabs.find((entry) => entry.id === id);
+    addSlab: (slab) => {
+      assertSlabGeometry(slab);
+      get().execute('Add slab', (draft) => { draft.slabs.push(slab); });
+    },
+    updateSlab: (id, changes) => {
+      const slab = get().document.slabs.find((entry) => entry.id === id);
       if (!slab) throw new Error(`Slab not found: ${id}`);
-      Object.assign(slab, changes);
-    }),
+      if ('vertices' in changes || 'openings' in changes) {
+        assertSlabGeometry({ ...slab, ...changes });
+      }
+      get().execute('Update slab', (draft) => {
+        const draftSlab = draft.slabs.find((entry) => entry.id === id);
+        if (!draftSlab) throw new Error(`Slab not found: ${id}`);
+        Object.assign(draftSlab, changes);
+      });
+    },
     deleteSlab: (id) => get().execute('Delete slab', (draft) => {
       if (!draft.slabs.some((entry) => entry.id === id)) throw new Error(`Slab not found: ${id}`);
       draft.slabs = draft.slabs.filter((entry) => entry.id !== id);
+    }),
+    addSlabOpening: (slabId, vertices) => {
+      const slab = get().document.slabs.find((entry) => entry.id === slabId);
+      if (!slab) throw new Error(`Slab not found: ${slabId}`);
+      assertSlabGeometry({ ...slab, openings: [...slab.openings, vertices] });
+      get().execute('Add slab opening', (draft) => {
+        const draftSlab = draft.slabs.find((entry) => entry.id === slabId);
+        if (!draftSlab) throw new Error(`Slab not found: ${slabId}`);
+        draftSlab.openings.push(vertices.map((point) => ({ ...point })));
+      });
+    },
+    deleteSlabOpening: (slabId, index) => get().execute('Delete slab opening', (draft) => {
+      const slab = draft.slabs.find((entry) => entry.id === slabId);
+      if (!slab) throw new Error(`Slab not found: ${slabId}`);
+      if (!Number.isInteger(index) || index < 0 || index >= slab.openings.length) throw new Error(`Slab opening not found: ${index}`);
+      slab.openings.splice(index, 1);
     }),
     addStair: (stair) => get().execute('Add stair', (draft) => { draft.stairs.push(stair); }),
     updateStair: (id, changes) => get().execute('Update stair', (draft) => {
@@ -596,16 +669,73 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       if (!draft.railings.some((entry) => entry.id === id)) throw new Error(`Railing not found: ${id}`);
       draft.railings = draft.railings.filter((entry) => entry.id !== id);
     }),
-    addRoof: (roof) => get().execute('Add roof', (draft) => { draft.roofs.push(roof); }),
-    updateRoof: (id, changes) => get().execute('Update roof', (draft) => {
-      const roof = draft.roofs.find((entry) => entry.id === id);
+    addRoof: (roof) => {
+      assertSimpleRegion('Roof boundary is invalid', roof.vertices);
+      get().execute('Add roof', (draft) => { draft.roofs.push(roof); });
+    },
+    updateRoof: (id, changes) => {
+      const roof = get().document.roofs.find((entry) => entry.id === id);
       if (!roof) throw new Error(`Roof not found: ${id}`);
-      Object.assign(roof, changes);
-    }),
+      if ('vertices' in changes && changes.vertices) {
+        assertSimpleRegion('Roof boundary is invalid', changes.vertices);
+      }
+      get().execute('Update roof', (draft) => {
+        const draftRoof = draft.roofs.find((entry) => entry.id === id);
+        if (!draftRoof) throw new Error(`Roof not found: ${id}`);
+        Object.assign(draftRoof, changes);
+      });
+    },
     deleteRoof: (id) => get().execute('Delete roof', (draft) => {
       if (!draft.roofs.some((entry) => entry.id === id)) throw new Error(`Roof not found: ${id}`);
       draft.roofs = draft.roofs.filter((entry) => entry.id !== id);
     }),
+    addZone: (zone) => {
+      if (zone.geometry) assertSimpleRegion('Zone boundary is invalid', zone.geometry.vertices);
+      get().execute('Add zone', (draft) => { draft.zones.push(zone); });
+    },
+    updateZone: (id, changes) => {
+      const zone = get().document.zones.find((entry) => entry.id === id);
+      if (!zone) throw new Error(`Zone not found: ${id}`);
+      const geometry = changes.geometry === undefined ? zone.geometry : changes.geometry;
+      if (geometry) assertSimpleRegion('Zone boundary is invalid', geometry.vertices);
+      get().execute('Update zone', (draft) => {
+        const draftZone = draft.zones.find((entry) => entry.id === id);
+        if (!draftZone) throw new Error(`Zone not found: ${id}`);
+        Object.assign(draftZone, changes);
+      });
+    },
+    deleteZone: (id) => get().execute('Delete zone', (draft) => {
+      if (!draft.zones.some((entry) => entry.id === id)) throw new Error(`Zone not found: ${id}`);
+      draft.zones = draft.zones.filter((entry) => entry.id !== id);
+      for (const room of draft.rooms) {
+        if (room.zoneId === id) room.zoneId = null;
+      }
+    }),
+    addSitePad: (pad) => {
+      const current = get().document;
+      if (documentHasId(current, pad.id)) throw new Error(`Project entity ID already exists: ${pad.id}`);
+      assertSimpleRegion('Site pad boundary is invalid', pad.vertices);
+      get().execute('Add site pad', (draft) => { draft.settings.site.flatPads.push(pad); });
+    },
+    updateSitePad: (id, changes) => {
+      uniqueSitePad(get().document, id);
+      if ('vertices' in changes && changes.vertices) {
+        assertSimpleRegion('Site pad boundary is invalid', changes.vertices);
+      }
+      get().execute('Update site pad', (draft) => {
+        const matches = draft.settings.site.flatPads.filter((entry) => entry.id === id);
+        if (matches.length !== 1) throw new Error(matches.length === 0 ? `Site pad not found: ${id}` : `Site pad ID is ambiguous: ${id}`);
+        Object.assign(matches[0], changes);
+      });
+    },
+    deleteSitePad: (id) => {
+      uniqueSitePad(get().document, id);
+      get().execute('Delete site pad', (draft) => {
+        const matches = draft.settings.site.flatPads.filter((entry) => entry.id === id);
+        if (matches.length !== 1) throw new Error(matches.length === 0 ? `Site pad not found: ${id}` : `Site pad ID is ambiguous: ${id}`);
+        draft.settings.site.flatPads.splice(draft.settings.site.flatPads.indexOf(matches[0]), 1);
+      });
+    },
     addLevel: (level) => get().execute('Add level', (draft) => { draft.levels.push(level); }),
     updateLevel: (id, changes) => get().execute('Update level', (draft) => {
       const level = draft.levels.find((entry) => entry.id === id);
@@ -649,6 +779,25 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
         }
         for (const item of draft.items.filter((entry) => entry.layerId === sourceLayerId)) {
           draft.items.push({ ...item, id: createId(), layerId: newLayerId });
+        }
+        for (const slab of draft.slabs.filter((entry) => entry.layerId === sourceLayerId)) {
+          draft.slabs.push({
+            ...slab,
+            id: createId(),
+            layerId: newLayerId,
+            vertices: slab.vertices.map((point) => ({ ...point })),
+            openings: slab.openings.map((ring) => ring.map((point) => ({ ...point }))),
+          });
+        }
+        for (const zone of draft.zones.filter((entry) => entry.geometry?.layerId === sourceLayerId)) {
+          draft.zones.push({
+            ...zone,
+            id: createId(),
+            geometry: {
+              layerId: newLayerId,
+              vertices: zone.geometry!.vertices.map((point) => ({ ...point })),
+            },
+          });
         }
       });
       return newLayerId;

@@ -6,12 +6,17 @@ const createId = (): string => crypto.randomUUID();
 
 describe('P2.9 zone schema', () => {
   it('accepts a valid zone', () => {
-    const zone: Zone = { id: createId(), name: 'Fire Compartment A', color: '#ff4444' };
+    const zone: Zone = { id: createId(), name: 'Fire Compartment A', color: '#ff4444', geometry: null };
     expect(zoneSchema.parse(zone)).toEqual(zone);
   });
 
   it('rejects zone without color', () => {
     expect(() => zoneSchema.parse({ id: createId(), name: 'Test' })).toThrow();
+  });
+
+  it('defaults compatible v2 metadata zones to unplaced geometry', () => {
+    const zone = zoneSchema.parse({ id: createId(), name: 'Legacy zone', color: '#ff4444' });
+    expect(zone.geometry).toBeNull();
   });
 
   it('is included in PROJECT_COLLECTION_LIMITS', () => {
@@ -33,7 +38,7 @@ describe('P2.9 room extended fields', () => {
 
   it('accepts room with all fields', () => {
     const doc = createDefaultProject();
-    const zone: Zone = { id: createId(), name: 'Thermal Zone', color: '#44aaff' };
+    const zone: Zone = { id: createId(), name: 'Thermal Zone', color: '#44aaff', geometry: null };
     doc.zones.push(zone);
     const room: Room = {
       id: createId(), layerId: doc.layers[0].id, name: 'Meeting Room',

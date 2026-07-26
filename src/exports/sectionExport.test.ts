@@ -85,6 +85,64 @@ describe('deriveSectionCut', () => {
     expect(result.levelDatums.length).toBeGreaterThan(0);
     expect(result.levelDatums[0].label).toBe('Ground');
   });
+
+  it('splits arbitrarily oriented slab cuts around shaft opening intervals', () => {
+    const doc = createDefaultProject();
+    const layerId = doc.layers[0].id;
+    doc.slabs.push({
+      id: createId(), layerId, thickness: 0.2, elevation: 0,
+      vertices: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }],
+      openings: [[{ x: 4, y: 4 }, { x: 6, y: 4 }, { x: 6, y: 6 }, { x: 4, y: 6 }]],
+    });
+    const result = deriveSectionCut(doc, {
+      id: createId(), name: 'Diagonal', startX: -1, startY: -1, endX: 11, endY: 11,
+      cutDepth: 5, showBackground: false,
+    });
+    const slabCuts = result.elements.filter((element) => element.kind === 'slab-cut');
+    const openingCenterOffset = 6 * Math.SQRT2;
+
+    expect(slabCuts).toHaveLength(2);
+    expect(slabCuts.reduce((total, cut) => total + cut.width, 0)).toBeCloseTo(8 * Math.SQRT2);
+    for (const cut of slabCuts) {
+      expect(Math.abs(cut.offsetX - openingCenterOffset)).toBeGreaterThanOrEqual(cut.width / 2 - 1e-9);
+    }
+  });
+
+  it('places a roof cut at owning layer elevation when only the layer elevation changes', () => {
+    const doc = createDefaultProject();
+    doc.layers[0].elevation = 4.2;
+    doc.levels[0].datumElevation = 0;
+    doc.roofs.push({
+      id: createId(), layerId: doc.layers[0].id, roofType: 'flat',
+      vertices: [{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 3, y: 3 }, { x: 0, y: 3 }],
+      pitch: 0, overhang: 0.3, fasciaDepth: 0, elevation: 0, thickness: 0.2, ridgeDirection: 0,
+    });
+    const result = deriveSectionCut(doc, {
+      id: createId(), name: 'Upper roof', startX: -1, startY: 1, endX: 4, endY: 1,
+      cutDepth: 5, showBackground: false,
+    });
+    const roofCuts = result.elements.filter((element) => element.kind === 'roof-cut');
+    expect(roofCuts).toHaveLength(2);
+    expect(roofCuts.every((cut) => cut.baseElevation === 4.2)).toBe(true);
+  });
+
+  it('adds layer elevation and entity relative elevation exactly once for slabs', () => {
+    const doc = createDefaultProject();
+    doc.layers[0].elevation = 3.5;
+    doc.levels[0].datumElevation = 0;
+    doc.slabs.push({
+      id: createId(), layerId: doc.layers[0].id, thickness: 0.2, elevation: 0.5,
+      vertices: [{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 6 }, { x: 0, y: 6 }],
+      openings: [],
+    });
+    const result = deriveSectionCut(doc, {
+      id: createId(), name: 'Slab section', startX: -1, startY: 3, endX: 7, endY: 3,
+      cutDepth: 5, showBackground: false,
+    });
+    const slabCuts = result.elements.filter((element) => element.kind === 'slab-cut');
+    expect(slabCuts.length).toBeGreaterThan(0);
+    expect(slabCuts.every((cut) => cut.baseElevation === 4)).toBe(true);
+  });
 });
 
 describe('renderSectionToSvg', () => {

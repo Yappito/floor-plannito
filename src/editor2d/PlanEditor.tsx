@@ -6,7 +6,7 @@ import { ORIGINAL_CATALOG, type CatalogItem } from '../domain/catalog';
 import { areEntitiesEditable, isEntityEditable } from '../domain/entityEditability';
 import { furnitureName } from '../domain/furniture';
 import { indexProjectDocument } from '../domain/documentIndexes';
-import type { Beam, Column, CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Railing, Vertex, Wall, WindowOpening } from '../domain/model';
+import type { Beam, Column, CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Railing, Roof, SitePad, Slab, Vertex, Wall, WindowOpening, Zone } from '../domain/model';
 import { doorSubtypeGeometry, doorSwingClearance, doorWalkwayClearance, windowSubtypeGeometry } from '../geometry/doors';
 import { deriveRectangleRoom, MAX_RECTANGLE_ROOM_SIDE_METRES } from '../geometry/rectangleRoom';
 import { roomCentroid } from '../domain/rooms';
@@ -17,6 +17,7 @@ import { closestPointOnSegment, distance, normalize, type Vec2 } from '../geomet
 import { isCurvedWall, signedArcLength, closestPointOnArc, arcTangentAtT } from '../geometry/arc';
 import { planToSource } from '../geometry/transforms';
 import { validateOpeningIntervals } from '../geometry/walls';
+import { validateSimpleNonzeroRing } from '../geometry/regionGeometry';
 import { getAssetForProject, type FloorPlanDatabase } from '../persistence/database';
 import type { DocumentState } from '../state/documentStore';
 import { useWorkspaceStore } from '../state/workspaceStore';
@@ -56,6 +57,7 @@ import { createGuideLine, createGuidePoint } from './guideUtils';
 import { findSharedVertex } from './draftingVerbs';
 import { PlacementPreview } from './PlacementPreview';
 import { StructuralPlacementDialog, type StructuralPlacementParameters } from './StructuralPlacementDialog';
+import { RegionPlacementDialog, type RegionPlacementParameters } from './RegionPlacementDialog';
 import {
   createPlacementSession,
   transitionPlacement,
@@ -74,6 +76,14 @@ type FurnitureChoice = Pick<PlanItem, 'category' | 'catalogItemId' | 'customItem
 type FurnitureDrag = { pointerId: number };
 type StructuralTool = StructuralPlacementParameters['kind'];
 type StructuralPlacementSession = PlacementSession<StructuralPlacementParameters>;
+type RegionTool = RegionPlacementParameters['kind'] | 'slab-opening';
+type RegionPlacementState = {
+  tool: RegionTool;
+  owner: { tool: string; layerId: string };
+  parameters: RegionPlacementParameters | null;
+  targetSlabId: string | null;
+  session: PlacementSession | null;
+};
 
 import { isPhaseVisible } from './phaseUtils';
 
@@ -101,6 +111,21 @@ function polygonArea(pts: Vec2[]): number {
   return Math.abs(area) / 2;
 }
 
+function polygonPath(rings: readonly (readonly Vec2[])[]): string {
+  return rings.map((ring) => ring.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ') + ' Z').join(' ');
+}
+
+function nextRegionName(prefix: 'Zone' | 'Pad', names: readonly string[]): string {
+  const existing = new Set(names.map((name) => name.trim().toLowerCase()));
+  let index = 1;
+  while (existing.has(`${prefix} ${index}`.toLowerCase())) index += 1;
+  return `${prefix} ${index}`;
+}
+
+const SITE_PAD_SELECTION_PREFIX = 'site-pad:';
+const sitePadSelectionKey = (id: string) => `${SITE_PAD_SELECTION_PREFIX}${id}`;
+const sitePadIdFromSelectionKey = (key: string): string | null => key.startsWith(SITE_PAD_SELECTION_PREFIX) ? key.slice(SITE_PAD_SELECTION_PREFIX.length) : null;
+
 function pathLength(pts: Vec2[]): number {
   let len = 0;
   for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
@@ -117,6 +142,11 @@ const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
   { tool: 'column', icon: '▥', commandId: 'tool.column' },
   { tool: 'beam', icon: '━', commandId: 'tool.beam' },
   { tool: 'railing', icon: '╫', commandId: 'tool.railing' },
+  { tool: 'slab', icon: '▱', commandId: 'tool.slab' },
+  { tool: 'slab-opening', icon: '▢', commandId: 'tool.slabOpening' },
+  { tool: 'zone', icon: '◇', commandId: 'tool.zone' },
+  { tool: 'roof', icon: '⌂', commandId: 'tool.roof' },
+  { tool: 'site-pad', icon: '⬡', commandId: 'tool.sitePad' },
   { tool: 'revision-cloud', icon: '☁', commandId: 'tool.revisionCloud' },
   { tool: 'dimension', icon: '↔', commandId: 'tool.dimension' },
   { tool: 'label', icon: 'T', commandId: 'tool.label' },
@@ -132,7 +162,8 @@ const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
   { tool: 'array', icon: '⊞', commandId: 'drafting.array' },
 ];
 const STRUCTURAL_TOOLS = new Set<Tool>(['column', 'beam', 'railing']);
-const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'column', 'beam', 'railing', 'revision-cloud', 'dimension', 'label', 'calibrate', 'split', 'guide-line', 'guide-point', 'offset', 'trim', 'extend', 'fillet', 'chamfer', 'array']);
+const REGION_TOOLS = new Set<Tool>(['slab', 'slab-opening', 'zone', 'roof', 'site-pad']);
+const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'column', 'beam', 'railing', 'slab', 'slab-opening', 'zone', 'roof', 'site-pad', 'revision-cloud', 'dimension', 'label', 'calibrate', 'split', 'guide-line', 'guide-point', 'offset', 'trim', 'extend', 'fillet', 'chamfer', 'array']);
 const MAX_TYPED_RECTANGLE_DIAGONAL_METRES = Math.SQRT2 * MAX_RECTANGLE_ROOM_SIDE_METRES;
 /**
  * Evidence-based threshold (P0.5) above which the interactive viewport switches
@@ -161,7 +192,7 @@ export function setCanvasViewportThresholdOverride(value: number | null): void {
  * label 1; each dimension 5; each background 1 image. Exported for tests.
  */
 // eslint-disable-next-line react-refresh/only-export-components -- exported for threshold tests.
-export function estimateSvgElementCount(document: Pick<ProjectDocument, 'walls' | 'openings' | 'items' | 'labels' | 'dimensions' | 'backgrounds' | 'columns' | 'beams' | 'wiringPolylines' | 'slabs' | 'stairs' | 'railings' | 'roofs' | 'leaders' | 'markers' | 'revisionClouds' | 'wallTypes'>): number {
+export function estimateSvgElementCount(document: Pick<ProjectDocument, 'walls' | 'openings' | 'items' | 'labels' | 'dimensions' | 'backgrounds' | 'columns' | 'beams' | 'wiringPolylines' | 'slabs' | 'stairs' | 'railings' | 'roofs' | 'zones' | 'leaders' | 'markers' | 'revisionClouds' | 'wallTypes' | 'settings'>): number {
   let count = 0;
   count += document.walls.length * 4; // wall-line, entity-hit, 2 handles
   // Arc walls generate ~8 additional tessellated segments per curved wall.
@@ -174,11 +205,13 @@ export function estimateSvgElementCount(document: Pick<ProjectDocument, 'walls' 
   count += document.columns.length * 2;
   count += document.beams.length * 2;
   count += document.wiringPolylines.length * 2;
-  count += document.slabs.length * 2;
+  count += document.slabs.reduce((total, slab) => total + 2 + slab.vertices.length + slab.openings.reduce((openingTotal, opening) => openingTotal + opening.length, 0), 0);
+  count += document.zones.reduce((total, zone) => total + (zone.geometry ? 2 + zone.geometry.vertices.length : 0), 0);
+  count += document.settings.site.flatPads.reduce((total, pad) => total + 2 + pad.vertices.length, 0);
   // Stairs: polygon + centroid + tread lines (up to 20) + arrow
   count += document.stairs.length * (2 + Math.min(20, 10));
   count += document.railings.length * 2;
-  count += document.roofs.length * 3;
+  count += document.roofs.reduce((total, roof) => total + 3 + roof.vertices.length, 0);
   count += document.leaders.length * 4;
   count += document.markers.length * 3;
   count += document.revisionClouds.length * 6;
@@ -237,7 +270,9 @@ function useAssetUrls(db: FloorPlanDatabase, document: ProjectDocument): { urls:
   return { urls, error };
 }
 
-function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | 'guide-line' | 'guide-point' | 'column' | 'beam' | 'wiring-polyline' | 'slab' | 'stair' | 'railing' | 'roof' | 'leader' | 'marker' | 'revision-cloud' | 'dimension-style' | null {
+function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | 'guide-line' | 'guide-point' | 'column' | 'beam' | 'wiring-polyline' | 'slab' | 'stair' | 'railing' | 'roof' | 'zone' | 'site-pad' | 'leader' | 'marker' | 'revision-cloud' | 'dimension-style' | null {
+  const sitePadId = sitePadIdFromSelectionKey(id);
+  if (sitePadId && document.settings.site.flatPads.some((entry) => entry.id === sitePadId)) return 'site-pad';
   if (document.rooms.some((entry) => entry.id === id)) return 'room';
   if (document.walls.some((entry) => entry.id === id)) return 'wall';
   if (document.openings.some((entry) => entry.id === id)) return 'opening';
@@ -254,6 +289,7 @@ function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' |
   if (document.stairs.some((entry) => entry.id === id)) return 'stair';
   if (document.railings.some((entry) => entry.id === id)) return 'railing';
   if (document.roofs.some((entry) => entry.id === id)) return 'roof';
+  if (document.zones.some((entry) => entry.id === id)) return 'zone';
   if (document.leaders.some((entry) => entry.id === id)) return 'leader';
   if (document.markers.some((entry) => entry.id === id)) return 'marker';
   if (document.revisionClouds.some((entry) => entry.id === id)) return 'revision-cloud';
@@ -425,6 +461,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const [structuralDrag, setStructuralDrag] = useState<FurnitureDrag | null>(null);
   const [revisionCloudPlacement, setRevisionCloudPlacement] = useState<PlacementSession | null>(null);
   const revisionCloudPlacementRef = useRef<PlacementSession | null>(null);
+  const [regionPlacement, setRegionPlacement] = useState<RegionPlacementState | null>(null);
+  const regionPlacementRef = useRef<RegionPlacementState | null>(null);
   const [labelPoint, setLabelPoint] = useState<Vec2 | null>(null);
   const [labelText, setLabelText] = useState('');
   const [calibrationPoints, setCalibrationPoints] = useState<Vec2[]>([]);
@@ -534,6 +572,20 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     setRevisionCloudPlacement(next);
     return next;
   }, []);
+  const updateRegionPlacement = useCallback((event: PlacementEvent): RegionPlacementState | null => {
+    const current = regionPlacementRef.current;
+    if (!current?.session) return current;
+    const next = { ...current, session: transitionPlacement(current.session, event) };
+    regionPlacementRef.current = next;
+    setRegionPlacement(next);
+    return next;
+  }, []);
+  const clearRegionPlacement = useCallback(() => {
+    const current = regionPlacementRef.current;
+    if (current?.session) transitionPlacement(current.session, { type: 'cancel' });
+    regionPlacementRef.current = null;
+    setRegionPlacement(null);
+  }, []);
   const rectangleRoomDraftRef = useRef(rectangleRoomDraft);
   useEffect(() => { rectangleRoomDraftRef.current = rectangleRoomDraft; }, [rectangleRoomDraft]);
   useEffect(() => () => {
@@ -552,6 +604,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     if (furniturePlacementRef.current) updateFurniturePlacement({ type: 'cancel' });
     if (revisionCloudPlacementRef.current) updateRevisionCloudPlacement({ type: 'cancel' });
     if (structuralPlacementRef.current) updateStructuralPlacement({ type: 'cancel' });
+    clearRegionPlacement();
     furniturePlacementRef.current = null;
     revisionCloudPlacementRef.current = null;
     structuralPlacementRef.current = null;
@@ -564,11 +617,11 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     setFurnitureChoice(null);
     setFurnitureDrag(null);
     resetDrawingInput();
-    if (STRUCTURAL_TOOLS.has(useWorkspaceStore.getState().tool)) {
+    if (STRUCTURAL_TOOLS.has(useWorkspaceStore.getState().tool) || REGION_TOOLS.has(useWorkspaceStore.getState().tool)) {
       setTool('select');
       setMessage('Structural placement was canceled because the active layer changed.');
     }
-  }, [activeLayerId, clearRectangleRoomDraft, resetDrawingInput, setTool, updateFurniturePlacement, updateRevisionCloudPlacement, updateStructuralPlacement]);
+  }, [activeLayerId, clearRectangleRoomDraft, clearRegionPlacement, resetDrawingInput, setTool, updateFurniturePlacement, updateRevisionCloudPlacement, updateStructuralPlacement]);
 
   const previousTool = useRef(tool);
   useEffect(() => {
@@ -597,15 +650,17 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       setStructuralParameters(null);
       setStructuralDrag(null);
     }
+    if (!REGION_TOOLS.has(tool) && regionPlacementRef.current) clearRegionPlacement();
     resetDrawingInput();
-  }, [clearRectangleRoomDraft, resetDrawingInput, tool, updateFurniturePlacement, updateRevisionCloudPlacement, updateStructuralPlacement]);
+  }, [clearRectangleRoomDraft, clearRegionPlacement, resetDrawingInput, tool, updateFurniturePlacement, updateRevisionCloudPlacement, updateStructuralPlacement]);
 
   useEffect(() => {
-    if (effectiveProMode || (tool !== 'revision-cloud' && !STRUCTURAL_TOOLS.has(tool))) return;
+    if (effectiveProMode || (tool !== 'revision-cloud' && !STRUCTURAL_TOOLS.has(tool) && !REGION_TOOLS.has(tool))) return;
     if (revisionCloudPlacementRef.current) updateRevisionCloudPlacement({ type: 'cancel' });
     if (structuralPlacementRef.current) updateStructuralPlacement({ type: 'cancel' });
     revisionCloudPlacementRef.current = null;
     structuralPlacementRef.current = null;
+    clearRegionPlacement();
     setRevisionCloudPlacement(null);
     setStructuralPlacement(null);
     setStructuralDialog(null);
@@ -614,12 +669,12 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     resetDrawingInput();
     setTool('select');
     setMessage('Placement was canceled because Pro mode was disabled.');
-  }, [effectiveProMode, resetDrawingInput, setTool, tool, updateRevisionCloudPlacement, updateStructuralPlacement]);
+  }, [clearRegionPlacement, effectiveProMode, resetDrawingInput, setTool, tool, updateRevisionCloudPlacement, updateStructuralPlacement]);
 
   useEffect(() => {
-    if (drawingText === null || !((tool === 'wall' && draft) || (tool === 'rectangle-room' && rectangleRoomDraft) || (tool === 'item' && furniturePlacement) || (tool === 'column' && structuralPlacement) || ((tool === 'beam' || tool === 'railing') && structuralPlacement) || (tool === 'revision-cloud' && revisionCloudPlacement))) return;
+    if (drawingText === null || !((tool === 'wall' && draft) || (tool === 'rectangle-room' && rectangleRoomDraft) || (tool === 'item' && furniturePlacement) || (tool === 'column' && structuralPlacement) || ((tool === 'beam' || tool === 'railing') && structuralPlacement) || (tool === 'revision-cloud' && revisionCloudPlacement) || (REGION_TOOLS.has(tool) && regionPlacement?.session))) return;
     drawingInputRef.current?.focus();
-  }, [draft, drawingText, furniturePlacement, rectangleRoomDraft, revisionCloudPlacement, structuralPlacement, tool]);
+  }, [draft, drawingText, furniturePlacement, rectangleRoomDraft, regionPlacement, revisionCloudPlacement, structuralPlacement, tool]);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -638,17 +693,18 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const activeWalls = useMemo(() => document.walls.filter((wall) => wall.layerId === activeLayerId), [activeLayerId, document.walls]);
   const activeLayer = document.layers.find((layer) => layer.id === activeLayerId) ?? document.layers[0];
   useEffect(() => {
-    if (!activeLayer.locked || !STRUCTURAL_TOOLS.has(tool)) return;
+    if (!activeLayer.locked || tool === 'site-pad' || (!STRUCTURAL_TOOLS.has(tool) && !REGION_TOOLS.has(tool))) return;
     if (structuralPlacementRef.current) updateStructuralPlacement({ type: 'cancel' });
     structuralPlacementRef.current = null;
     setStructuralPlacement(null);
     setStructuralDialog(null);
     setStructuralParameters(null);
     setStructuralDrag(null);
+    clearRegionPlacement();
     resetDrawingInput();
     setTool('select');
     setMessage('Placement was canceled because the active layer was locked.');
-  }, [activeLayer.locked, resetDrawingInput, setTool, tool, updateStructuralPlacement]);
+  }, [activeLayer.locked, clearRegionPlacement, resetDrawingInput, setTool, tool, updateStructuralPlacement]);
   const wallSnapEntries = useMemo(() => activeWalls.flatMap((wall) => {
     const start = indexes.verticesById.get(wall.startVertexId);
     const end = indexes.verticesById.get(wall.endVertexId);
@@ -687,10 +743,10 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const structuralAngleStatus = useMemo(() => parseDrawingAngle(drawingText ?? ''), [drawingText]);
   const cadInputResult = useMemo(() => {
     if (!effectiveProMode || !cadText.trim()) return { kind: 'empty' as const };
-    const anchor = draft?.start ?? rectangleRoomDraft?.first ?? structuralPlacement?.accepted.at(-1)?.point ?? revisionCloudPlacement?.accepted.at(-1)?.point;
+    const anchor = draft?.start ?? rectangleRoomDraft?.first ?? structuralPlacement?.accepted.at(-1)?.point ?? revisionCloudPlacement?.accepted.at(-1)?.point ?? regionPlacement?.session?.accepted.at(-1)?.point;
     if (!anchor) return { kind: 'empty' as const };
     return parseCadInput(cadText, anchor, document.settings.displayUnit, drawingMaxMetres);
-  }, [cadText, document.settings.displayUnit, drawingMaxMetres, draft?.start, rectangleRoomDraft?.first, revisionCloudPlacement?.accepted, structuralPlacement?.accepted, effectiveProMode]);
+  }, [cadText, document.settings.displayUnit, drawingMaxMetres, draft?.start, rectangleRoomDraft?.first, regionPlacement?.session?.accepted, revisionCloudPlacement?.accepted, structuralPlacement?.accepted, effectiveProMode]);
   const wallResolution = useMemo(() => draft
     ? resolveDrawingEndpoint(draft.start, draft.snap, drawingLengthStatus, lockedAngle, MAX_TYPED_WALL_LENGTH_METRES, cadInputResult)
     : null, [draft, drawingLengthStatus, lockedAngle, cadInputResult]);
@@ -707,6 +763,10 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const revisionCloudResolution = useMemo(() => revisionCloudAnchor && revisionCloudPlacement?.preview
     ? resolveDrawingEndpoint(revisionCloudAnchor.point, revisionCloudPlacement.preview.snap, drawingLengthStatus, null, MAX_TYPED_WALL_LENGTH_METRES, cadInputResult)
     : null, [cadInputResult, drawingLengthStatus, revisionCloudAnchor, revisionCloudPlacement?.preview]);
+  const regionAnchor = regionPlacement?.session?.accepted.at(-1) ?? null;
+  const regionResolution = useMemo(() => regionAnchor && regionPlacement?.session?.preview
+    ? resolveDrawingEndpoint(regionAnchor.point, regionPlacement.session.preview.snap, drawingLengthStatus, null, MAX_TYPED_WALL_LENGTH_METRES, cadInputResult)
+    : null, [cadInputResult, drawingLengthStatus, regionAnchor, regionPlacement?.session?.preview]);
   const structuralLineAnchor = (tool === 'beam' || tool === 'railing') ? structuralPlacement?.accepted[0] ?? null : null;
   const structuralLineResolution = useMemo(() => structuralLineAnchor && structuralPlacement?.preview
     ? resolveDrawingEndpoint(structuralLineAnchor.point, structuralPlacement.preview.snap, drawingLengthStatus, null, MAX_TYPED_WALL_LENGTH_METRES, cadInputResult)
@@ -719,7 +779,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     return wallSnap ? { point: wallSnap.point, rotation: wallSnap.rotation } : { point: furniturePlacementCandidate.point, rotation: 0 };
   }, [activeFurnitureWallSegments, document.settings.snap.tolerance, furnitureChoice, furniturePlacement?.rotation, furniturePlacement?.rotationExplicit, furniturePlacementCandidate]);
   const structuralColumnCandidate = tool === 'column' ? structuralPlacement?.accepted[0] ?? structuralPlacement?.preview ?? null : null;
-  const drawingResolution = tool === 'rectangle-room' ? rectangleRoomResolution : tool === 'wall' ? wallResolution : tool === 'revision-cloud' ? revisionCloudResolution : (tool === 'beam' || tool === 'railing') ? structuralLineResolution : null;
+  const drawingResolution = tool === 'rectangle-room' ? rectangleRoomResolution : tool === 'wall' ? wallResolution : tool === 'revision-cloud' ? revisionCloudResolution : REGION_TOOLS.has(tool) ? regionResolution : (tool === 'beam' || tool === 'railing') ? structuralLineResolution : null;
   const drawingInputError = drawingText !== null
     ? tool === 'item'
       ? furnitureAngleStatus.status === 'invalid' ? furnitureAngleStatus.message : drawingGestureError
@@ -1036,6 +1096,89 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     } catch (error) { reportError(error); return false; }
   };
 
+  const regionOwnerIsLive = (current: RegionPlacementState): boolean => {
+    const workspace = useWorkspaceStore.getState();
+    const proState = useProModeStore.getState();
+    const proEnabled = proState.projectOverride ?? proState.profileDefault;
+    const currentDocument = store.getState().document;
+    const layer = currentDocument.layers.find((entry) => entry.id === current.owner.layerId);
+    const requiresUnlockedLayer = current.tool !== 'site-pad';
+    if (workspace.tool !== current.owner.tool || workspace.activeLayerId !== current.owner.layerId || !proEnabled || !layer || (requiresUnlockedLayer && layer.locked)) {
+      setMessage(!layer || (requiresUnlockedLayer && layer.locked) ? 'Unlock the active layer before placing regions.' : 'Region placement was canceled because its tool, layer, or Pro access changed.');
+      return false;
+    }
+    if (current.tool === 'slab-opening') {
+      const target = currentDocument.slabs.find((slab) => slab.id === current.targetSlabId);
+      if (!target || target.layerId !== current.owner.layerId || workspace.selectedIds.length !== 1 || workspace.selectedIds[0] !== target.id || !isEntityEditable(currentDocument, target.id)) {
+        setMessage('The bound slab must remain selected, editable, and on the placement layer.');
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const finishRegionPlacement = (): boolean => {
+    const current = regionPlacementRef.current;
+    if (!current?.session || current.session.stage !== 'placement') return false;
+    const completed = transitionPlacement(current.session, { type: 'finish' });
+    if (completed.completion?.mode !== 'polygon') return false;
+    if (!regionOwnerIsLive(current)) return false;
+    const vertices = completed.completion.points.map((candidate) => ({ ...candidate.point }));
+    const validation = validateSimpleNonzeroRing(vertices);
+    if (!validation.valid) { setDrawingGestureError(validation.reason); setMessage(validation.reason); return false; }
+    const id = createId();
+    try {
+      if (current.tool === 'slab') {
+        const parameters = current.parameters;
+        if (!parameters || parameters.kind !== 'slab') return false;
+        store.getState().addSlab({ id, layerId: current.owner.layerId, vertices, openings: [], thickness: parameters.thickness, elevation: parameters.elevation });
+      } else if (current.tool === 'slab-opening') {
+        if (!current.targetSlabId) return false;
+        store.getState().addSlabOpening(current.targetSlabId, vertices);
+      } else if (current.tool === 'zone') {
+        const parameters = current.parameters;
+        if (!parameters || parameters.kind !== 'zone') return false;
+        store.getState().addZone({ id, name: parameters.name, color: parameters.color, geometry: { layerId: current.owner.layerId, vertices } });
+      } else if (current.tool === 'roof') {
+        const parameters = current.parameters;
+        if (!parameters || parameters.kind !== 'roof') return false;
+        store.getState().addRoof({ id, layerId: current.owner.layerId, vertices, roofType: parameters.roofType, pitch: parameters.pitch, overhang: parameters.overhang, fasciaDepth: parameters.fasciaDepth, elevation: parameters.elevation, thickness: parameters.thickness, ridgeDirection: parameters.ridgeDirection });
+      } else {
+        const parameters = current.parameters;
+        if (!parameters || parameters.kind !== 'site-pad') return false;
+        store.getState().addSitePad({ id, name: parameters.name, elevation: parameters.elevation, vertices });
+      }
+      clearRegionPlacement();
+      resetDrawingInput();
+      select(current.tool === 'slab-opening' ? [current.targetSlabId!] : current.tool === 'site-pad' ? [sitePadSelectionKey(id)] : [id]);
+      setTool('select');
+      setMessage(`${current.tool === 'slab-opening' ? 'Shaft opening' : current.tool === 'site-pad' ? 'Site pad' : current.tool[0].toUpperCase() + current.tool.slice(1)} added.`);
+      return true;
+    } catch (error) {
+      regionPlacementRef.current = current;
+      setRegionPlacement(current);
+      setDrawingGestureError(error instanceof Error ? error.message : 'The region could not be added.');
+      reportError(error);
+      return false;
+    }
+  };
+
+  const acceptRegionPoint = (candidateSnap: SnapResult, source: PlacementCandidate['source'] = 'pointer'): boolean => {
+    const current = regionPlacementRef.current;
+    if (!current?.session || current.session.stage !== 'placement') return false;
+    const nextSession = transitionPlacement(current.session, { type: 'accept', candidate: placementCandidate(candidateSnap, source) });
+    if (nextSession === current.session) {
+      setMessage(current.session.accepted.length >= current.session.maxPoints ? `Regions may have at most ${current.session.maxPoints} points. Press Enter to finish.` : 'Choose a different point; region edges must have nonzero length.');
+      return false;
+    }
+    const next = { ...current, session: nextSession };
+    regionPlacementRef.current = next;
+    setRegionPlacement(next);
+    resetDrawingInput();
+    setMessage(nextSession.accepted.length >= nextSession.maxPoints ? 'Maximum 200 points reached. Press Enter to finish.' : 'Click the next point, click the first point to close, or press Enter to finish.');
+    return true;
+  };
+
   const addPointTool = (point: Vec2) => {
     if (tool !== 'measure' && activeLayer.locked) { reportLockedLayer(); return; }
     if (tool === 'item') {
@@ -1096,12 +1239,39 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     setDrag(null);
   };
 
+  const regionEntityIsEditable = useCallback((currentDocument: ProjectDocument, id: string): boolean => {
+    const sitePadId = sitePadIdFromSelectionKey(id);
+    if (sitePadId && currentDocument.settings.site.flatPads.some((pad) => pad.id === sitePadId)) return true;
+    const zone = currentDocument.zones.find((entry) => entry.id === id);
+    if (zone && !zone.geometry) return true;
+    return isEntityEditable(currentDocument, id);
+  }, []);
+
   const deleteSelection = useCallback(() => {
     if (!selectedIds.length) return;
-    if (!areEntitiesEditable(store.getState().document, selectedIds)) { setMessage('Unlock every selected entity layer before editing the selection.'); return; }
+    const currentDocument = store.getState().document;
+    if (!selectedIds.every((id) => regionEntityIsEditable(currentDocument, id))) { setMessage('Unlock every selected entity layer before editing the selection.'); return; }
+    const padIds = selectedIds.map(sitePadIdFromSelectionKey).filter((id): id is string => id !== null);
+    if (padIds.some((id) => currentDocument.settings.site.flatPads.filter((pad) => pad.id === id).length !== 1)) { setMessage('A selected site pad ID is missing or ambiguous.'); return; }
+    if (selectedIds.length === 1) {
+      const id = selectedIds[0];
+      const kind = entityKind(currentDocument, id);
+      if (kind === 'slab' || kind === 'zone' || kind === 'roof' || kind === 'site-pad') {
+        try {
+          if (kind === 'slab') store.getState().deleteSlab(id);
+          else if (kind === 'zone') store.getState().deleteZone(id);
+          else if (kind === 'roof') store.getState().deleteRoof(id);
+          else store.getState().deleteSitePad(padIds[0]);
+          select([]);
+        } catch (error) { reportError(error); }
+        return;
+      }
+    }
     try {
-      store.getState().execute('Delete selection', (draftDocument) => {
-        const selectedIdSet = new Set(selectedIds);
+      const selectedEntityIds = selectedIds.filter((id) => sitePadIdFromSelectionKey(id) === null);
+      if (selectedEntityIds.length > 0 || padIds.length > 0) store.getState().execute('Delete selection', (draftDocument) => {
+        const selectedIdSet = new Set(selectedEntityIds);
+        const selectedPadIdSet = new Set(padIds);
         const wallIds = new Set(draftDocument.walls.filter((wall) => selectedIdSet.has(wall.id)).map((wall) => wall.id));
         const endpointCandidates = draftDocument.walls.filter((wall) => wallIds.has(wall.id)).flatMap((wall) => [wall.startVertexId, wall.endVertexId]);
         draftDocument.walls = draftDocument.walls.filter((wall) => !wallIds.has(wall.id));
@@ -1116,26 +1286,51 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.beams = draftDocument.beams.filter((beam) => !selectedIdSet.has(beam.id));
         draftDocument.wiringPolylines = draftDocument.wiringPolylines.filter((polyline) => !selectedIdSet.has(polyline.id));
         draftDocument.slabs = draftDocument.slabs.filter((slab) => !selectedIdSet.has(slab.id));
+        const zoneIds = new Set(draftDocument.zones.filter((zone) => selectedIdSet.has(zone.id)).map((zone) => zone.id));
+        draftDocument.zones = draftDocument.zones.filter((zone) => !zoneIds.has(zone.id));
+        for (const room of draftDocument.rooms) if (room.zoneId && zoneIds.has(room.zoneId)) room.zoneId = null;
         draftDocument.stairs = draftDocument.stairs.filter((stair) => !selectedIdSet.has(stair.id));
         draftDocument.railings = draftDocument.railings.filter((railing) => !selectedIdSet.has(railing.id));
         draftDocument.roofs = draftDocument.roofs.filter((roof) => !selectedIdSet.has(roof.id));
         draftDocument.leaders = draftDocument.leaders.filter((entry) => !selectedIdSet.has(entry.id));
         draftDocument.markers = draftDocument.markers.filter((entry) => !selectedIdSet.has(entry.id));
         draftDocument.revisionClouds = draftDocument.revisionClouds.filter((entry) => !selectedIdSet.has(entry.id));
+        draftDocument.settings.site.flatPads = draftDocument.settings.site.flatPads.filter((pad) => !selectedPadIdSet.has(pad.id));
         const usedVertices = new Set(draftDocument.walls.flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
         const endpointCandidateSet = new Set(endpointCandidates);
         draftDocument.vertices = draftDocument.vertices.filter((vertex) => !endpointCandidateSet.has(vertex.id) || usedVertices.has(vertex.id));
       });
       select([]);
       } catch (error) { reportError(error); }
-  }, [select, selectedIds, store, reportError]);
+  }, [regionEntityIsEditable, select, selectedIds, store, reportError]);
 
   const nudgeSelection = useCallback((delta: Vec2) => {
     if (!selectedIds.length) return;
-    if (!areEntitiesEditable(store.getState().document, selectedIds)) { setMessage('Unlock every selected entity layer before editing the selection.'); return; }
+    const currentDocument = store.getState().document;
+    if (!selectedIds.every((id) => regionEntityIsEditable(currentDocument, id))) { setMessage('Unlock every selected entity layer before editing the selection.'); return; }
+    const padIds = selectedIds.map(sitePadIdFromSelectionKey).filter((id): id is string => id !== null);
+    if (padIds.some((id) => currentDocument.settings.site.flatPads.filter((pad) => pad.id === id).length !== 1)) { setMessage('A selected site pad ID is missing or ambiguous.'); return; }
+    if (padIds.some((id) => !validateSimpleNonzeroRing(currentDocument.settings.site.flatPads.find((pad) => pad.id === id)!.vertices).valid)) { setMessage('A selected site pad has invalid legacy geometry and cannot be moved.'); return; }
+    if (selectedIds.length === 1) {
+      const id = selectedIds[0];
+      const translate = (point: Vec2) => ({ x: point.x + delta.x, y: point.y + delta.y });
+      const slab = currentDocument.slabs.find((entry) => entry.id === id);
+      const zone = currentDocument.zones.find((entry) => entry.id === id);
+      const pad = padIds[0] ? currentDocument.settings.site.flatPads.find((entry) => entry.id === padIds[0]) : null;
+      if (slab || zone || pad) {
+        try {
+          if (slab) store.getState().updateSlab(id, { vertices: slab.vertices.map(translate), openings: slab.openings.map((ring) => ring.map(translate)) });
+          else if (zone?.geometry) store.getState().updateZone(id, { geometry: { ...zone.geometry, vertices: zone.geometry.vertices.map(translate) } });
+          else if (pad) store.getState().updateSitePad(pad.id, { vertices: pad.vertices.map(translate) });
+        } catch (error) { reportError(error); }
+        return;
+      }
+    }
     try {
-      store.getState().execute('Nudge selection', (draftDocument) => {
-        const selectedIdSet = new Set(selectedIds);
+      const selectedEntityIds = selectedIds.filter((id) => sitePadIdFromSelectionKey(id) === null);
+      if (selectedEntityIds.length > 0 || padIds.length > 0) store.getState().execute('Nudge selection', (draftDocument) => {
+        const selectedIdSet = new Set(selectedEntityIds);
+        const selectedPadIdSet = new Set(padIds);
         const verticesById = new Map(draftDocument.vertices.map((vertex) => [vertex.id, vertex]));
         const wallsById = new Map(draftDocument.walls.map((wall) => [wall.id, wall]));
         draftDocument.items.filter((item) => selectedIdSet.has(item.id)).forEach((item) => { item.transform.x += delta.x; item.transform.y += delta.y; });
@@ -1144,7 +1339,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.columns.filter((col) => selectedIdSet.has(col.id)).forEach((col) => { col.x += delta.x; col.y += delta.y; });
         draftDocument.beams.filter((beam) => selectedIdSet.has(beam.id)).forEach((beam) => { beam.startX += delta.x; beam.startY += delta.y; beam.endX += delta.x; beam.endY += delta.y; });
         draftDocument.wiringPolylines.filter((polyline) => selectedIdSet.has(polyline.id)).forEach((polyline) => { polyline.points.forEach((p) => { p.x += delta.x; p.y += delta.y; }); });
-        draftDocument.slabs.filter((slab) => selectedIdSet.has(slab.id)).forEach((slab) => { slab.vertices.forEach((p) => { p.x += delta.x; p.y += delta.y; }); });
+        draftDocument.slabs.filter((slab) => selectedIdSet.has(slab.id)).forEach((slab) => { slab.vertices.forEach((p) => { p.x += delta.x; p.y += delta.y; }); slab.openings.forEach((ring) => ring.forEach((p) => { p.x += delta.x; p.y += delta.y; })); });
+        draftDocument.zones.filter((zone) => selectedIdSet.has(zone.id) && zone.geometry).forEach((zone) => { zone.geometry!.vertices.forEach((p) => { p.x += delta.x; p.y += delta.y; }); });
         draftDocument.stairs.filter((stair) => selectedIdSet.has(stair.id)).forEach((stair) => { stair.startX += delta.x; stair.startY += delta.y; stair.endX += delta.x; stair.endY += delta.y; });
         draftDocument.railings.filter((railing) => selectedIdSet.has(railing.id)).forEach((railing) => { railing.vertices.forEach((p) => { p.x += delta.x; p.y += delta.y; }); });
         draftDocument.roofs.filter((roof) => selectedIdSet.has(roof.id)).forEach((roof) => { roof.vertices.forEach((p) => { p.x += delta.x; p.y += delta.y; }); });
@@ -1159,6 +1355,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.revisionClouds.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => {
           for (const v of entry.vertices) { v.x += delta.x; v.y += delta.y; }
         });
+        draftDocument.settings.site.flatPads.filter((pad) => selectedPadIdSet.has(pad.id)).forEach((pad) => { pad.vertices.forEach((point) => { point.x += delta.x; point.y += delta.y; }); });
         const vertexIds = new Set(draftDocument.walls.filter((wall) => selectedIdSet.has(wall.id)).flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
         draftDocument.vertices.filter((vertex) => vertexIds.has(vertex.id)).forEach((vertex) => { vertex.x += delta.x; vertex.y += delta.y; });
         draftDocument.openings.filter((opening) => selectedIdSet.has(opening.id)).forEach((opening) => {
@@ -1172,16 +1369,44 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         });
       });
     } catch (error) { reportError(error); }
-  }, [selectedIds, store, reportError]);
+  }, [regionEntityIsEditable, selectedIds, store, reportError]);
 
   const duplicateSelection = useCallback(() => {
     if (!selectedIds.length) return;
-    if (!areEntitiesEditable(store.getState().document, selectedIds)) { setMessage('Unlock every selected entity layer before editing the selection.'); return; }
+    const currentDocument = store.getState().document;
+    if (!selectedIds.every((id) => regionEntityIsEditable(currentDocument, id))) { setMessage('Unlock every selected entity layer before editing the selection.'); return; }
+    const padIds = selectedIds.map(sitePadIdFromSelectionKey).filter((id): id is string => id !== null);
+    if (padIds.some((id) => currentDocument.settings.site.flatPads.filter((pad) => pad.id === id).length !== 1)) { setMessage('A selected site pad ID is missing or ambiguous.'); return; }
+    if (currentDocument.settings.site.flatPads.length + padIds.length > 50) { setMessage('Project collection exceeds the 50 site pads limit.'); return; }
+    if (padIds.some((id) => !validateSimpleNonzeroRing(currentDocument.settings.site.flatPads.find((pad) => pad.id === id)!.vertices).valid)) { setMessage('A selected site pad has invalid legacy geometry and cannot be duplicated.'); return; }
+    if (selectedIds.length === 1) {
+      const id = selectedIds[0];
+      const shiftPoint = (point: Vec2) => ({ x: point.x + 0.25, y: point.y + 0.25 });
+      const copyId = createId();
+      const slab = currentDocument.slabs.find((entry) => entry.id === id);
+      const zone = currentDocument.zones.find((entry) => entry.id === id);
+      const pad = padIds[0] ? currentDocument.settings.site.flatPads.find((entry) => entry.id === padIds[0]) : null;
+      if (slab || zone || pad) {
+        try {
+          if (slab) store.getState().addSlab({ ...slab, id: copyId, vertices: slab.vertices.map(shiftPoint), openings: slab.openings.map((ring) => ring.map(shiftPoint)) });
+          else if (zone) store.getState().addZone({ ...zone, id: copyId, geometry: zone.geometry ? { ...zone.geometry, vertices: zone.geometry.vertices.map(shiftPoint) } : null });
+          else if (pad) store.getState().addSitePad({ ...pad, id: copyId, vertices: pad.vertices.map(shiftPoint) });
+          select([pad ? sitePadSelectionKey(copyId) : copyId]);
+        } catch (error) { reportError(error); }
+        return;
+      }
+    }
     try {
       const newIds: string[] = [];
-      store.getState().execute('Duplicate selection', (draftDocument) => {
+      const selectedEntityIds = selectedIds.filter((id) => sitePadIdFromSelectionKey(id) === null);
+      const padCopies = padIds.map((padId) => {
+        const pad = currentDocument.settings.site.flatPads.find((entry) => entry.id === padId)!;
+        const id = createId();
+        return { ...pad, id, vertices: pad.vertices.map((point) => ({ x: point.x + 0.25, y: point.y + 0.25 })) };
+      });
+      if (selectedEntityIds.length > 0 || padCopies.length > 0) store.getState().execute('Duplicate selection', (draftDocument) => {
         const shift = 0.25;
-        const selectedIdSet = new Set(selectedIds);
+        const selectedIdSet = new Set(selectedEntityIds);
         const verticesById = new Map(draftDocument.vertices.map((vertex) => [vertex.id, vertex]));
         const wallsById = new Map(draftDocument.walls.map((wall) => [wall.id, wall]));
         const openingsByWallId = new Map<string, typeof draftDocument.openings>();
@@ -1200,28 +1425,29 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           draftDocument.vertices.push(newStart, newEnd); draftDocument.walls.push(newWall); newIds.push(newWall.id);
           for (const opening of openingsByWallId.get(wall.id) ?? []) draftDocument.openings.push({ ...opening, id: createId(), wallId: newWall.id });
         }
-        draftDocument.items.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), transform: { ...entry.transform, x: entry.transform.x + shift, y: entry.transform.y + shift } }; draftDocument.items.push(copy); newIds.push(copy.id); });
-        draftDocument.labels.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), position: { x: entry.position.x + shift, y: entry.position.y + shift } }; draftDocument.labels.push(copy); newIds.push(copy.id); });
-        draftDocument.dimensions.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), start: { x: entry.start.x + shift, y: entry.start.y + shift }, end: { x: entry.end.x + shift, y: entry.end.y + shift } }; draftDocument.dimensions.push(copy); newIds.push(copy.id); });
-        draftDocument.backgrounds.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), transform: { ...entry.transform, x: entry.transform.x + shift, y: entry.transform.y + shift } }; draftDocument.backgrounds.push(copy); newIds.push(copy.id); });
-        draftDocument.columns.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), x: entry.x + shift, y: entry.y + shift }; draftDocument.columns.push(copy); newIds.push(copy.id); });
-        draftDocument.beams.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), startX: entry.startX + shift, startY: entry.startY + shift, endX: entry.endX + shift, endY: entry.endY + shift }; draftDocument.beams.push(copy); newIds.push(copy.id); });
-        draftDocument.wiringPolylines.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), points: entry.points.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.wiringPolylines.push(copy); newIds.push(copy.id); });
-        draftDocument.slabs.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), vertices: entry.vertices.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.slabs.push(copy); newIds.push(copy.id); });
-        draftDocument.stairs.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), startX: entry.startX + shift, startY: entry.startY + shift, endX: entry.endX + shift, endY: entry.endY + shift }; draftDocument.stairs.push(copy); newIds.push(copy.id); });
-        draftDocument.railings.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), vertices: entry.vertices.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.railings.push(copy); newIds.push(copy.id); });
-        draftDocument.roofs.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), vertices: entry.vertices.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.roofs.push(copy); newIds.push(copy.id); });
-        draftDocument.leaders.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => {
+        draftDocument.items.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), transform: { ...entry.transform, x: entry.transform.x + shift, y: entry.transform.y + shift } }; draftDocument.items.push(copy); newIds.push(copy.id); });
+        draftDocument.labels.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), position: { x: entry.position.x + shift, y: entry.position.y + shift } }; draftDocument.labels.push(copy); newIds.push(copy.id); });
+        draftDocument.dimensions.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), start: { x: entry.start.x + shift, y: entry.start.y + shift }, end: { x: entry.end.x + shift, y: entry.end.y + shift } }; draftDocument.dimensions.push(copy); newIds.push(copy.id); });
+        draftDocument.backgrounds.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), transform: { ...entry.transform, x: entry.transform.x + shift, y: entry.transform.y + shift } }; draftDocument.backgrounds.push(copy); newIds.push(copy.id); });
+        draftDocument.columns.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), x: entry.x + shift, y: entry.y + shift }; draftDocument.columns.push(copy); newIds.push(copy.id); });
+        draftDocument.beams.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), startX: entry.startX + shift, startY: entry.startY + shift, endX: entry.endX + shift, endY: entry.endY + shift }; draftDocument.beams.push(copy); newIds.push(copy.id); });
+        draftDocument.wiringPolylines.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), points: entry.points.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.wiringPolylines.push(copy); newIds.push(copy.id); });
+        draftDocument.slabs.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), vertices: entry.vertices.map((p) => ({ x: p.x + shift, y: p.y + shift })), openings: entry.openings.map((ring) => ring.map((p) => ({ x: p.x + shift, y: p.y + shift }))) }; draftDocument.slabs.push(copy); newIds.push(copy.id); });
+        draftDocument.zones.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), geometry: entry.geometry ? { ...entry.geometry, vertices: entry.geometry.vertices.map((p) => ({ x: p.x + shift, y: p.y + shift })) } : null }; draftDocument.zones.push(copy); newIds.push(copy.id); });
+        draftDocument.stairs.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), startX: entry.startX + shift, startY: entry.startY + shift, endX: entry.endX + shift, endY: entry.endY + shift }; draftDocument.stairs.push(copy); newIds.push(copy.id); });
+        draftDocument.railings.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), vertices: entry.vertices.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.railings.push(copy); newIds.push(copy.id); });
+        draftDocument.roofs.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => { const copy = { ...entry, id: createId(), vertices: entry.vertices.map((p) => ({ x: p.x + shift, y: p.y + shift })) }; draftDocument.roofs.push(copy); newIds.push(copy.id); });
+        draftDocument.leaders.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => {
           const copy = { ...entry, id: createId(), points: entry.points.map((p) => ({ x: p.x + shift, y: p.y + shift })), textPosition: entry.textPosition ? { x: entry.textPosition.x + shift, y: entry.textPosition.y + shift } : null };
           draftDocument.leaders.push(copy);
           newIds.push(copy.id);
         });
-        draftDocument.markers.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => {
+        draftDocument.markers.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => {
           const copy = { ...entry, id: createId(), position: { x: entry.position.x + shift, y: entry.position.y + shift } };
           draftDocument.markers.push(copy);
           newIds.push(copy.id);
         });
-        draftDocument.revisionClouds.filter((entry) => selectedIds.includes(entry.id)).forEach((entry) => {
+        draftDocument.revisionClouds.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => {
           const copy = { ...entry, id: createId(), vertices: entry.vertices.map((v) => ({ x: v.x + shift, y: v.y + shift })) };
           draftDocument.revisionClouds.push(copy);
           newIds.push(copy.id);
@@ -1240,10 +1466,11 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           if (offset === undefined) throw new Error('There is no free space on the wall for a duplicate opening.');
           const copy = { ...opening, id: createId(), offset }; draftDocument.openings.push(copy); others.push(copy); newIds.push(copy.id);
         }
+        for (const copy of padCopies) { draftDocument.settings.site.flatPads.push(copy); newIds.push(sitePadSelectionKey(copy.id)); }
       });
       select(newIds);
     } catch (error) { reportError(error); }
-  }, [select, selectedIds, store, reportError]);
+  }, [regionEntityIsEditable, select, selectedIds, store, reportError]);
 
   const toggleDrawingAngle = useCallback(() => {
     const anchor = tool === 'wall' ? draft?.start : tool === 'rectangle-room' ? rectangleRoomDraft?.first : null;
@@ -1269,7 +1496,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         || (tool === 'item' && furniturePlacement?.stage === 'placement' && furniturePlacement.preview !== null)
         || (tool === 'column' && structuralParameters?.kind === 'column' && structuralParameters.shape === 'rectangular' && structuralPlacement?.stage === 'placement' && structuralPlacement.preview !== null)
         || ((tool === 'beam' || tool === 'railing') && structuralPlacement?.stage === 'placement' && structuralPlacement.accepted.length === 1 && structuralPlacement.preview !== null)
-        || (tool === 'revision-cloud' && revisionCloudPlacement?.stage === 'placement' && revisionCloudPlacement.accepted.length > 0 && revisionCloudPlacement.preview !== null);
+        || (tool === 'revision-cloud' && revisionCloudPlacement?.stage === 'placement' && revisionCloudPlacement.accepted.length > 0 && revisionCloudPlacement.preview !== null)
+        || (REGION_TOOLS.has(tool) && regionPlacement?.session?.stage === 'placement' && regionPlacement.session.accepted.length > 0 && regionPlacement.session.preview !== null);
       if (!ownsDraft || event.target === drawingInputRef.current) return;
       const target = event.target as HTMLElement | null;
       if (target?.matches('input, textarea, select, button, a[href], [contenteditable="true"]') || target?.closest('[role="dialog"], [role="menu"], .guided-tour') || globalThis.document.querySelector('[role="dialog"], [role="menu"], .guided-tour')) return;
@@ -1295,7 +1523,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     };
     window.addEventListener('keydown', keydown, true);
     return () => window.removeEventListener('keydown', keydown, true);
-  }, [draft, drawingText, furniturePlacement, rectangleRoomDraft, revisionCloudPlacement, structuralParameters, structuralPlacement, toggleDrawingAngle, tool, updateFurniturePlacement, updateStructuralPlacement]);
+  }, [draft, drawingText, furniturePlacement, rectangleRoomDraft, regionPlacement, revisionCloudPlacement, structuralParameters, structuralPlacement, toggleDrawingAngle, tool, updateFurniturePlacement, updateStructuralPlacement]);
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -1307,39 +1535,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         const state = useWorkspaceStore.getState();
         if (state.selectedIds.length > 0) {
           event.preventDefault();
-          const doc = store.getState().document;
-          if (areEntitiesEditable(doc, state.selectedIds)) {
-            store.getState().execute('Delete selection', (draftDocument) => {
-              const selectedIdSet = new Set(state.selectedIds);
-              const wallIds = new Set(draftDocument.walls.filter((wall) => selectedIdSet.has(wall.id)).map((wall) => wall.id));
-              const endpointCandidates = draftDocument.walls.filter((wall) => wallIds.has(wall.id)).flatMap((wall) => [wall.startVertexId, wall.endVertexId]);
-              draftDocument.walls = draftDocument.walls.filter((wall) => !wallIds.has(wall.id));
-              draftDocument.openings = draftDocument.openings.filter((opening) => !selectedIdSet.has(opening.id) && !wallIds.has(opening.wallId));
-              draftDocument.items = draftDocument.items.filter((item) => !selectedIdSet.has(item.id));
-              draftDocument.labels = draftDocument.labels.filter((label) => !selectedIdSet.has(label.id));
-              draftDocument.dimensions = draftDocument.dimensions.filter((dimension) => !selectedIdSet.has(dimension.id));
-              draftDocument.backgrounds = draftDocument.backgrounds.filter((background) => !selectedIdSet.has(background.id));
-              draftDocument.guideLines = draftDocument.guideLines.filter((gl) => !selectedIdSet.has(gl.id));
-              draftDocument.guidePoints = draftDocument.guidePoints.filter((gp) => !selectedIdSet.has(gp.id));
-              draftDocument.columns = draftDocument.columns.filter((col) => !selectedIdSet.has(col.id));
-              draftDocument.beams = draftDocument.beams.filter((beam) => !selectedIdSet.has(beam.id));
-              draftDocument.wiringPolylines = draftDocument.wiringPolylines.filter((polyline) => !selectedIdSet.has(polyline.id));
-              draftDocument.slabs = draftDocument.slabs.filter((slab) => !selectedIdSet.has(slab.id));
-              draftDocument.stairs = draftDocument.stairs.filter((stair) => !selectedIdSet.has(stair.id));
-              draftDocument.railings = draftDocument.railings.filter((railing) => !selectedIdSet.has(railing.id));
-              draftDocument.roofs = draftDocument.roofs.filter((roof) => !selectedIdSet.has(roof.id));
-              draftDocument.leaders = draftDocument.leaders.filter((entry) => !selectedIdSet.has(entry.id));
-              draftDocument.markers = draftDocument.markers.filter((entry) => !selectedIdSet.has(entry.id));
-              draftDocument.revisionClouds = draftDocument.revisionClouds.filter((entry) => !selectedIdSet.has(entry.id));
-              const usedVertices = new Set(draftDocument.walls.flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
-              const endpointCandidateSet = new Set(endpointCandidates);
-              draftDocument.vertices = draftDocument.vertices.filter((vertex) => !endpointCandidateSet.has(vertex.id) || usedVertices.has(vertex.id));
-            });
-            state.select([]);
-            setMessage('Selection deleted.');
-          } else {
-            setMessage('Unlock every selected entity layer before deleting.');
-          }
+          deleteSelection();
         }
       }
     };
@@ -1347,7 +1543,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     const blur = () => setSpaceDown(false);
     window.addEventListener('keydown', keydown); window.addEventListener('keyup', keyup); window.addEventListener('blur', blur);
     return () => { window.removeEventListener('keydown', keydown); window.removeEventListener('keyup', keyup); window.removeEventListener('blur', blur); };
-  }, [store, setMessage]);
+  }, [deleteSelection]);
 
   const vertexPointerDown = (vertexId: string, wallId: string, event: ReactPointerEvent<SVGElement>) => {
     if (tool !== 'select') return;
@@ -1388,7 +1584,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     setContextMenu(null);
     if (actionId === 'delete') {
       if (!selectedIds.length) return;
-      if (!areEntitiesEditable(store.getState().document, selectedIds)) { setMessage('Unlock every selected entity layer before editing the selection.'); return; }
+      const currentDocument = store.getState().document;
+      if (!selectedIds.every((id) => regionEntityIsEditable(currentDocument, id))) { setMessage('Unlock every selected entity layer before editing the selection.'); return; }
       deleteSelection();
     } else if (actionId === 'duplicate') {
       try { duplicateSelection(); } catch (error) { reportError(error); }
@@ -1403,7 +1600,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     } else if (actionId === 'properties') {
       setMessage('Edit properties in the inspector panel.');
     }
-  }, [selectedIds, store, deleteSelection, duplicateSelection, setMessage, reportError]);
+  }, [selectedIds, store, deleteSelection, duplicateSelection, setMessage, reportError, regionEntityIsEditable]);
 
   const svgPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (rectangleRoomDraft && event.pointerId !== rectangleRoomDraft.pointerId) return;
@@ -1422,7 +1619,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     }
     if (tool === 'select') { select([]); return; }
     if (tool === 'split') { return; }
-    if (tool !== 'measure' && activeLayer.locked) { reportLockedLayer(); return; }
+    if (tool !== 'measure' && tool !== 'site-pad' && activeLayer.locked) { reportLockedLayer(); return; }
     // Pro drafting tools
     if (tool === 'guide-line') {
       const result = snapped(point);
@@ -1457,7 +1654,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         : tool === 'item' ? furniturePlacement?.accepted[0]?.point
           : STRUCTURAL_TOOLS.has(tool) ? structuralPlacement?.accepted.at(-1)?.point
             : tool === 'revision-cloud' ? revisionCloudPlacement?.accepted.at(-1)?.point
-              : undefined;
+              : REGION_TOOLS.has(tool) ? regionPlacement?.session?.accepted.at(-1)?.point
+                : undefined;
     const result = snapped(point, placementAnchor);
     if (tool === 'item') {
       if (!furnitureChoice || !furniturePlacementRef.current) { setFurnitureOpen(true); return; }
@@ -1525,6 +1723,27 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       }
       return;
     }
+    if (REGION_TOOLS.has(tool)) {
+      const current = regionPlacementRef.current;
+      if (!current?.session || current.session.stage !== 'placement') return;
+      const numericInputActive = drawingText !== null || Boolean(cadText.trim());
+      if (current.session.accepted.length > 0 && numericInputActive && (!regionResolution || regionResolution.error)) {
+        const error = regionResolution?.error ?? 'Move the pointer to set the region edge direction.';
+        setDrawingGestureError(error);
+        setMessage(error);
+        return;
+      }
+      const acceptedSnap = current.session.accepted.length > 0 && numericInputActive ? regionResolution!.snap : result;
+      const source: PlacementCandidate['source'] = numericInputActive ? 'numeric' : 'pointer';
+      const first = current.session.accepted[0];
+      const closeTolerance = Math.max(document.settings.snap.tolerance, 10 / camera.zoom);
+      if (first && current.session.accepted.length >= current.session.minPoints && distance(first.point, acceptedSnap.point) <= closeTolerance) {
+        finishRegionPlacement();
+        return;
+      }
+      acceptRegionPoint(acceptedSnap, source);
+      return;
+    }
     if (tool === 'rectangle-room') {
       if (rectangleRoomDraft) return;
       resetDrawingInput();
@@ -1580,7 +1799,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     const snapAnchor = (tool === 'wall' ? draft?.start : undefined)
       ?? (tool === 'item' ? furniturePlacement?.accepted[0]?.point : undefined)
       ?? (STRUCTURAL_TOOLS.has(tool) ? structuralPlacement?.accepted.at(-1)?.point : undefined)
-      ?? (tool === 'revision-cloud' ? revisionCloudPlacement?.accepted.at(-1)?.point : undefined);
+      ?? (tool === 'revision-cloud' ? revisionCloudPlacement?.accepted.at(-1)?.point : undefined)
+      ?? (REGION_TOOLS.has(tool) ? regionPlacement?.session?.accepted.at(-1)?.point : undefined);
     const result = snapped(point, snapAnchor);
     if (tool === 'item' && furnitureChoice && furniturePlacement?.stage === 'placement') {
       if (furnitureDrag && event.pointerId !== furnitureDrag.pointerId) return;
@@ -1598,6 +1818,10 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     }
     if (tool === 'revision-cloud' && revisionCloudPlacement?.stage === 'placement') {
       updateRevisionCloudPlacement({ type: 'move', candidate: placementCandidate(result) });
+      return;
+    }
+    if (REGION_TOOLS.has(tool) && regionPlacement?.session?.stage === 'placement') {
+      updateRegionPlacement({ type: 'move', candidate: placementCandidate(result) });
       return;
     }
     if (rectangleRoomDraft) {
@@ -1675,6 +1899,10 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       cancelDrawing();
       return;
     }
+    if (regionPlacementRef.current) {
+      cancelDrawing();
+      return;
+    }
     if (rectangleRoomDraft) {
       if (event.pointerId !== rectangleRoomDraft.pointerId) return;
       clearRectangleRoomDraft();
@@ -1737,7 +1965,12 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const selectedLeader = selectedIds.length === 1 ? document.leaders.find((l) => l.id === selectedIds[0]) ?? null : null;
   const selectedMarker = selectedIds.length === 1 ? document.markers.find((m) => m.id === selectedIds[0]) ?? null : null;
   const selectedRevisionCloud = selectedIds.length === 1 ? document.revisionClouds.find((r) => r.id === selectedIds[0]) ?? null : null;
-  const selectedEditable = selected !== null && isEntityEditable(document, selected);
+  const selectedSlab = selectedIds.length === 1 ? document.slabs.find((entry) => entry.id === selectedIds[0]) ?? null : null;
+  const selectedZone = selectedIds.length === 1 ? document.zones.find((entry) => entry.id === selectedIds[0]) ?? null : null;
+  const selectedRoof = selectedIds.length === 1 ? document.roofs.find((entry) => entry.id === selectedIds[0]) ?? null : null;
+  const selectedSitePadId = selectedIds.length === 1 ? sitePadIdFromSelectionKey(selectedIds[0]) : null;
+  const selectedSitePad = selectedSitePadId ? document.settings.site.flatPads.find((entry) => entry.id === selectedSitePadId) ?? null : null;
+  const selectedEditable = selected !== null && regionEntityIsEditable(document, selected);
   const dragDelta = drag ? { x: drag.current.x - drag.start.x, y: drag.current.y - drag.start.y } : { x: 0, y: 0 };
   const gridMinor = document.settings.grid.spacing / document.settings.grid.subdivisions;
   const viewBox = cameraViewBox(camera, viewport);
@@ -1774,6 +2007,18 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const updateRailingSafely = (id: string, changes: Partial<Omit<Railing, 'id'>>) => {
     try { store.getState().updateRailing(id, changes); return true; } catch (error) { reportError(error); return false; }
   };
+  const updateSlabSafely = (id: string, changes: Partial<Omit<Slab, 'id'>>) => {
+    try { store.getState().updateSlab(id, changes); return true; } catch (error) { reportError(error); return false; }
+  };
+  const updateZoneSafely = (id: string, changes: Partial<Omit<Zone, 'id'>>) => {
+    try { store.getState().updateZone(id, changes); return true; } catch (error) { reportError(error); return false; }
+  };
+  const updateRoofSafely = (id: string, changes: Partial<Omit<Roof, 'id'>>) => {
+    try { store.getState().updateRoof(id, changes); return true; } catch (error) { reportError(error); return false; }
+  };
+  const updateSitePadSafely = (id: string, changes: Partial<Omit<SitePad, 'id'>>) => {
+    try { store.getState().updateSitePad(id, changes); return true; } catch (error) { reportError(error); return false; }
+  };
 
   const addLayer = () => {
     const id = createId();
@@ -1791,7 +2036,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     try { store.getState().deleteLayer(activeLayer.id); setActiveLayer(next.id); } catch (error) { reportError(error); }
   };
 
-  const selectionDisabledReason = selectedIds.length === 0 ? 'Select an entity first.' : !areEntitiesEditable(document, selectedIds) ? 'Unlock every selected entity layer before editing the selection.' : null;
+  const selectionDisabledReason = selectedIds.length === 0 ? 'Select an entity first.' : !selectedIds.every((id) => regionEntityIsEditable(document, id)) ? 'Unlock every selected entity layer before editing the selection.' : null;
   const multiSelectionReason = selectedIds.length < 2 ? 'Select at least two entities.' : !areEntitiesEditable(document, selectedIds) ? 'Unlock every selected entity layer.' : null;
   const lockedLayerReason = activeLayer.locked ? 'Unlock the active layer before using this command.' : null;
   const cancelDrawing = () => {
@@ -1800,6 +2045,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     if (furniturePlacementRef.current) updateFurniturePlacement({ type: 'cancel' });
     if (revisionCloudPlacementRef.current) updateRevisionCloudPlacement({ type: 'cancel' });
     if (structuralPlacementRef.current) updateStructuralPlacement({ type: 'cancel' });
+    clearRegionPlacement();
     furniturePlacementRef.current = null;
     revisionCloudPlacementRef.current = null;
     structuralPlacementRef.current = null;
@@ -1884,6 +2130,11 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       }
       return true;
     }
+    if (REGION_TOOLS.has(tool) && regionResolution) {
+      if (regionResolution.error) { setMessage(regionResolution.error); return true; }
+      acceptRegionPoint(regionResolution.snap, 'numeric');
+      return true;
+    }
     if ((tool === 'beam' || tool === 'railing') && structuralLineResolution) {
       if (structuralLineResolution.error) { setMessage(structuralLineResolution.error); return true; }
       acceptStructuralLine(structuralLineResolution.snap, 'numeric');
@@ -1894,6 +2145,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const finishDrawing = () => {
     if (acceptDrawingInput()) return;
     if (tool === 'revision-cloud') { finishRevisionCloud(); return; }
+    if (REGION_TOOLS.has(tool)) { finishRegionPlacement(); return; }
     if (tool === 'item') { commitFurniturePlacement(); return; }
     if (tool === 'column') { commitStructuralColumn(); return; }
     if (tool === 'beam' || tool === 'railing') { finishStructuralLine(); return; }
@@ -2253,6 +2505,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     setStructuralParameters(null);
     setStructuralDrag(null);
     setStructuralDialog(null);
+    clearRegionPlacement();
     setTool(nextTool);
     if (nextTool === 'item') {
       setFurnitureChoice(null);
@@ -2283,6 +2536,30 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     else if (nextTool === 'railing') setMessage('Choose railing properties before drawing it.');
     else if (nextTool === 'revision-cloud') setMessage('Click snapped points to draw a revision cloud. Enter or click the first point closes it after three points.');
   };
+  const activateRegionTool = (nextTool: RegionTool, targetSlabId: string | null = null) => {
+    activateTool(nextTool);
+    const owner = { tool: nextTool, layerId: activeLayerId };
+    const state: RegionPlacementState = {
+      tool: nextTool,
+      owner,
+      parameters: null,
+      targetSlabId,
+      session: nextTool === 'slab-opening' ? createPlacementSession({ mode: 'polygon', owner, minPoints: 3, maxPoints: 200 }) : null,
+    };
+    regionPlacementRef.current = state;
+    setRegionPlacement(state);
+    setMessage(nextTool === 'slab-opening'
+      ? 'Draw a shaft opening inside the selected slab. Enter or click the first point closes it after three points.'
+      : `Set ${nextTool === 'site-pad' ? 'site pad' : nextTool} parameters before drawing its boundary.`);
+  };
+  const selectedSlabForOpening = selectedIds.length === 1 ? document.slabs.find((slab) => slab.id === selectedIds[0]) ?? null : null;
+  const slabOpeningDisabledReason = !effectiveProMode
+    ? 'Pro mode only'
+    : activeLayer.locked
+      ? lockedLayerReason
+      : !selectedSlabForOpening || selectedSlabForOpening.layerId !== activeLayerId || !isEntityEditable(document, selectedSlabForOpening.id)
+        ? 'Select exactly one editable slab on the active layer.'
+        : null;
   useCommandRegistrations([
     ['edit.undo', { handler: () => store.getState().undo(), disabledReason: undoCount ? null : 'There is nothing to undo.' }],
     ['edit.redo', { handler: () => store.getState().redo(), disabledReason: redoCount ? null : 'There is nothing to redo.' }],
@@ -2297,8 +2574,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     ['selection.nudgeLarge.up', { handler: () => nudgeSelection({ x: 0, y: -.1 }), disabledReason: selectionDisabledReason }],
     ['selection.nudgeLarge.down', { handler: () => nudgeSelection({ x: 0, y: .1 }), disabledReason: selectionDisabledReason }],
     ['drawing.cancel', { handler: cancelDrawing }],
-    ['drawing.finish', { handler: finishDrawing, disabledReason: tool === 'wall' || tool === 'item' || tool === 'column' || ((tool === 'beam' || tool === 'railing') && (structuralPlacement?.accepted.length ?? 0) > 0) || (tool === 'revision-cloud' && (revisionCloudPlacement?.accepted.length ?? 0) >= 3) || (tool === 'rectangle-room' && rectangleRoomDraft !== null && (drawingText !== null || cadInputResult.kind !== 'empty')) ? null : 'There is no active placement or numeric drawing input to finish.' }],
-    ...TOOL_BUTTONS.filter((entry) => !['tool.revisionCloud', 'tool.column', 'tool.beam', 'tool.railing'].includes(entry.commandId)).map((entry) => [entry.commandId, { handler: () => activateTool(entry.tool), active: tool === entry.tool, disabledReason: activeLayer.locked && LAYER_EDITING_TOOLS.has(entry.tool) ? lockedLayerReason : null }] as const),
+    ['drawing.finish', { handler: finishDrawing, disabledReason: tool === 'wall' || tool === 'item' || tool === 'column' || ((tool === 'beam' || tool === 'railing') && (structuralPlacement?.accepted.length ?? 0) > 0) || (tool === 'revision-cloud' && (revisionCloudPlacement?.accepted.length ?? 0) >= 3) || (REGION_TOOLS.has(tool) && (regionPlacement?.session?.accepted.length ?? 0) >= 3) || (tool === 'rectangle-room' && rectangleRoomDraft !== null && (drawingText !== null || cadInputResult.kind !== 'empty')) ? null : 'There is no active placement or numeric drawing input to finish.' }],
+    ...TOOL_BUTTONS.filter((entry) => !['tool.revisionCloud', 'tool.column', 'tool.beam', 'tool.railing', 'tool.slab', 'tool.slabOpening', 'tool.zone', 'tool.roof', 'tool.sitePad'].includes(entry.commandId)).map((entry) => [entry.commandId, { handler: () => activateTool(entry.tool), active: tool === entry.tool, disabledReason: activeLayer.locked && LAYER_EDITING_TOOLS.has(entry.tool) ? lockedLayerReason : null }] as const),
     ['project.importReference', { handler: () => setImportOpen(true), disabledReason: lockedLayerReason }],
     ['background.calibrate', { handler: () => { setTool('calibrate'); setCalibrationPoints([]); setMessage('Calibration: click two known points on the image.'); }, disabledReason: !selectedBackground ? 'Select a reference background first.' : !selectedEditable ? 'Unlock the selected background layer before calibrating.' : null }],
     ['view.fit', { handler: () => setCamera(fitCamera(boundsForDocument(document), viewport)) }],
@@ -2325,6 +2602,11 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     ['tool.column', { handler: () => activateTool('column'), active: tool === 'column', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['tool.beam', { handler: () => activateTool('beam'), active: tool === 'beam', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['tool.railing', { handler: () => activateTool('railing'), active: tool === 'railing', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
+    ['tool.slab', { handler: () => activateRegionTool('slab'), active: tool === 'slab', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
+    ['tool.slabOpening', { handler: () => selectedSlabForOpening && activateRegionTool('slab-opening', selectedSlabForOpening.id), active: tool === 'slab-opening', disabledReason: slabOpeningDisabledReason }],
+    ['tool.zone', { handler: () => activateRegionTool('zone'), active: tool === 'zone', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
+    ['tool.roof', { handler: () => activateRegionTool('roof'), active: tool === 'roof', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
+    ['tool.sitePad', { handler: () => activateRegionTool('site-pad'), active: tool === 'site-pad', disabledReason: !effectiveProMode ? 'Pro mode only' : null }],
     ['drafting.offset', { handler: () => activateTool('offset'), active: tool === 'offset', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['drafting.trim', { handler: () => activateTool('trim'), active: tool === 'trim', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['drafting.extend', { handler: () => activateTool('extend'), active: tool === 'extend', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
@@ -2363,7 +2645,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         <CommandButton commandId="project.save" />
       </div>
       {drawingText !== null && (drawingResolution || tool === 'item' || tool === 'column') && <div className="drawing-input" data-tool={tool}>
-        <label htmlFor="drawing-length-input">{tool === 'rectangle-room' ? 'Rectangle diagonal' : tool === 'item' ? 'Furniture angle' : tool === 'column' ? 'Column angle' : tool === 'revision-cloud' ? 'Edge length' : tool === 'beam' ? 'Beam length' : tool === 'railing' ? 'Railing length' : 'Wall length'}</label>
+        <label htmlFor="drawing-length-input">{tool === 'rectangle-room' ? 'Rectangle diagonal' : tool === 'item' ? 'Furniture angle' : tool === 'column' ? 'Column angle' : tool === 'revision-cloud' || REGION_TOOLS.has(tool) ? 'Edge length' : tool === 'beam' ? 'Beam length' : tool === 'railing' ? 'Railing length' : 'Wall length'}</label>
         <input
           ref={drawingInputRef}
           id="drawing-length-input"
@@ -2395,7 +2677,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
             ? structuralAngleStatus.status === 'valid' ? `Parsed angle ${structuralAngleStatus.degrees}°.` : structuralAngleStatus.status === 'empty' ? 'Enter an angle.' : 'Angle is invalid.'
           : <>{drawingLengthStatus.status === 'valid' ? `Parsed length ${formatLength(drawingLengthStatus.metres, document.settings.displayUnit)}.` : drawingLengthStatus.status === 'empty' ? 'Enter a positive length.' : 'Length is invalid.'} {lockedAngle === null ? 'Angle unlocked.' : `Angle locked at ${formatAngle(lockedAngle)}.`}</>}</span>
       </div>}
-      {effectiveProMode && (draft || rectangleRoomDraft || ((tool === 'beam' || tool === 'railing') && (structuralPlacement?.accepted.length ?? 0) > 0) || (revisionCloudPlacement?.accepted.length ?? 0) > 0) && <div className="cad-command-line" role="region" aria-label="CAD command line">
+      {effectiveProMode && (draft || rectangleRoomDraft || ((tool === 'beam' || tool === 'railing') && (structuralPlacement?.accepted.length ?? 0) > 0) || (revisionCloudPlacement?.accepted.length ?? 0) > 0 || (regionPlacement?.session?.accepted.length ?? 0) > 0) && <div className="cad-command-line" role="region" aria-label="CAD command line">
         <span className="cad-command-line__prompt" aria-hidden="true">&gt;</span>
         <input
           ref={cadInputRef}
@@ -2508,10 +2790,26 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
             </g>;
             return g;
           })()}
+          {document.settings.site.flatPads.map((pad) => {
+            const path = polygonPath([pad.vertices]);
+            const selectionKey = sitePadSelectionKey(pad.id);
+            const isSelected = selectedIds.includes(selectionKey);
+            const valid = validateSimpleNonzeroRing(pad.vertices).valid;
+            return useCanvasViewport
+              ? <path key={pad.id} data-eid={selectionKey} data-pad-id={pad.id} className="entity-hit region-hit site-pad-hit" d={path} fill="transparent" pointerEvents="all" onPointerDown={(event) => entityPointerDown(selectionKey, event)} />
+              : <path key={pad.id} data-eid={selectionKey} data-pad-id={pad.id} className={`site-pad-region ${isSelected ? 'is-selected' : ''}`} d={path} fill={valid ? (isSelected ? 'rgba(193,94,62,0.25)' : 'rgba(157,174,139,0.35)') : 'none'} stroke={isSelected ? '#c15e3e' : '#718066'} strokeWidth={1 / camera.zoom} pointerEvents="all" onPointerDown={(event) => entityPointerDown(selectionKey, event)} />;
+          })}
           {document.layers.filter((layer) => layer.visible).map((layer) => <g key={layer.id} opacity={layer.id === activeLayerId ? 1 : 0.25} pointerEvents={layer.id === activeLayerId && !layer.locked ? 'auto' : 'none'}>
             {!useCanvasViewport && document.backgrounds.filter((background) => background.layerId === layer.id).map((background) => {
               const url = urls.get(background.assetId); const selectedBackgroundNow = selectedIds.includes(background.id); const dragging = drag?.ids.includes(background.id);
               return url && <image key={background.id} data-eid={background.id} href={url} width={background.pixelWidth} height={background.pixelHeight} opacity={background.opacity} className={selectedBackgroundNow ? 'is-selected' : ''} transform={`translate(${background.transform.x + (dragging ? dragDelta.x : 0)} ${background.transform.y + (dragging ? dragDelta.y : 0)}) rotate(${background.transform.rotation * 180 / Math.PI}) scale(${background.metresPerPixel * background.transform.scaleX} ${background.metresPerPixel * background.transform.scaleY})`} onPointerDown={(event) => entityPointerDown(background.id, event)} />;
+            })}
+            {document.zones.filter((zone) => zone.geometry?.layerId === layer.id).map((zone) => {
+              const path = polygonPath([zone.geometry!.vertices]);
+              const isSelected = selectedIds.includes(zone.id);
+              return useCanvasViewport
+                ? <path key={zone.id} data-eid={zone.id} className="entity-hit region-hit zone-hit" d={path} fill="transparent" onPointerDown={(event) => entityPointerDown(zone.id, event)} />
+                : <path key={zone.id} data-eid={zone.id} className={`zone-region ${isSelected ? 'is-selected' : ''}`} d={path} fill={isSelected ? 'rgba(193,94,62,0.25)' : `${zone.color}33`} stroke={isSelected ? '#c15e3e' : zone.color} strokeWidth={1 / camera.zoom} onPointerDown={(event) => entityPointerDown(zone.id, event)} />;
             })}
             {!useCanvasViewport && document.rooms.filter((room) => room.layerId === layer.id).map((room) => {
               const geometry = roomGeometries.get(room.id);
@@ -2734,18 +3032,14 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
             {/* Slabs */}
             {!useCanvasViewport && document.slabs.filter((slab) => slab.layerId === layer.id).map((slab) => {
               const isSelected = selectedIds.includes(slab.id);
-              const pts = slab.vertices.map(p => `${p.x},${p.y}`).join(' ');
+              const path = polygonPath([slab.vertices, ...slab.openings]);
               return <g key={slab.id} data-eid={slab.id} className={isSelected ? 'is-selected' : ''} onPointerDown={(event) => entityPointerDown(slab.id, event)}>
-                <polygon points={pts} fill={isSelected ? 'rgba(193,94,62,0.3)' : 'rgba(200,200,200,0.5)'} stroke={isSelected ? '#c15e3e' : '#999'} strokeWidth={1 / camera.zoom} />
+                <path className="slab-region" d={path} fill={isSelected ? 'rgba(193,94,62,0.3)' : 'rgba(200,200,200,0.5)'} fillRule="evenodd" stroke={isSelected ? '#c15e3e' : '#999'} strokeWidth={1 / camera.zoom} />
               </g>;
             })}
             {useCanvasViewport && document.slabs.filter((slab) => slab.layerId === layer.id).map((slab) => {
               if (slab.vertices.length < 3) return null;
-              const minX = Math.min(...slab.vertices.map(p => p.x));
-              const minY = Math.min(...slab.vertices.map(p => p.y));
-              const maxX = Math.max(...slab.vertices.map(p => p.x));
-              const maxY = Math.max(...slab.vertices.map(p => p.y));
-              return <rect key={slab.id} data-eid={slab.id} className="entity-hit" x={minX} y={minY} width={maxX - minX} height={maxY - minY} onPointerDown={(event) => entityPointerDown(slab.id, event)} />;
+              return <path key={slab.id} data-eid={slab.id} className="entity-hit region-hit slab-hit" d={polygonPath([slab.vertices, ...slab.openings])} fill="transparent" fillRule="evenodd" onPointerDown={(event) => entityPointerDown(slab.id, event)} />;
             })}
             {/* Stairs */}
             {!useCanvasViewport && document.stairs.filter((stair) => stair.layerId === layer.id).map((stair) => {
@@ -2810,11 +3104,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
             })}
             {useCanvasViewport && document.roofs.filter((roof) => roof.layerId === layer.id).map((roof) => {
               if (roof.vertices.length < 3) return null;
-              const minX = Math.min(...roof.vertices.map(p => p.x));
-              const minY = Math.min(...roof.vertices.map(p => p.y));
-              const maxX = Math.max(...roof.vertices.map(p => p.x));
-              const maxY = Math.max(...roof.vertices.map(p => p.y));
-              return <rect key={roof.id} data-eid={roof.id} className="entity-hit" x={minX} y={minY} width={maxX - minX} height={maxY - minY} onPointerDown={(event) => entityPointerDown(roof.id, event)} />;
+              return <path key={roof.id} data-eid={roof.id} className="entity-hit region-hit roof-hit" d={polygonPath([roof.vertices])} fill="transparent" onPointerDown={(event) => entityPointerDown(roof.id, event)} />;
             })}
           </g>)}
           {/* Guide lines */}
@@ -2859,6 +3149,12 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
             const points = endpoint && (!acceptedPoints.length || distance(acceptedPoints.at(-1)!, endpoint) > 1e-9) ? [...acceptedPoints, endpoint] : acceptedPoints;
             return <PlacementPreview kind="polygon" points={points} vertexRadius={4 / camera.zoom} />;
           })()}
+          {REGION_TOOLS.has(tool) && regionPlacement?.session?.stage === 'placement' && (() => {
+            const acceptedPoints = regionPlacement.session.accepted.map((candidate) => candidate.point);
+            const endpoint = regionResolution && !regionResolution.error ? regionResolution.point : regionPlacement.session.preview?.point;
+            const points = endpoint && (!acceptedPoints.length || distance(acceptedPoints.at(-1)!, endpoint) > 1e-9) ? [...acceptedPoints, endpoint] : acceptedPoints;
+            return <PlacementPreview kind="polygon" points={points} vertexRadius={4 / camera.zoom} />;
+          })()}
           {rectangleRoomPreview && <g className="rectangle-room-preview" pointerEvents="none" aria-hidden="true">
             {rectangleRoomPreview.corners.map((corner, index) => { const next = rectangleRoomPreview.corners[(index + 1) % rectangleRoomPreview.corners.length]; return <line key={index} x1={corner.x} y1={corner.y} x2={next.x} y2={next.y} />; })}
             <text x={(rectangleRoomPreview.corners[0].x + rectangleRoomPreview.corners[1].x) / 2} y={rectangleRoomPreview.corners[0].y - 10 / camera.zoom} fontSize={12 / camera.zoom}>Width {formatLength(rectangleRoomPreview.width, document.settings.displayUnit)}</text>
@@ -2873,7 +3169,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           {calibrationPoints.length > 0 && <g className="calibration-line"><circle cx={calibrationPoints[0].x} cy={calibrationPoints[0].y} r={6 / camera.zoom} />{calibrationPoints[1] && <><line x1={calibrationPoints[0].x} y1={calibrationPoints[0].y} x2={calibrationPoints[1].x} y2={calibrationPoints[1].y} /><circle cx={calibrationPoints[1].x} cy={calibrationPoints[1].y} r={6 / camera.zoom} /></>}</g>}
         </g>
       </svg>
-      <div className="editor-status" role="status"><span>{assets.error ?? drawingResolution?.error ?? rectangleRoomPreviewState.error ?? drawingGestureError ?? (rectangleRoomPreview ? `Rectangle room preview · Diagonal ${formatLength(rectangleRoomResolution?.actualLength ?? 0, document.settings.displayUnit)} · Width ${formatLength(rectangleRoomPreview.width, document.settings.displayUnit)} · Height ${formatLength(rectangleRoomPreview.height, document.settings.displayUnit)} · Centerline area ${formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · Preview only; no room entity is persisted.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'wall' && wallResolution ? `Wall preview · Length ${formatLength(wallResolution.actualLength, document.settings.displayUnit)}.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'revision-cloud' && revisionCloudPlacement ? `Revision cloud preview · ${revisionCloudPlacement.accepted.length} accepted point${revisionCloudPlacement.accepted.length === 1 ? '' : 's'} · no document changes until closed.` : message)}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${(rectangleRoomResolution?.snap.kind && rectangleRoomResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[rectangleRoomResolution.snap.kind]}` : (tool === 'wall' && wallResolution?.snap.kind && wallResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[wallResolution.snap.kind]}` : (tool === 'revision-cloud' && revisionCloudResolution?.snap.kind && revisionCloudResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[revisionCloudResolution.snap.kind]}` : (draft?.snap.kind && draft.snap.kind !== 'none') ? ` · ${SNAP_LABEL[draft.snap.kind]}` : ''}` : 'Snap off'}</span></div>
+      <div className="editor-status" role="status"><span>{assets.error ?? drawingResolution?.error ?? rectangleRoomPreviewState.error ?? drawingGestureError ?? (rectangleRoomPreview ? `Rectangle room preview · Diagonal ${formatLength(rectangleRoomResolution?.actualLength ?? 0, document.settings.displayUnit)} · Width ${formatLength(rectangleRoomPreview.width, document.settings.displayUnit)} · Height ${formatLength(rectangleRoomPreview.height, document.settings.displayUnit)} · Centerline area ${formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · Preview only; no room entity is persisted.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'wall' && wallResolution ? `Wall preview · Length ${formatLength(wallResolution.actualLength, document.settings.displayUnit)}.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'revision-cloud' && revisionCloudPlacement ? `Revision cloud preview · ${revisionCloudPlacement.accepted.length} accepted point${revisionCloudPlacement.accepted.length === 1 ? '' : 's'} · no document changes until closed.` : REGION_TOOLS.has(tool) && regionPlacement?.session ? `Region preview · ${regionPlacement.session.accepted.length} accepted point${regionPlacement.session.accepted.length === 1 ? '' : 's'} · no document changes until closed.` : message)}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${(rectangleRoomResolution?.snap.kind && rectangleRoomResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[rectangleRoomResolution.snap.kind]}` : (tool === 'wall' && wallResolution?.snap.kind && wallResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[wallResolution.snap.kind]}` : (tool === 'revision-cloud' && revisionCloudResolution?.snap.kind && revisionCloudResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[revisionCloudResolution.snap.kind]}` : (REGION_TOOLS.has(tool) && regionResolution?.snap.kind && regionResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[regionResolution.snap.kind]}` : (draft?.snap.kind && draft.snap.kind !== 'none') ? ` · ${SNAP_LABEL[draft.snap.kind]}` : ''}` : 'Snap off'}</span></div>
       <Minimap document={document} camera={camera} viewport={viewport} selectedIds={selectedIds} />
       {contextMenu && <ContextMenu x={contextMenu.x} y={contextMenu.y} items={contextMenuItems} onSelect={handleContextMenuAction} onClose={() => setContextMenu(null)} />}
     </section>
@@ -2971,6 +3267,26 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           <PropertyField label="Arc radius" value={selectedRevisionCloud.arcRadius} suffix="m" onCommit={(value) => { if (value > 0) store.getState().updateRevisionCloud(selectedRevisionCloud.id, { arcRadius: value }); }} />
           <p className="property-note">Vertices: {selectedRevisionCloud.vertices.length}</p>
         </div>}
+        {selectedSlab && (() => {
+          const outerArea = polygonArea(selectedSlab.vertices);
+          const openingArea = selectedSlab.openings.reduce((total, opening) => total + polygonArea(opening), 0);
+          const fieldProps = { unit: document.settings.displayUnit, disabled: !selectedEditable, onInvalid: setMessage };
+          return <div className="property-grid"><strong>Slab</strong><small>Outer {formatArea(outerArea, document.settings.displayUnit)} · Net {formatArea(Math.max(0, outerArea - openingArea), document.settings.displayUnit)}</small>
+            <StructuralLengthField {...fieldProps} constraint="positive" label="Thickness" value={selectedSlab.thickness} onCommit={(value) => updateSlabSafely(selectedSlab.id, { thickness: value })} />
+            <StructuralLengthField {...fieldProps} label="Elevation" value={selectedSlab.elevation} onCommit={(value) => updateSlabSafely(selectedSlab.id, { elevation: value })} />
+            <h3>Openings ({selectedSlab.openings.length})</h3>
+            {selectedSlab.openings.map((opening, index) => <div className="region-opening-row" key={index}><span>Opening {index + 1} · {formatArea(polygonArea(opening), document.settings.displayUnit)}</span><button disabled={!selectedEditable} onClick={() => { try { store.getState().deleteSlabOpening(selectedSlab.id, index); } catch (error) { reportError(error); } }}>Remove</button></div>)}
+            <CommandButton commandId="tool.slabOpening" className="button button--secondary">Add shaft opening</CommandButton>
+          </div>;
+        })()}
+        {selectedZone && <div className="property-grid"><strong>Zone</strong><small>{selectedZone.geometry ? formatArea(polygonArea(selectedZone.geometry.vertices), document.settings.displayUnit) : 'Metadata only · no plan geometry'}</small>
+          <label className="property-field"><span>Name</span><input key={selectedZone.name} disabled={!selectedEditable} defaultValue={selectedZone.name} maxLength={80} onBlur={(event) => { const name = event.currentTarget.value.trim(); if (!name || !updateZoneSafely(selectedZone.id, { name })) event.currentTarget.value = selectedZone.name; }} /></label>
+          <label className="property-field"><span>Color</span><input type="color" disabled={!selectedEditable} value={selectedZone.color} onChange={(event) => updateZoneSafely(selectedZone.id, { color: event.currentTarget.value })} /></label>
+        </div>}
+        {selectedSitePad && <div className="property-grid"><strong>Site pad</strong><small>{validateSimpleNonzeroRing(selectedSitePad.vertices).valid ? formatArea(polygonArea(selectedSitePad.vertices), document.settings.displayUnit) : 'Invalid legacy geometry · outline only'}</small>
+          <label className="property-field"><span>Name</span><input key={selectedSitePad.name} disabled={!selectedEditable} defaultValue={selectedSitePad.name} maxLength={80} onBlur={(event) => { const name = event.currentTarget.value.trim(); if (!name || !updateSitePadSafely(selectedSitePad.id, { name })) event.currentTarget.value = selectedSitePad.name; }} /></label>
+          <StructuralLengthField label="Elevation" value={selectedSitePad.elevation} unit={document.settings.displayUnit} disabled={!selectedEditable} onInvalid={setMessage} onCommit={(value) => updateSitePadSafely(selectedSitePad.id, { elevation: value })} />
+        </div>}
         {(() => {
           const col = document.columns.find((c) => c.id === selected);
           if (!col) return null;
@@ -3011,23 +3327,15 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           if (!polyline) return null;
           return <div className="property-grid"><strong>Wiring polyline</strong><small>{polyline.points.length} points · {formatLength(polyline.points.slice(0, -1).reduce((sum, p, i) => sum + distance(p, polyline.points[i + 1]), 0), document.settings.displayUnit)}</small><label className="check-row"><input type="checkbox" checked={polyline.routed} onChange={(event) => store.getState().updateWiringPolyline(polyline.id, { routed: event.target.checked })} /> Routed</label></div>;
         })()}
-        {(() => {
-          const roof = document.roofs.find((r) => r.id === selected);
-          if (!roof) return null;
-          const area = Math.abs(roof.vertices.reduce((s, p, i, arr) => {
-            const j = (i + 1) % arr.length;
-            return s + p.x * arr[j].y - arr[j].x * p.y;
-          }, 0)) / 2;
-          return <div className="property-grid"><strong>Roof · {roof.roofType}</strong><small>{formatArea(area, document.settings.displayUnit)} footprint</small>
-            <label className="property-field"><span>Type</span><select disabled={!selectedEditable} value={roof.roofType} onChange={(event) => { try { store.getState().updateRoof(roof.id, { roofType: event.target.value as import('../domain/model').RoofType }); } catch (error) { reportError(error); } }}><option value="flat">Flat</option><option value="shed">Shed</option><option value="gable">Gable</option><option value="hip">Hip</option></select></label>
-            <PropertyField disabled={!selectedEditable} label="Pitch" value={roof.pitch} suffix="°" onCommit={(value) => { if (value >= 0 && value <= 89) store.getState().updateRoof(roof.id, { pitch: value }); }} />
-            <PropertyField disabled={!selectedEditable} label="Overhang" value={roof.overhang} suffix="m" onCommit={(value) => { if (value >= 0) store.getState().updateRoof(roof.id, { overhang: value }); }} />
-            <PropertyField disabled={!selectedEditable} label="Thickness" value={roof.thickness} suffix="m" onCommit={(value) => { if (value > 0) store.getState().updateRoof(roof.id, { thickness: value }); }} />
-            <PropertyField disabled={!selectedEditable} label="Elevation" value={roof.elevation} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateRoof(roof.id, { elevation: value }); }} />
-            <PropertyField disabled={!selectedEditable} label="Fascia depth" value={roof.fasciaDepth} suffix="m" onCommit={(value) => { if (value >= 0) store.getState().updateRoof(roof.id, { fasciaDepth: value }); }} />
-            {roof.roofType !== 'flat' && <PropertyField disabled={!selectedEditable} label="Ridge dir." value={roof.ridgeDirection * 180 / Math.PI} suffix="°" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateRoof(roof.id, { ridgeDirection: value * Math.PI / 180 }); }} />}
-          </div>;
-        })()}
+        {selectedRoof && <div className="property-grid"><strong>Roof · {selectedRoof.roofType}</strong><small>{formatArea(polygonArea(selectedRoof.vertices), document.settings.displayUnit)} footprint</small>
+          <label className="property-field"><span>Type</span><select disabled={!selectedEditable} value={selectedRoof.roofType} onChange={(event) => updateRoofSafely(selectedRoof.id, { roofType: event.target.value as import('../domain/model').RoofType })}><option value="flat">Flat</option><option value="shed">Shed</option><option value="gable">Gable</option><option value="hip">Hip</option></select></label>
+          <PropertyField disabled={!selectedEditable} label="Pitch" value={selectedRoof.pitch} suffix="°" onCommit={(value) => { if (!Number.isFinite(value) || value < 0 || value > 89) { setMessage('Pitch must be from 0 to 89 degrees.'); return; } updateRoofSafely(selectedRoof.id, { pitch: value }); }} />
+          <StructuralLengthField label="Overhang" value={selectedRoof.overhang} unit={document.settings.displayUnit} constraint="nonnegative" disabled={!selectedEditable} onInvalid={setMessage} onCommit={(value) => updateRoofSafely(selectedRoof.id, { overhang: value })} />
+          <StructuralLengthField label="Thickness" value={selectedRoof.thickness} unit={document.settings.displayUnit} constraint="positive" disabled={!selectedEditable} onInvalid={setMessage} onCommit={(value) => updateRoofSafely(selectedRoof.id, { thickness: value })} />
+          <StructuralLengthField label="Elevation (relative)" value={selectedRoof.elevation} unit={document.settings.displayUnit} disabled={!selectedEditable} onInvalid={setMessage} onCommit={(value) => updateRoofSafely(selectedRoof.id, { elevation: value })} />
+          <StructuralLengthField label="Fascia depth" value={selectedRoof.fasciaDepth} unit={document.settings.displayUnit} constraint="nonnegative" disabled={!selectedEditable} onInvalid={setMessage} onCommit={(value) => updateRoofSafely(selectedRoof.id, { fasciaDepth: value })} />
+          {selectedRoof.roofType !== 'flat' && <PropertyField disabled={!selectedEditable} label="Ridge dir." value={selectedRoof.ridgeDirection * 180 / Math.PI} suffix="°" onCommit={(value) => { if (Number.isFinite(value)) updateRoofSafely(selectedRoof.id, { ridgeDirection: value * Math.PI / 180 }); else setMessage('Ridge direction must be finite.'); }} />}
+        </div>}
         {selected && <CommandButton commandId="selection.delete" className="danger-button" />}
       </section>
       <section className="entity-section"><span className="eyebrow">Accessible selection</span><h2>Entities</h2><div className="entity-list">{([
@@ -3047,6 +3355,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         ...document.beams.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Beam ${index + 1}` })),
         ...document.wiringPolylines.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Wiring ${index + 1}` })),
         ...document.slabs.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Slab ${index + 1}` })),
+        ...document.zones.filter((entry) => entry.geometry === null || entry.geometry.layerId === activeLayerId).map((entry) => ({ id: entry.id, label: `Zone: ${entry.name}${entry.geometry ? '' : ' (metadata only)'}` })),
+        ...document.settings.site.flatPads.map((entry) => ({ id: sitePadSelectionKey(entry.id), label: `Site pad: ${entry.name}` })),
         ...document.stairs.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Stair ${index + 1}` })),
         ...document.railings.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Railing ${index + 1}` })),
         ...document.roofs.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Roof ${index + 1} (${entry.roofType})` })),
@@ -3067,6 +3377,25 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       }, [document])}
     </aside>
     {importOpen && <ImportDialog db={db} store={store} activeLayerId={activeLayerId} onActiveLayer={setActiveLayer} onCalibrate={(backgroundId, layerId) => { setActiveLayer(layerId); select([backgroundId]); setTool('calibrate'); setCalibrationPoints([]); setMessage('Click two points with a known real-world distance'); setImportOpen(false); }} onClose={() => setImportOpen(false)} />}
+    {regionPlacement && !regionPlacement.session && regionPlacement.tool !== 'slab-opening' && <RegionPlacementDialog
+      tool={regionPlacement.tool}
+      displayUnit={document.settings.displayUnit}
+      defaultName={regionPlacement.tool === 'zone'
+        ? nextRegionName('Zone', document.zones.map((zone) => zone.name))
+        : regionPlacement.tool === 'site-pad'
+          ? nextRegionName('Pad', document.settings.site.flatPads.map((pad) => pad.name))
+          : undefined}
+      defaultColor={['#5f8f78', '#507da0', '#a06f50', '#826aa0'][document.zones.length % 4]}
+      onSubmit={(parameters) => {
+        const current = regionPlacementRef.current;
+        if (!current || current.tool !== parameters.kind || !regionOwnerIsLive(current)) return;
+        const next = { ...current, parameters, session: createPlacementSession({ mode: 'polygon', owner: current.owner, minPoints: 3, maxPoints: 200 }) };
+        regionPlacementRef.current = next;
+        setRegionPlacement(next);
+        setMessage('Click snapped points to draw the region. Enter or click the first point closes it after three points.');
+      }}
+      onClose={cancelDrawing}
+    />}
     {structuralDialog && <StructuralPlacementDialog tool={structuralDialog} displayUnit={document.settings.displayUnit} layerHeight={activeLayer.height} onSubmit={(parameters) => {
       const owner = { tool: parameters.kind, layerId: activeLayerId };
       const placement = parameters.kind === 'column'

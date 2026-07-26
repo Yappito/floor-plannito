@@ -2,10 +2,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CommandProvider } from '../commands/CommandProvider';
 import { createDefaultProject, createId } from '../domain/defaults';
+import { indexProjectDocument } from '../domain/documentIndexes';
 import type { FloorPlanDatabase } from '../persistence/database';
 import { createDocumentStore } from '../state/documentStore';
 import { useWorkspaceStore } from '../state/workspaceStore';
 import { PlanEditor, CANVAS_VIEWPORT_SVG_ELEMENT_THRESHOLD, estimateSvgElementCount, setCanvasViewportThresholdOverride } from './PlanEditor';
+import { CanvasViewport } from './CanvasViewport';
 
 const capturedPointers = new WeakMap<SVGSVGElement, Set<number>>();
 
@@ -74,6 +76,28 @@ describe('canvas viewport threshold logic', () => {
     const { generatePerformanceFixture } = await import('../performance/corpus');
     const fixture = generatePerformanceFixture('large');
     expect(estimateSvgElementCount(fixture.document)).toBeLessThanOrEqual(CANVAS_VIEWPORT_SVG_ELEMENT_THRESHOLD);
+  });
+
+  it('counts heavy region and slab-opening vertices so bounded data switches to Canvas before SVG DOM growth', () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    const opening = (cx: number) => Array.from({ length: 200 }, (_, index) => {
+      const angle = index / 200 * Math.PI * 2;
+      return { x: cx + Math.cos(angle), y: 10 + Math.sin(angle) };
+    });
+    for (let slabIndex = 0; slabIndex < 40; slabIndex += 1) document.slabs.push({
+      id: createId(), layerId, thickness: 0.2, elevation: 0,
+      vertices: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }],
+      openings: [opening(10), opening(25), opening(40), opening(55), opening(70)],
+    });
+    expect(estimateSvgElementCount(document)).toBeGreaterThan(CANVAS_VIEWPORT_SVG_ELEMENT_THRESHOLD);
+
+    const store = createDocumentStore(document);
+    const { container } = render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const svg = screen.getByRole('application', { name: '2D floor plan editor' });
+    expect(container.querySelector('canvas.plan-canvas')).not.toBeNull();
+    expect(svg.querySelectorAll('.slab-region')).toHaveLength(0);
+    expect(svg.querySelectorAll('.slab-hit')).toHaveLength(40);
   });
 });
 
@@ -202,6 +226,94 @@ describe('PlanEditor canvas viewport rendering', () => {
     const store = createDocumentStore(document);
     render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
     await waitFor(() => expect(railingStrokes).toContain(0.08));
+    getContext.mockReturnValue(null);
+  });
+
+  it('draws selected site pads, zone paths, roofs, and compound slab holes with even-odd fill', async () => {
+    const fills: { fillStyle: unknown; strokeStyle: unknown; rule: unknown; subpaths: number }[] = [];
+    let subpaths = 0;
+    const target: Record<PropertyKey, unknown> = {
+      fillStyle: '',
+      strokeStyle: '',
+      beginPath() { subpaths = 0; },
+      moveTo() { subpaths += 1; },
+      fill(rule?: CanvasFillRule) { fills.push({ fillStyle: target.fillStyle, strokeStyle: target.strokeStyle, rule, subpaths }); },
+    };
+    const context = new Proxy(target, {
+      get(object, property) {
+        if (!(property in object)) object[property] = vi.fn();
+        return object[property];
+      },
+      set(object, property, value) { object[property] = value; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    const getContext = HTMLCanvasElement.prototype.getContext as unknown as { mockReturnValue(value: CanvasRenderingContext2D | null): void };
+    getContext.mockReturnValue(context);
+    const document = createDefaultProject();
+    document.settings.grid.enabled = false;
+    const layerId = document.layers[0].id;
+    const padId = createId();
+    const zoneId = createId();
+    document.settings.site.flatPads.push({ id: padId, name: 'Pad', elevation: 0, vertices: [{ x: -3, y: -3 }, { x: -1, y: -3 }, { x: -2, y: -1 }] });
+    document.zones.push({ id: zoneId, name: 'Zone', color: '#336699', geometry: { layerId, vertices: [{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 0, y: 3 }] } });
+    document.slabs.push({
+      id: createId(), layerId, thickness: 0.2, elevation: 0,
+      vertices: [{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 6 }, { x: 0, y: 6 }],
+      openings: [[{ x: 2, y: 2 }, { x: 4, y: 2 }, { x: 4, y: 4 }, { x: 2, y: 4 }]],
+    });
+    document.roofs.push({
+      id: createId(), layerId, roofType: 'gable', pitch: 30, overhang: 0.3, fasciaDepth: 0.15, elevation: 2.7, thickness: 0.2, ridgeDirection: 0,
+      vertices: [{ x: -6, y: 0 }, { x: -3, y: 0 }, { x: -4.5, y: 3 }],
+    });
+
+    const commonProps = {
+      document, indexes: indexProjectDocument(document), camera: { x: 0, y: 0, zoom: 20 }, viewport: { width: 400, height: 300 },
+      activeLayerId: layerId, assetUrls: new Map<string, string>(), dragDelta: null, draft: null, draftLabel: null,
+      measure: null, rectangleRoomPreview: null, placementPreview: null, displayUnit: 'metric' as const,
+    };
+    const { rerender } = render(<CanvasViewport
+      {...commonProps}
+      selectedIds={[`site-pad:${padId}`]}
+    />);
+
+    await waitFor(() => expect(fills).toHaveLength(4));
+    expect(fills[0]).toMatchObject({ fillStyle: 'rgba(193,94,62,0.25)', strokeStyle: '#c15e3e', subpaths: 1 });
+    expect(fills[1]).toMatchObject({ fillStyle: '#33669933', strokeStyle: '#336699', subpaths: 1 });
+    expect(fills[2]).toMatchObject({ rule: 'evenodd', subpaths: 2 });
+    expect(fills[3]).toMatchObject({ fillStyle: 'rgba(200,200,200,0.35)', strokeStyle: '#888', subpaths: 1 });
+    rerender(<CanvasViewport {...commonProps} selectedIds={[zoneId]} />);
+    await waitFor(() => expect(fills).toHaveLength(8));
+    expect(fills[4]).toMatchObject({ fillStyle: 'rgba(157,174,139,0.35)', strokeStyle: '#718066' });
+    expect(fills[5]).toMatchObject({ fillStyle: 'rgba(193,94,62,0.25)', strokeStyle: '#c15e3e' });
+    expect(fills[7]).toMatchObject({ fillStyle: 'rgba(200,200,200,0.35)', strokeStyle: '#888' });
+    getContext.mockReturnValue(null);
+  });
+
+  it('degrades malformed legacy site pads to an outline without filling them', async () => {
+    let fills = 0;
+    let strokes = 0;
+    const target: Record<PropertyKey, unknown> = {
+      fill() { fills += 1; },
+      stroke() { strokes += 1; },
+    };
+    const context = new Proxy(target, {
+      get(object, property) { if (!(property in object)) object[property] = vi.fn(); return object[property]; },
+      set(object, property, value) { object[property] = value; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    const getContext = HTMLCanvasElement.prototype.getContext as unknown as { mockReturnValue(value: CanvasRenderingContext2D | null): void };
+    getContext.mockReturnValue(context);
+    const document = createDefaultProject();
+    document.settings.grid.enabled = false;
+    document.settings.site.flatPads.push({
+      id: createId(), name: 'Legacy bow tie', elevation: 0,
+      vertices: [{ x: 0, y: 0 }, { x: 2, y: 2 }, { x: 0, y: 2 }, { x: 2, y: 0 }],
+    });
+    render(<CanvasViewport
+      document={document} indexes={indexProjectDocument(document)} camera={{ x: 0, y: 0, zoom: 20 }} viewport={{ width: 400, height: 300 }}
+      selectedIds={[]} activeLayerId={document.layers[0].id} assetUrls={new Map()} dragDelta={null} draft={null} draftLabel={null}
+      measure={null} rectangleRoomPreview={null} placementPreview={null} displayUnit="metric"
+    />);
+    await waitFor(() => expect(strokes).toBeGreaterThan(0));
+    expect(fills).toBe(0);
     getContext.mockReturnValue(null);
   });
 });

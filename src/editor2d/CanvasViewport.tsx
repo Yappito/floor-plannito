@@ -6,6 +6,7 @@ import { formatArea, formatLength } from '../geometry/units';
 import { distance, normalize, type Vec2 } from '../geometry/vector';
 import { pointAtWallOffset, wallPlanSegments } from './wallGeometry';
 import { isCurvedWall, signedArcLength, arcTangentAtT } from '../geometry/arc';
+import { validateSimpleNonzeroRing } from '../geometry/regionGeometry';
 import { cameraViewBox, type ViewportCamera, type ViewportSize } from './viewport';
 
 
@@ -91,6 +92,20 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
       ctx.restore();
     }
 
+    // Project-global site pads sit behind all layer-owned building geometry.
+    for (const pad of document.settings.site.flatPads) {
+      const selected = selectedSet.has(`site-pad:${pad.id}`);
+      const valid = validateSimpleNonzeroRing(pad.vertices).valid;
+      ctx.save();
+      ctx.fillStyle = selected ? 'rgba(193,94,62,0.25)' : 'rgba(157,174,139,0.35)';
+      ctx.strokeStyle = selected ? '#c15e3e' : '#718066';
+      ctx.lineWidth = 1 / scale;
+      tracePolygon(ctx, pad.vertices);
+      if (valid) ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Layers: visible only; active full opacity, others 0.25.
     for (const layer of document.layers.filter((l) => l.visible)) {
       const opacity = layer.id === activeLayerId ? 1 : 0.25;
@@ -112,6 +127,19 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
         ctx.scale(background.metresPerPixel * background.transform.scaleX, background.metresPerPixel * background.transform.scaleY);
         if (selectedSet.has(background.id)) { ctx.shadowColor = '#b95f43'; ctx.shadowBlur = 4 / scale; }
         ctx.drawImage(img, 0, 0, background.pixelWidth, background.pixelHeight);
+        ctx.restore();
+      }
+
+      // Geometric zone overlays remain behind rooms and building entities.
+      for (const zone of document.zones.filter((entry) => entry.geometry?.layerId === layer.id)) {
+        const selected = selectedSet.has(zone.id);
+        ctx.save();
+        ctx.fillStyle = selected ? 'rgba(193,94,62,0.25)' : `${zone.color}33`;
+        ctx.strokeStyle = selected ? '#c15e3e' : zone.color;
+        ctx.lineWidth = 1 / scale;
+        tracePolygon(ctx, zone.geometry!.vertices);
+        ctx.fill();
+        ctx.stroke();
         ctx.restore();
       }
 
@@ -407,13 +435,9 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
         ctx.fillStyle = selected ? 'rgba(193,94,62,0.3)' : 'rgba(200,200,200,0.5)';
         ctx.strokeStyle = selected ? '#c15e3e' : '#999';
         ctx.lineWidth = 1 / scale;
-        ctx.beginPath();
-        ctx.moveTo(slab.vertices[0].x, slab.vertices[0].y);
-        for (let i = 1; i < slab.vertices.length; i++) {
-          ctx.lineTo(slab.vertices[i].x, slab.vertices[i].y);
-        }
-        ctx.closePath();
-        ctx.fill();
+        tracePolygon(ctx, slab.vertices);
+        for (const opening of slab.openings) appendPolygon(ctx, opening);
+        ctx.fill('evenodd');
         ctx.stroke();
         ctx.restore();
       }
@@ -825,6 +849,18 @@ function drawGridLines(ctx: CanvasRenderingContext2D, minX: number, minY: number
   for (let x = startX; x <= minX + width; x += spacing) { ctx.moveTo(x, minY); ctx.lineTo(x, minY + height); }
   for (let y = startY; y <= minY + height; y += spacing) { ctx.moveTo(minX, y); ctx.lineTo(minX + width, y); }
   ctx.stroke();
+}
+
+function tracePolygon(ctx: CanvasRenderingContext2D, vertices: readonly Vec2[]): void {
+  ctx.beginPath();
+  appendPolygon(ctx, vertices);
+}
+
+function appendPolygon(ctx: CanvasRenderingContext2D, vertices: readonly Vec2[]): void {
+  if (vertices.length === 0) return;
+  ctx.moveTo(vertices[0].x, vertices[0].y);
+  for (let index = 1; index < vertices.length; index += 1) ctx.lineTo(vertices[index].x, vertices[index].y);
+  ctx.closePath();
 }
 
 function drawFurnitureGlyph(ctx: CanvasRenderingContext2D, w: number, d: number, category: string, selected: boolean, scale: number): void {

@@ -3,6 +3,7 @@ import { formatLength, formatArea } from '../geometry/units';
 import { indexProjectDocument } from '../domain/documentIndexes';
 import { isCurvedWall, signedArcLength } from '../geometry/arc';
 import { computeRoomGeometry } from '../domain/rooms';
+import { polygonArea } from '../geometry/regionGeometry';
 
 /** A single row in a schedule table. */
 export interface ScheduleRow {
@@ -178,15 +179,7 @@ export function quantityTakeoff(document: ProjectDocument): Schedule[] {
     let totalArea = 0;
     const totalCount = document.slabs.length;
     for (const slab of document.slabs) {
-      // Simple polygon area
-      let area = 0;
-      const n = slab.vertices.length;
-      for (let i = 0; i < n; i++) {
-        const j = (i + 1) % n;
-        area += slab.vertices[i].x * slab.vertices[j].y;
-        area -= slab.vertices[j].x * slab.vertices[i].y;
-      }
-      totalArea += Math.abs(area) / 2;
+      totalArea += polygonArea(slab.vertices) - slab.openings.reduce((area, opening) => area + polygonArea(opening), 0);
     }
 
     schedules.push({

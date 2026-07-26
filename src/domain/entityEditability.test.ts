@@ -33,4 +33,19 @@ describe('entity editability', () => {
     expect(isEntityEditable(document, lockedRoom.id)).toBe(false);
     expect(areEntitiesEditable(document, [unlockedRoom.id, lockedRoom.id])).toBe(false);
   });
+
+  it('resolves placed zone geometry while metadata-only zones remain project-global', () => {
+    const document = createDefaultProject();
+    document.layers[0].locked = true;
+    const placedId = createId();
+    const metadataId = createId();
+    document.zones.push(
+      { id: placedId, name: 'Placed', color: '#335577', geometry: { layerId: document.layers[0].id, vertices: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 2 }] } },
+      { id: metadataId, name: 'Metadata', color: '#775533', geometry: null },
+    );
+
+    expect(entityLayerId(document, placedId)).toBe(document.layers[0].id);
+    expect(isEntityEditable(document, placedId)).toBe(false);
+    expect(entityLayerId(document, metadataId)).toBeNull();
+  });
 });

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { validateSimpleNonzeroRing, validateSlabOpening } from '../geometry/regionGeometry';
 
 const id = z.string().uuid();
 const finite = z.number().finite();
@@ -7,6 +8,8 @@ const nonNegative = finite.nonnegative();
 const point = z.object({ x: finite, y: finite }).strict();
 
 export const MAX_PROJECT_ENTITIES = 25_000;
+export const MAX_SLAB_OPENING_POINTS = 1_000;
+export const MAX_PROJECT_SLAB_OPENING_POINTS = 50_000;
 export const CURRENT_PROJECT_SCHEMA_VERSION = 2;
 
 export const phaseSchema = z.enum(['existing', 'demolition', 'new']).optional();
@@ -144,10 +147,19 @@ const roomSchema = z.object({
   hatchColor: z.string().regex(/^#[0-9a-f]{6}$/i).nullable().default(null),
 }).strict();
 
+const zoneGeometrySchema = z.object({
+  layerId: id,
+  vertices: z.array(point).min(3).max(200),
+}).strict().superRefine((geometry, context) => {
+  const validation = validateSimpleNonzeroRing(geometry.vertices);
+  if (!validation.valid) context.addIssue({ code: 'custom', path: ['vertices'], message: validation.reason });
+});
+
 const zoneSchema = z.object({
   id,
   name: z.string().trim().min(1).max(80),
   color: z.string().regex(/^#[0-9a-f]{6}$/i),
+  geometry: zoneGeometrySchema.nullable().default(null),
 }).strict();
 
 const levelTypeSchema = z.enum(['foundation', 'floor', 'roof', 'site']);
@@ -337,13 +349,31 @@ const wiringPolylineSchema = z.object({
   routed: z.boolean().default(true),
 }).strict();
 
+const polygonRingSchema = z.array(point).min(3).max(200);
+
 const slabSchema = z.object({
   id,
   layerId: id,
   vertices: z.array(point).min(3).max(200),
+  openings: z.array(polygonRingSchema).max(50).default([]),
   thickness: positive,
   elevation: finite,
-}).strict();
+}).strict().superRefine((slab, context) => {
+  const openingPointCount = slab.openings.reduce((total, ring) => total + ring.length, 0);
+  if (openingPointCount > MAX_SLAB_OPENING_POINTS) {
+    context.addIssue({ code: 'custom', path: ['openings'], message: `Slab openings cannot exceed ${MAX_SLAB_OPENING_POINTS.toLocaleString('en-US')} total points` });
+  }
+  if (slab.openings.length === 0) return;
+  const outerValidation = validateSimpleNonzeroRing(slab.vertices);
+  if (!outerValidation.valid) {
+    context.addIssue({ code: 'custom', path: ['vertices'], message: outerValidation.reason });
+    return;
+  }
+  for (let index = 0; index < slab.openings.length; index += 1) {
+    const validation = validateSlabOpening(slab.vertices, slab.openings.slice(0, index), slab.openings[index]);
+    if (!validation.valid) context.addIssue({ code: 'custom', path: ['openings', index], message: validation.reason });
+  }
+});
 
 const stairTypeSchema = z.enum(['straight', 'l-shaped', 'u-shaped', 'winder', 'spiral']);
 
@@ -477,6 +507,13 @@ export const sheetSchema = z.object({
   plotStamp: z.string().max(500).nullable().default(null),
 }).strict();
 
+const sitePadSchema = z.object({
+  id,
+  name: z.string().trim().min(1).max(80).default('Pad'),
+  elevation: finite,
+  vertices: z.array(point).min(3).max(200),
+});
+
 function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema extends z.ZodType<z.infer<typeof projectOpeningV1Schema>>>(
   schemaVersion: Version,
   projectOpeningSchema: OpeningSchema,
@@ -524,10 +561,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
             left: nonNegative.default(0),
             right: nonNegative.default(0),
           }).strict().default({ front: 0, back: 0, left: 0, right: 0 }),
-          flatPads: z.array(z.object({
-            id, name: z.string().trim().min(1).max(80).default('Pad'),
-            elevation: finite, vertices: z.array(point).min(3).max(200),
-          })).max(50).default([]),
+          flatPads: z.array(sitePadSchema).max(50).default([]),
         }).strict().default({ boundary: [], setbackDistances: { front: 0, back: 0, left: 0, right: 0 }, flatPads: [] }),
         lineWeights: z.object({
           wall: positive.default(0.02),
@@ -670,6 +704,10 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       context.addIssue({ code: 'custom', message: `Project exceeds the ${MAX_PROJECT_ENTITIES.toLocaleString('en-US')} total entity limit` });
       return;
     }
+    const slabOpeningPointCount = document.slabs.reduce((total, slab) => total + slab.openings.reduce((slabTotal, opening) => slabTotal + opening.length, 0), 0);
+    if (slabOpeningPointCount > MAX_PROJECT_SLAB_OPENING_POINTS) {
+      context.addIssue({ code: 'custom', path: ['slabs'], message: `Project slab openings cannot exceed ${MAX_PROJECT_SLAB_OPENING_POINTS.toLocaleString('en-US')} total points` });
+    }
     const globallyUniqueCollections = [
       ['layer', document.layers],
       ['vertex', document.vertices],
@@ -728,6 +766,11 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
         if (!layers.has(entry.layerId)) {
           context.addIssue({ code: 'custom', message: `Missing layer reference: ${entry.layerId}` });
         }
+      }
+    }
+    for (const zone of document.zones) {
+      if (zone.geometry && !layers.has(zone.geometry.layerId)) {
+        context.addIssue({ code: 'custom', message: `Missing layer reference: ${zone.geometry.layerId}` });
       }
     }
     for (const wall of document.walls) {
@@ -1053,6 +1096,7 @@ export type Railing = z.infer<typeof railingSchema>;
 export type RoofType = z.infer<typeof roofTypeSchema>;
 export type Roof = z.infer<typeof roofSchema>;
 export type Zone = z.infer<typeof zoneSchema>;
+export type SitePad = z.infer<typeof sitePadSchema>;
 export type Level = z.infer<typeof levelSchema>;
 export type DimensionKind = z.infer<typeof dimensionKindSchema>;
 export type DimensionStyle = z.infer<typeof dimensionStyleSchema>;
@@ -1069,7 +1113,7 @@ export type Elevation = z.infer<typeof elevationSchema>;
 export type DesignOptionSet = z.infer<typeof designOptionSetSchema>;
 export type DesignOption = z.infer<typeof designOptionSchema>;
 export type DesignOptionEntity = z.infer<typeof designOptionEntitySchema>;
-export { sectionLineSchema, elevationSchema, columnShapeSchema, columnSchema, beamSchema, wiringPolylineSchema, slabSchema, stairSchema, stairTypeSchema, railingSchema, roofSchema, roofTypeSchema, zoneSchema, levelSchema, levelTypeSchema, designOptionSetSchema, designOptionSchema, designOptionEntitySchema };
+export { sectionLineSchema, elevationSchema, columnShapeSchema, columnSchema, beamSchema, wiringPolylineSchema, slabSchema, stairSchema, stairTypeSchema, railingSchema, roofSchema, roofTypeSchema, zoneSchema, zoneGeometrySchema, sitePadSchema, levelSchema, levelTypeSchema, designOptionSetSchema, designOptionSchema, designOptionEntitySchema };
 
 export function assertProjectCollectionLimits(input: unknown): void {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Project document collections are invalid.');
@@ -1090,6 +1134,28 @@ export function assertProjectCollectionLimits(input: unknown): void {
     totalEntities += collection.length;
   }
   if (totalEntities > MAX_PROJECT_ENTITIES) throw new Error(`Project exceeds the ${MAX_PROJECT_ENTITIES.toLocaleString('en-US')} total entity limit.`);
+
+  // Preflight raw slab-opening point counts before expensive quadratic semantic validation.
+  const slabs = candidate.slabs;
+  if (Array.isArray(slabs)) {
+    let projectOpeningPoints = 0;
+    for (const slab of slabs) {
+      if (typeof slab !== 'object' || slab === null) continue;
+      const openings = (slab as Record<string, unknown>).openings;
+      if (!Array.isArray(openings)) continue;
+      let slabOpeningPoints = 0;
+      for (const opening of openings) {
+        if (Array.isArray(opening)) slabOpeningPoints += opening.length;
+      }
+      if (slabOpeningPoints > MAX_SLAB_OPENING_POINTS) {
+        throw new Error(`Slab openings cannot exceed ${MAX_SLAB_OPENING_POINTS.toLocaleString('en-US')} total points per slab.`);
+      }
+      projectOpeningPoints += slabOpeningPoints;
+    }
+    if (projectOpeningPoints > MAX_PROJECT_SLAB_OPENING_POINTS) {
+      throw new Error(`Project slab openings cannot exceed ${MAX_PROJECT_SLAB_OPENING_POINTS.toLocaleString('en-US')} total points.`);
+    }
+  }
 }
 
 export function validateProjectDocument(input: unknown): ProjectDocument {

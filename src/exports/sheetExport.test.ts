@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultProject } from '../domain/defaults';
+import { createDefaultProject, createId } from '../domain/defaults';
 import { sheetSchema, PROJECT_COLLECTION_LIMITS, type ProjectDocument, type Sheet } from '../domain/model';
 import { createDocumentStore } from '../state/documentStore';
 import { renderSheetToSvg, renderSheetsToPdf } from './sheetExport';
@@ -264,6 +264,32 @@ describe('Sheet SVG rendering', () => {
     const result = await renderSheetToSvg(sheet, doc);
     expect(result.svg).toContain('Main Plan');
     expect(result.svg).toContain('1:50');
+  });
+
+  it('preserves only viewport-layer geometric zones in plan content', async () => {
+    const doc = createDefaultProject('Test');
+    const firstLayerId = doc.layers[0].id;
+    const secondLayerId = createId();
+    doc.layers.push({ ...doc.layers[0], id: secondLayerId, name: 'Second layer' });
+    const firstZoneId = createId();
+    const secondZoneId = createId();
+    doc.zones.push(
+      { id: firstZoneId, name: 'First', color: '#335577', geometry: { layerId: firstLayerId, vertices: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 2 }] } },
+      { id: secondZoneId, name: 'Second', color: '#775533', geometry: { layerId: secondLayerId, vertices: [{ x: 4, y: 4 }, { x: 6, y: 4 }, { x: 4, y: 6 }] } },
+    );
+    const sheet = sampleSheet({
+      viewports: [{
+        id: createId(), name: 'First layer only', cameraX: 0, cameraY: 0, cameraWidth: 10, cameraHeight: 10,
+        scale: 50, layerIds: [firstLayerId], sheetX: 20, sheetY: 20, sheetWidth: 200, sheetHeight: 150,
+        viewType: 'plan', sectionLineId: null, elevationId: null,
+      }],
+    });
+    doc.sheets = [sheet];
+
+    const result = await renderSheetToSvg(sheet, doc);
+
+    expect(result.svg).toContain(`data-zone="${firstZoneId}"`);
+    expect(result.svg).not.toContain(secondZoneId);
   });
 });
 

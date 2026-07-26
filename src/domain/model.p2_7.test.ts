@@ -25,6 +25,7 @@ describe('P2.7 slab schema', () => {
         { x: 5, y: 4 },
         { x: 0, y: 4 },
       ],
+      openings: [],
       thickness: 0.2,
       elevation: 0,
     };
@@ -49,6 +50,23 @@ describe('P2.7 slab schema', () => {
       thickness: 0,
       elevation: 0,
     })).toThrow();
+  });
+
+  it('defaults compatible v2 slab openings and bounds their aggregate points', () => {
+    const slab = slabSchema.parse({
+      id: createId(), layerId: createId(),
+      vertices: [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 4 }],
+      thickness: 0.2, elevation: 0,
+    });
+    expect(slab.openings).toEqual([]);
+
+    const outer = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }];
+    const rings = Array.from({ length: 5 }, (_, ringIndex) => Array.from({ length: 200 }, (_, index) => {
+      const angle = index / 200 * Math.PI * 2;
+      return { x: 10 + ringIndex * 15 + Math.cos(angle), y: 10 + Math.sin(angle) };
+    }));
+    expect(() => slabSchema.parse({ ...slab, vertices: outer, openings: rings })).not.toThrow();
+    expect(() => slabSchema.parse({ ...slab, vertices: outer, openings: [...rings, [{ x: 85, y: 10 }, { x: 86, y: 10 }, { x: 85, y: 11 }]] })).toThrow(/1,000 total points/i);
   });
 
   it('is included in PROJECT_COLLECTION_LIMITS', () => {

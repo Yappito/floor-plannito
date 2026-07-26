@@ -15,6 +15,8 @@ describe('clean plan SVG export', () => {
   it('escapes labels and exports walls, openings, measured bounds, and no editor UI', async () => {
     const document = plan(); const result = await generatePlanSvg(document, { layerMode: 'active', activeLayerId: document.layers[0].id, includeBackground: false });
     expect(result.svg).toContain('&lt;script&gt;&amp; room'); expect(result.svg).toContain('<line class="wall"'); expect(result.svg).toContain('class="opening door"'); expect(result.svg).toContain('viewBox="'); expect(result.svg).not.toContain('entity-handle'); expect(result.svg).not.toContain('tool-rail'); expect(result.viewBox[2]).toBeGreaterThan(4);
+    expect(result.svg).not.toContain('.site-pad{');
+    expect(result.svg).not.toContain('.zone{');
   });
 
   it('filters hidden layers and rejects unsafe bounds', async () => {
@@ -83,5 +85,48 @@ describe('clean plan SVG export', () => {
     const rawMaxX = Math.sqrt(50) + .1;
     const margin = (rawMaxX - rawMinX) * .04;
     expect(result.viewBox[1] + result.viewBox[3]).toBeCloseTo(Math.SQRT1_2 + 9 + margin);
+  });
+
+  it('exports slab voids, layer-filtered translucent zones, and project-global site pads', async () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    const hiddenLayerId = createId();
+    document.layers.push({ ...document.layers[0], id: hiddenLayerId, name: 'Hidden', visible: false });
+    document.slabs.push({
+      id: createId(), layerId, thickness: 0.2, elevation: 0,
+      vertices: [{ x: 0, y: 0 }, { x: 8, y: 0 }, { x: 8, y: 8 }, { x: 0, y: 8 }],
+      openings: [[{ x: 2, y: 2 }, { x: 4, y: 2 }, { x: 4, y: 4 }, { x: 2, y: 4 }]],
+    });
+    const zoneId = createId();
+    const hiddenZoneId = createId();
+    document.zones.push(
+      { id: zoneId, name: 'Visible zone', color: '#336699', geometry: { layerId, vertices: [{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 0, y: 3 }] } },
+      { id: hiddenZoneId, name: 'Hidden zone', color: '#993366', geometry: { layerId: hiddenLayerId, vertices: [{ x: 10, y: 10 }, { x: 12, y: 10 }, { x: 10, y: 12 }] } },
+    );
+    const padId = createId();
+    document.settings.site.flatPads.push({ id: padId, name: 'Pad', elevation: 0, vertices: [{ x: 20, y: 0 }, { x: 22, y: 0 }, { x: 20, y: 2 }] });
+
+    const result = await generatePlanSvg(document, { layerMode: 'visible', activeLayerId: layerId, includeBackground: false });
+
+    expect(result.svg).toMatch(/<path class="slab" d="M 0 0 L 8 0 L 8 8 L 0 8 Z M 2 2 L 4 2 L 4 4 L 2 4 Z" fill-rule="evenodd"\/>/);
+    expect(result.svg).toContain(`class="zone" data-zone="${zoneId}"`);
+    expect(result.svg).toContain('fill="#336699"');
+    expect(result.svg).toContain('.zone{fill-opacity:.2;');
+    expect(result.svg).not.toContain(hiddenZoneId);
+    expect(result.svg).toContain(`class="site-pad" data-pad="${padId}"`);
+    expect(result.viewBox[0] + result.viewBox[2]).toBeGreaterThan(22);
+  });
+
+  it('preserves malformed legacy site-pad coordinates but exports outline-only geometry', async () => {
+    const document = createDefaultProject();
+    const padId = createId();
+    document.settings.site.flatPads.push({
+      id: padId, name: 'Legacy bow tie', elevation: 0,
+      vertices: [{ x: 0, y: 0 }, { x: 2, y: 2 }, { x: 0, y: 2 }, { x: 2, y: 0 }],
+    });
+    const result = await generatePlanSvg(document, { layerMode: 'active', activeLayerId: document.layers[0].id, includeBackground: false });
+    expect(result.svg).toContain(`class="site-pad site-pad-invalid" data-pad="${padId}"`);
+    expect(result.svg).toContain('d="M 0 0 L 2 2 L 0 2 L 2 0 Z" fill="none"');
+    expect(result.svg).toContain('.site-pad-invalid{fill:none}');
   });
 });

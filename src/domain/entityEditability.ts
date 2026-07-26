@@ -7,6 +7,8 @@ export function entityLayerId(document: ProjectDocument, entityId: string): stri
     const entity = document[collection].find((entry) => entry.id === entityId);
     if (entity) return entity.layerId;
   }
+  const zone = document.zones.find((entry) => entry.id === entityId);
+  if (zone?.geometry) return zone.geometry.layerId;
   return null;
 }
 
@@ -37,6 +39,18 @@ export function assertLockedLayerEntitiesUnchanged(current: ProjectDocument, nex
       if (JSON.stringify(currentById.get(entityId)) !== JSON.stringify(nextById.get(entityId))) {
         throw new Error('Unlock the layer before editing its entities.');
       }
+    }
+  }
+
+  const currentZones = new Map(current.zones.map((zone) => [zone.id, zone]));
+  const nextZones = new Map(next.zones.map((zone) => [zone.id, zone]));
+  const protectedZoneIds = new Set([
+    ...current.zones.filter((zone) => zone.geometry && lockedLayerIds.has(zone.geometry.layerId)).map((zone) => zone.id),
+    ...next.zones.filter((zone) => zone.geometry && lockedLayerIds.has(zone.geometry.layerId)).map((zone) => zone.id),
+  ]);
+  for (const zoneId of protectedZoneIds) {
+    if (JSON.stringify(currentZones.get(zoneId)) !== JSON.stringify(nextZones.get(zoneId))) {
+      throw new Error('Unlock the layer before editing its entities.');
     }
   }
 }

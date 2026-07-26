@@ -82,7 +82,7 @@ describe('DXF export', () => {
     });
     doc.columns.push({ id: 'c1', layerId, shape: 'circular', x: 5, y: 5, radius: 0.3, height: 2.7 });
     doc.beams.push({ id: 'b1', layerId, startX: 0, startY: 0, endX: 10, endY: 0, width: 0.3, depth: 0.5, elevation: 2.5 });
-    doc.slabs.push({ id: 's1', layerId, vertices: [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 5 }], thickness: 0.2, elevation: 0 });
+    doc.slabs.push({ id: 's1', layerId, vertices: [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 5 }], openings: [], thickness: 0.2, elevation: 0 });
     doc.stairs.push({ id: 'st1', layerId, stairType: 'straight', startX: 0, startY: 0, endX: 5, endY: 0, width: 1.2, totalRise: 2.7, numRisers: 14, landingFraction: 0.5 });
     doc.railings.push({ id: 'r1', layerId, vertices: [{ x: 0, y: 0 }, { x: 5, y: 0 }], height: 1.0, offset: 0 });
     doc.roofs.push({ id: 'rf1', layerId, vertices: [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 5 }], roofType: 'flat', elevation: 3, pitch: 0, overhang: 0.3, fasciaDepth: 0.15, thickness: 0.2, ridgeDirection: 0 });
@@ -231,13 +231,34 @@ describe('DXF export', () => {
     const layerId = doc.layers[0].id;
     doc.slabs.push({
       id: 's1', layerId, vertices: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }],
-      thickness: 0.2, elevation: 0,
+      openings: [], thickness: 0.2, elevation: 0,
     });
     const dxf = exportToDxf(doc);
     expect(dxf).toContain('8\nSLABS');
     // 4 edges
     const slabLines = dxf.split('8\nSLABS').length - 1;
     expect(slabLines).toBe(4);
+  });
+
+  it('declares and emits slab opening, zone, and site-pad outline layers', () => {
+    const doc = createDefaultProject('Regions');
+    const layerId = doc.layers[0].id;
+    doc.slabs.push({
+      id: 's1', layerId, vertices: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }],
+      openings: [[{ x: 2, y: 2 }, { x: 4, y: 2 }, { x: 3, y: 4 }]], thickness: 0.2, elevation: 0.5,
+    });
+    doc.zones.push({ id: 'z1', name: 'Zone', color: '#335577', geometry: { layerId, vertices: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 2 }] } });
+    doc.settings.site.flatPads.push({ id: 'p1', name: 'Pad', elevation: -0.25, vertices: [{ x: 5, y: 5 }, { x: 8, y: 5 }, { x: 5, y: 8 }] });
+
+    const dxf = exportToDxf(doc);
+    const layers = getLayerTable(dxf);
+    const usage = getEntityLayerUsage(dxf);
+
+    expect(layers).toEqual(expect.arrayContaining(['SLABS', 'ZONES', 'SITE-PADS']));
+    expect(usage.get('SLABS')).toBe(7);
+    expect(usage.get('ZONES')).toBe(3);
+    expect(usage.get('SITE-PADS')).toBe(3);
+    expect(dxf).toContain('30\n-0.25');
   });
 
   it('exports stairs with body and tread lines', () => {
@@ -375,5 +396,29 @@ describe('DXF export', () => {
         break;
       }
     }
+  });
+
+  it('emits owning-layer elevation in slab and roof Z values', () => {
+    const doc = createDefaultProject('ZTest');
+    doc.layers.push({ ...doc.layers[0], id: 'upper', name: 'Upper', elevation: 5.0 });
+    const upperLayerId = doc.layers[1].id;
+    doc.slabs.push({
+      id: 's1', layerId: upperLayerId, vertices: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }],
+      openings: [], thickness: 0.2, elevation: 0.5,
+    });
+    doc.roofs.push({
+      id: 'r1', layerId: upperLayerId, roofType: 'flat',
+      vertices: [{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 3, y: 3 }, { x: 0, y: 3 }],
+      pitch: 0, overhang: 0.3, fasciaDepth: 0, elevation: 0, thickness: 0.2, ridgeDirection: 0,
+    });
+    const dxf = exportToDxf(doc);
+    // Slab Z should be 5.5 (layer 5.0 + entity 0.5)
+    const slabSection = dxf.split('8\nSLABS');
+    expect(slabSection.length).toBeGreaterThan(1);
+    expect(slabSection[1]).toContain('30\n5.5');
+    // Roof Z should be 5.0 (layer 5.0 + entity 0)
+    const roofSection = dxf.split('8\nROOFS');
+    expect(roofSection.length).toBeGreaterThan(1);
+    expect(roofSection[1]).toContain('30\n5');
   });
 });

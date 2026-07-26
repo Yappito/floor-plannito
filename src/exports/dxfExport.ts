@@ -6,7 +6,7 @@ import { indexProjectDocument } from '../domain/documentIndexes';
  * Export a project document to ASCII DXF format.
  * Output is a documented layered subset: walls→LINE/ARC, doors→BLOCK,
  * windows→LINE, items→INSERT, labels→TEXT, columns→CIRCLE/RECT,
- * beams→LINE, slabs→LWPOLYLINE, stairs→LWPOLYLINE, railings→LWPOLYLINE.
+ * beams→LINE, slab/zone/site-pad loops→LINE, stairs→LINE, railings→LINE.
  */
 export function exportToDxf(document: ProjectDocument): string {
   const lines: string[] = [];
@@ -57,6 +57,10 @@ export function exportToDxf(document: ProjectDocument): string {
   // Roofs
   if (document.roofs.length > 0) usedLayers.add('ROOFS');
 
+  // Geometric zones / project-global site pads
+  if (document.zones.some((zone) => zone.geometry)) usedLayers.add('ZONES');
+  if (document.settings.site.flatPads.length > 0) usedLayers.add('SITE-PADS');
+
   // Ensure at least one layer exists
   if (usedLayers.size === 0) usedLayers.add('0');
 
@@ -106,6 +110,20 @@ export function exportToDxf(document: ProjectDocument): string {
   p('0', 'SECTION', '2', 'ENTITIES');
 
   const indexes = indexProjectDocument(document);
+
+  // Resolve owning-layer elevations for entities that carry a relative elevation.
+  const layerElevationById = new Map<string, number>();
+  for (const layer of document.layers) layerElevationById.set(layer.id, layer.elevation);
+  const owningLayerElevation = (layerId: string): number => layerElevationById.get(layerId) ?? 0;
+
+  const emitClosedLoop = (vertices: readonly { x: number; y: number }[], layer: string, elevation: number) => {
+    for (let index = 0; index < vertices.length; index += 1) {
+      const next = (index + 1) % vertices.length;
+      p('0', 'LINE', '8', layer);
+      p('10', n(vertices[index].x), '20', n(vertices[index].y), '30', n(elevation));
+      p('11', n(vertices[next].x), '21', n(vertices[next].y), '31', n(elevation));
+    }
+  };
 
   // Walls
   for (const wall of document.walls) {
@@ -310,12 +328,9 @@ export function exportToDxf(document: ProjectDocument): string {
   // Slabs
   for (const slab of document.slabs) {
     if (slab.vertices.length < 2) continue;
-    for (let i = 0; i < slab.vertices.length; i++) {
-      const next = (i + 1) % slab.vertices.length;
-      p('0', 'LINE', '8', 'SLABS');
-      p('10', n(slab.vertices[i].x), '20', n(slab.vertices[i].y), '30', n(slab.elevation));
-      p('11', n(slab.vertices[next].x), '21', n(slab.vertices[next].y), '31', n(slab.elevation));
-    }
+    const slabZ = owningLayerElevation(slab.layerId) + slab.elevation;
+    emitClosedLoop(slab.vertices, 'SLABS', slabZ);
+    for (const opening of slab.openings) emitClosedLoop(opening, 'SLABS', slabZ);
   }
 
   // Stairs
@@ -358,13 +373,20 @@ export function exportToDxf(document: ProjectDocument): string {
   // Roofs
   for (const roof of document.roofs) {
     if (roof.vertices.length < 2) continue;
+    const roofZ = owningLayerElevation(roof.layerId) + roof.elevation;
     for (let i = 0; i < roof.vertices.length; i++) {
       const next = (i + 1) % roof.vertices.length;
       p('0', 'LINE', '8', 'ROOFS');
-      p('10', n(roof.vertices[i].x), '20', n(roof.vertices[i].y), '30', n(roof.elevation));
-      p('11', n(roof.vertices[next].x), '21', n(roof.vertices[next].y), '31', n(roof.elevation));
+      p('10', n(roof.vertices[i].x), '20', n(roof.vertices[i].y), '30', n(roofZ));
+      p('11', n(roof.vertices[next].x), '21', n(roof.vertices[next].y), '31', n(roofZ));
     }
   }
+
+  // Zone and site-pad footprints
+  for (const zone of document.zones) {
+    if (zone.geometry) emitClosedLoop(zone.geometry.vertices, 'ZONES', 0);
+  }
+  for (const pad of document.settings.site.flatPads) emitClosedLoop(pad.vertices, 'SITE-PADS', pad.elevation);
 
   // Wiring polylines
   for (const wire of document.wiringPolylines) {

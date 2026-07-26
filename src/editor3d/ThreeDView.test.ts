@@ -113,3 +113,116 @@ describe('3D scene floor parity between addFloors and inline derivation', () => 
     expect(floorMeshes(parent)).toHaveLength(0);
   });
 });
+
+describe('3D region scene geometry', () => {
+  it('extrudes a slab horizontally with a ray-transparent shaft hole in plan coordinates', () => {
+    const document = createDefaultProject();
+    const layer = document.layers[0];
+    layer.elevation = 1;
+    const slabId = createId();
+    document.slabs.push({
+      id: slabId, layerId: layer.id, elevation: 0.5, thickness: 0.25,
+      vertices: [{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 4 }, { x: 0, y: 4 }],
+      openings: [[{ x: 2, y: 1 }, { x: 4, y: 1 }, { x: 4, y: 3 }, { x: 2, y: 3 }]],
+    });
+    const parent = new THREE.Group();
+    addDocumentScene(parent, document, new Set([layer.id]), []);
+    const mesh = parent.getObjectByName(`slab:${slabId}`);
+    expect(mesh).toBeInstanceOf(THREE.Mesh);
+    const slab = mesh as THREE.Mesh<THREE.ExtrudeGeometry>;
+    const shape = slab.geometry.parameters.shapes as THREE.Shape;
+    expect(shape.holes).toHaveLength(1);
+    parent.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(slab);
+    expect(bounds.min.x).toBeCloseTo(0);
+    expect(bounds.min.y).toBeCloseTo(1.5);
+    expect(bounds.min.z).toBeCloseTo(-4);
+    expect(bounds.max.x).toBeCloseTo(6);
+    expect(bounds.max.y).toBeCloseTo(1.75);
+    expect(bounds.max.z).toBeCloseTo(0);
+
+    const throughSolid = new THREE.Raycaster(new THREE.Vector3(1, 10, -2), new THREE.Vector3(0, -1, 0)).intersectObject(slab);
+    const throughShaft = new THREE.Raycaster(new THREE.Vector3(3, 10, -2), new THREE.Vector3(0, -1, 0)).intersectObject(slab);
+    expect(throughSolid.length).toBeGreaterThan(0);
+    expect(throughShaft).toHaveLength(0);
+  });
+
+  it('adds project-global site pads as horizontal surfaces at their elevations', () => {
+    const document = createDefaultProject();
+    const padId = createId();
+    document.settings.site.flatPads.push({
+      id: padId, name: 'Terrain pad', elevation: -0.4,
+      vertices: [{ x: -2, y: 1 }, { x: 3, y: 1 }, { x: 3, y: 5 }, { x: -2, y: 5 }],
+    });
+    const parent = new THREE.Group();
+
+    addDocumentScene(parent, document, new Set(), [`site-pad:${padId}`]);
+
+    const pad = parent.getObjectByName(`site-pad:${padId}`);
+    expect(pad).toBeInstanceOf(THREE.Mesh);
+    parent.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(pad!);
+    expect(bounds.min.x).toBeCloseTo(-2);
+    expect(bounds.max.x).toBeCloseTo(3);
+    expect(bounds.min.y).toBeCloseTo(-0.4);
+    expect(bounds.max.y).toBeCloseTo(-0.4);
+    expect(bounds.min.z).toBeCloseTo(-5);
+    expect(bounds.max.z).toBeCloseTo(-1);
+  });
+
+  it('skips malformed legacy site pads instead of passing them to ShapeGeometry triangulation', () => {
+    const document = createDefaultProject();
+    const padId = createId();
+    document.settings.site.flatPads.push({
+      id: padId, name: 'Legacy bow tie', elevation: 0,
+      vertices: [{ x: 0, y: 0 }, { x: 2, y: 2 }, { x: 0, y: 2 }, { x: 2, y: 0 }],
+    });
+    const parent = new THREE.Group();
+    addDocumentScene(parent, document, new Set(), [`site-pad:${padId}`]);
+    expect(parent.getObjectByName(`site-pad:${padId}`)).toBeUndefined();
+  });
+
+  it('adds an upper-layer elevation exactly once to a layer-relative flat roof elevation', () => {
+    const document = createDefaultProject();
+    document.layers[0].elevation = 4.2;
+    const roofId = createId();
+    document.roofs.push({
+      id: roofId, layerId: document.layers[0].id, roofType: 'flat',
+      vertices: [{ x: -2, y: 1 }, { x: 3, y: 1 }, { x: 3, y: 5 }, { x: -2, y: 5 }],
+      pitch: 0, overhang: 0.3, fasciaDepth: 0.15, elevation: 0, thickness: 0.2, ridgeDirection: 0,
+    });
+    const parent = new THREE.Group();
+    addDocumentScene(parent, document, new Set([document.layers[0].id]), []);
+    const roof = parent.getObjectByName(`roof:${roofId}`)!;
+    parent.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(roof);
+
+    expect(bounds.min.x).toBeCloseTo(-2);
+    expect(bounds.max.x).toBeCloseTo(3);
+    expect(bounds.min.y).toBeCloseTo(4.2);
+    expect(bounds.max.y).toBeCloseTo(4.4);
+    expect(bounds.min.z).toBeCloseTo(-5);
+    expect(bounds.max.z).toBeCloseTo(-1);
+  });
+
+  it('skips 3D extrusion for slabs and roofs with invalid collinear outer rings', () => {
+    const document = createDefaultProject();
+    const layer = document.layers[0];
+    const badSlabId = createId();
+    const badRoofId = createId();
+    // Collinear vertices — zero area, schema-valid legacy
+    document.slabs.push({
+      id: badSlabId, layerId: layer.id, elevation: 0, thickness: 0.2,
+      vertices: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }], openings: [],
+    });
+    document.roofs.push({
+      id: badRoofId, layerId: layer.id, roofType: 'flat',
+      vertices: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }],
+      pitch: 0, overhang: 0, fasciaDepth: 0, elevation: 0, thickness: 0.2, ridgeDirection: 0,
+    });
+    const parent = new THREE.Group();
+    addDocumentScene(parent, document, new Set([layer.id]), []);
+    expect(parent.getObjectByName(`slab:${badSlabId}`)).toBeUndefined();
+    expect(parent.getObjectByName(`roof:${badRoofId}`)).toBeUndefined();
+  });
+});

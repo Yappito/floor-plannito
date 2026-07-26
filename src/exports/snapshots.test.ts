@@ -87,6 +87,21 @@ describe('compareSnapshots', () => {
     const diff = compareSnapshots(a, b);
     expect(diff.totalAdded).toBeGreaterThan(0);
   });
+
+  it('counts zones in the explicit snapshot entity list', () => {
+    const doc = createDefaultProject('Test', 'metric');
+    const before = createSnapshot(doc, 'Before');
+    doc.zones.push({
+      id: createId(), name: 'Added zone', color: '#335577',
+      geometry: { layerId: doc.layers[0].id, vertices: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 2 }] },
+    });
+    const after = createSnapshot(doc, 'After');
+
+    expect(compareSnapshots(before, after)).toMatchObject({
+      totalAdded: 1,
+      added: [{ entityType: 'zones', count: 1 }],
+    });
+  });
 });
 
 describe('entityCountDiff', () => {

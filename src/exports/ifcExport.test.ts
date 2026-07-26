@@ -85,6 +85,27 @@ describe('exportToIfc', () => {
     expect(result).toContain('Living Room');
   });
 
+  it('uses an arbitrary profile with declared inner curves for slab shaft voids', () => {
+    const doc = createDefaultProject('Slab void');
+    const layerId = doc.layers[0].id;
+    doc.slabs.push({
+      id: createId(), layerId, thickness: 0.2, elevation: 0,
+      vertices: [{ x: 0, y: 0 }, { x: 8, y: 0 }, { x: 8, y: 6 }, { x: 0, y: 6 }],
+      openings: [[{ x: 2, y: 2 }, { x: 4, y: 2 }, { x: 4, y: 4 }, { x: 2, y: 4 }]],
+    });
+
+    const result = exportToIfc(doc);
+    const profile = result.match(/#\d+=IFCARBITRARYPROFILEDEFWITHVOIDS\(\.AREA\.,\$,(#\d+),\((#\d+)\)\);/);
+
+    expect(profile).not.toBeNull();
+    expect(result).toContain(`${profile![1]}=IFCPOLYLINE(`);
+    expect(result).toContain(`${profile![2]}=IFCPOLYLINE(`);
+    expect(result).not.toContain('IFCARBITRARYCLOSEDPROFILEDEF');
+    expect(result).toContain('IFCEXTRUDEDAREASOLID(');
+    expect(result).not.toContain('IFCEXTRIUDEDAREASOLID(');
+    expect(result).toContain('IFCSLAB(');
+  });
+
   it('is deterministic with same input', () => {
     const doc = createDefaultProject('Deterministic');
     const result1 = exportToIfc(doc);
@@ -169,5 +190,100 @@ describe('exportToIfc', () => {
     for (const ref of allRefs) {
       expect(declared.has(ref)).toBe(true);
     }
+  });
+
+  // ── P5.3 repair cycle 2: IFC validity ───────────────────
+
+  it('uses IFCAXIS2PLACEMENT3D (not IFCLOCALPLACEMENT) as the slab extruded solid Position', () => {
+    const doc = createDefaultProject('SolidPos');
+    const layerId = doc.layers[0].id;
+    doc.slabs.push({
+      id: createId(), layerId, thickness: 0.2, elevation: 0,
+      vertices: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }],
+      openings: [],
+    });
+    const result = exportToIfc(doc);
+    // Find the IFCEXTRUDEDAREASOLID line: IFCEXTRUDEDAREASOLID(Profile,Position,Direction,Depth)
+    const solidMatch = result.match(/#(\d+)=IFCEXTRUDEDAREASOLID\((#\d+),(#\d+),(#\d+),([\d.]+)\);/);
+    expect(solidMatch).not.toBeNull();
+    const positionRef = solidMatch![3]; // 2nd arg = Position
+    expect(result).toContain(`${positionRef}=IFCAXIS2PLACEMENT3D(`);
+    expect(result).not.toContain(`${positionRef}=IFCLOCALPLACEMENT(`);
+  });
+
+  it('applies slab elevation once via product placement with the solid axis at origin Z=0', () => {
+    const doc = createDefaultProject('ElevOnce');
+    const layerId = doc.layers[0].id;
+    doc.layers[0].elevation = 3.0;
+    doc.slabs.push({
+      id: createId(), layerId, thickness: 0.2, elevation: 0.5,
+      vertices: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }],
+      openings: [],
+    });
+    const result = exportToIfc(doc);
+    // The solid's IFCAXIS2PLACEMENT3D should reference a IFCCARTESIANPOINT at Z=0
+    const solidMatch = result.match(/#(\d+)=IFCEXTRUDEDAREASOLID\((#\d+),(#\d+),(#\d+),/);
+    expect(solidMatch).not.toBeNull();
+    const axisRef = solidMatch![3]; // 2nd arg = Position
+    // Extract the IFCCARTESIANPOINT ref from the axis placement
+    const axisLine = result.match(new RegExp(`${axisRef.replace('#', '#')}=IFCAXIS2PLACEMENT3D\\((#\\d+)`));
+    expect(axisLine).not.toBeNull();
+    const pointRef = axisLine![1];
+    expect(result).toContain(`${pointRef}=IFCCARTESIANPOINT((0.000000,0.000000,0.000000));`);
+    // The product IFCSLAB should reference an IFCLOCALPLACEMENT whose point Z = 3.5
+    const slabMatch = result.match(/#(\d+)=IFCSLAB\([^)]*,(#\d+),/);
+    expect(slabMatch).not.toBeNull();
+    const productPlacementRef = slabMatch![2];
+    const placementLine = result.match(new RegExp(`${productPlacementRef}=IFCLOCALPLACEMENT\\((?:[^,]*,)?(#\\d+)\\);`));
+    expect(placementLine).not.toBeNull();
+    const placementPointRef = placementLine![1];
+    expect(result).toContain(`${placementPointRef}=IFCCARTESIANPOINT((0.000000,0.000000,3.500000));`);
+  });
+
+  it('exports a second-layer slab at its owning layer elevation', () => {
+    const doc = createDefaultProject('SecondLayer');
+    doc.layers.push({ ...doc.layers[0], id: createId(), name: 'Upper', elevation: 5.0 });
+    const upperLayerId = doc.layers[1].id;
+    doc.slabs.push({
+      id: createId(), layerId: upperLayerId, thickness: 0.2, elevation: 0.5,
+      vertices: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }],
+      openings: [],
+    });
+    const result = exportToIfc(doc);
+    // The IFCSLAB product placement should have Z = 5.5
+    expect(result).toContain('5.500000');
+  });
+
+  it('maps roof types to valid IFC2x3 roof enum values', () => {
+    const baseDoc = createDefaultProject('RoofEnums');
+    const layerId = baseDoc.layers[0].id;
+    for (const roofType of ['flat', 'shed', 'gable', 'hip'] as const) {
+      const doc = createDefaultProject(`Roof_${roofType}`);
+      doc.layers[0].id = layerId;
+      doc.roofs.push({
+        id: createId(), layerId, roofType,
+        vertices: [{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 3, y: 3 }, { x: 0, y: 3 }],
+        pitch: 0, overhang: 0.3, fasciaDepth: 0.15, elevation: 0, thickness: 0.2, ridgeDirection: 0,
+      });
+      const result = exportToIfc(doc);
+      const expectedEnum = roofType === 'flat' ? '.FLAT_ROOF.'
+        : roofType === 'shed' ? '.SHED_ROOF.'
+        : roofType === 'gable' ? '.GABLE_ROOF.'
+        : '.HIP_ROOF.';
+      expect(result).toContain(expectedEnum);
+      expect(result).not.toMatch(/\.'[A-Z]+'\./);
+    }
+  });
+
+  it('skips slabs with invalid outer rings from IFC export', () => {
+    const doc = createDefaultProject('SkipBad');
+    const layerId = doc.layers[0].id;
+    doc.slabs.push({
+      id: createId(), layerId, thickness: 0.2, elevation: 0,
+      vertices: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }], // collinear, zero area
+      openings: [],
+    });
+    const result = exportToIfc(doc);
+    expect(result).not.toContain('IFCSLAB(');
   });
 });

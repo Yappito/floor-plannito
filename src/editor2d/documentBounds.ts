@@ -50,6 +50,10 @@ export function boundsForDocument(document: ProjectDocument): WorldBounds {
   document.leaders.forEach((leader) => { for (const p of leader.points) points.push(p); });
   document.markers.forEach((marker) => points.push(marker.position));
   document.revisionClouds.forEach((cloud) => { for (const v of cloud.vertices) points.push(v); });
+  document.slabs.forEach((slab) => { for (const vertex of slab.vertices) points.push(vertex); });
+  document.zones.forEach((zone) => { if (zone.geometry) for (const vertex of zone.geometry.vertices) points.push(vertex); });
+  document.roofs.forEach((roof) => { for (const vertex of roof.vertices) points.push(vertex); });
+  document.settings.site.flatPads.forEach((pad) => { for (const vertex of pad.vertices) points.push(vertex); });
   document.backgrounds.forEach((background) => {
     points.push(...[
       { x: 0, y: 0 },

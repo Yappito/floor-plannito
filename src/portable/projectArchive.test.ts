@@ -39,6 +39,19 @@ async function fixture() {
   row.document.vertices.push({ id: startVertexId, layerId, x: 0, y: 0 }, { id: endVertexId, layerId, x: 4, y: 0 });
   row.document.walls.push({ id: wallId, layerId, startVertexId, endVertexId, thickness: .2, height: 2.7 });
   row.document.openings.push({ id: createId(), layerId, wallId, kind: 'door', offset: 1, width: .9, sillHeight: 0, height: 2.1, hingeSide: 'end', swingSide: 'negative', subtype: 'hinged' as const });
+  row.document.slabs.push({
+    id: createId(), layerId, thickness: 0.2, elevation: 0,
+    vertices: [{ x: 0, y: 0 }, { x: 8, y: 0 }, { x: 8, y: 6 }, { x: 0, y: 6 }],
+    openings: [[{ x: 2, y: 2 }, { x: 4, y: 2 }, { x: 4, y: 4 }, { x: 2, y: 4 }]],
+  });
+  row.document.zones.push({
+    id: createId(), name: 'Archive zone', color: '#335577',
+    geometry: { layerId, vertices: [{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 0, y: 3 }] },
+  });
+  row.document.settings.site.flatPads.push({
+    id: createId(), name: 'Archive pad', elevation: -0.2,
+    vertices: [{ x: -3, y: -3 }, { x: -1, y: -3 }, { x: -2, y: -1 }],
+  });
   await saveProject(db, row.document, 0); await putAsset(db, row.id, metadata, blob);
   return { db, row, archive: await createProjectArchive(db, row.document) };
 }
@@ -103,6 +116,50 @@ describe('portable project archives', () => {
     expect(manifest).toMatchObject({ format: 'floor-plannito', formatVersion: 1, projectSchemaVersion: 2 });
     const validated = await validateProjectArchive(archive); expect(validated.document.id).not.toBe(row.id); expect(validated.document.assets[0].id).not.toBe(row.document.assets[0].id); expect(validated.document.openings[0]).toMatchObject({ hingeSide: 'end', swingSide: 'negative' });
     const imported = await importProjectArchive(db, archive); expect(imported.document.backgrounds[0].assetId).toBe(imported.document.assets[0].id); expect(imported.document.openings[0]).toMatchObject({ hingeSide: 'end', swingSide: 'negative' }); expect(await db.projects.count()).toBe(2); expect(await db.assets.where('projectId').equals(imported.id).count()).toBe(1);
+  });
+
+  it('keeps archive format 1 while round-tripping slab openings, placed zones, and global site pads', async () => {
+    const { row, archive } = await fixture();
+    const entries = unzipSync(new Uint8Array(await archive.arrayBuffer()));
+    const manifest = JSON.parse(strFromU8(entries['manifest.json']));
+
+    const validated = await validateProjectArchive(archive);
+
+    expect(manifest).toMatchObject({ formatVersion: 1, projectSchemaVersion: 2 });
+    expect(validated.document.slabs[0].openings).toEqual(row.document.slabs[0].openings);
+    expect(validated.document.zones[0]).toEqual(row.document.zones[0]);
+    expect(validated.document.zones[0].geometry?.layerId).toBe(row.document.layers[0].id);
+    expect(validated.document.settings.site.flatPads).toEqual(row.document.settings.site.flatPads);
+    expect(validated.document.settings.site.flatPads[0].id).toBe(row.document.settings.site.flatPads[0].id);
+  });
+
+  it('rejects malicious new region geometry at the archive schema boundary', async () => {
+    const { archive } = await fixture();
+    const crossedZone = await rewrite(archive, (entries) => {
+      const project = JSON.parse(strFromU8(entries['project.json']));
+      project.zones[0].geometry.vertices = [{ x: 0, y: 0 }, { x: 3, y: 3 }, { x: 0, y: 3 }, { x: 3, y: 0 }];
+      entries['project.json'] = strToU8(JSON.stringify(project));
+    });
+    await expect(validateProjectArchive(crossedZone)).rejects.toThrow(/valid project document/i);
+
+    const outsideOpening = await rewrite(archive, (entries) => {
+      const project = JSON.parse(strFromU8(entries['project.json']));
+      project.slabs[0].openings[0] = [{ x: 7, y: 5 }, { x: 9, y: 5 }, { x: 7, y: 7 }];
+      entries['project.json'] = strToU8(JSON.stringify(project));
+    });
+    await expect(validateProjectArchive(outsideOpening)).rejects.toThrow(/valid project document/i);
+  });
+
+  it('preserves malformed legacy site-pad geometry for defensive outline-only consumers', async () => {
+    const { archive } = await fixture();
+    const vertices = [{ x: 0, y: 0 }, { x: 2, y: 2 }, { x: 0, y: 2 }, { x: 2, y: 0 }];
+    const legacyPad = await rewrite(archive, (entries) => {
+      const project = JSON.parse(strFromU8(entries['project.json']));
+      project.settings.site.flatPads[0].vertices = vertices;
+      entries['project.json'] = strToU8(JSON.stringify(project));
+    });
+    const validated = await validateProjectArchive(legacyPad);
+    expect(validated.document.settings.site.flatPads[0].vertices).toEqual(vertices);
   });
 
   it('normalizes project and stored asset metadata consistently during import', async () => {

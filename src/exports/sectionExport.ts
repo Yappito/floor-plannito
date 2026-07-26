@@ -1,5 +1,6 @@
 import type { ProjectDocument, SectionLine, Elevation } from '../domain/model';
 import { indexProjectDocument } from '../domain/documentIndexes';
+import { classifyPointInPolygon } from '../geometry/regionGeometry';
 
 export interface SectionCutElement {
   kind: 'wall-cut' | 'wall-background' | 'slab-cut' | 'roof-cut' | 'opening-void' | 'stair-cut' | 'column-cut' | 'beam-cut';
@@ -73,18 +74,18 @@ export function deriveSectionCut(
   }
 
   const indexes = indexProjectDocument(document);
+  const layersById = new Map(document.layers.map((layer) => [layer.id, layer]));
   const elements: SectionCutElement[] = [];
-  const levelElevations = new Map<string, number>();
+  // Physical entity placement uses the owning layer's elevation (matching 3D).
+  // Level datums are reserved for annotation only and read directly from `level.datumElevation`.
+  const layerElevations = new Map<string, number>();
   const maxLevelElevation = document.levels.length > 0
     ? Math.max(...document.levels.map((l) => l.datumElevation))
     : 0;
 
-  // Collect level datums
+  // Collect owning-layer elevations for physical entities
   for (const layer of document.layers) {
-    const level = document.levels.find((l) => l.id === layer.levelId);
-    if (level) {
-      levelElevations.set(layer.id, level.datumElevation);
-    }
+    layerElevations.set(layer.id, layer.elevation);
   }
 
   // Find walls intersecting the section line
@@ -98,8 +99,8 @@ export function deriveSectionCut(
     if (!intersection) continue;
 
     const offsetX = projectPointOnSectionLine(intersection.x, intersection.y, sx, sy, ex, ey);
-    const wallLayer = document.layers.find((l) => l.id === wall.layerId);
-    const baseElev = wallLayer ? (levelElevations.get(wallLayer.id) ?? 0) : 0;
+    const wallLayer = layersById.get(wall.layerId);
+    const baseElev = wallLayer ? (layerElevations.get(wallLayer.id) ?? 0) : 0;
     const wallAngle = Math.atan2(endV.y - startV.y, endV.x - startV.x);
     const sectionAngle = Math.atan2(ey - sy, ex - sx);
     let angleDiff = Math.abs(wallAngle - sectionAngle);
@@ -180,31 +181,50 @@ export function deriveSectionCut(
 
   // Find slabs crossing the section line
   for (const slab of document.slabs) {
-    const layer = document.layers.find((l) => l.id === slab.layerId);
-    const baseElev = layer ? (levelElevations.get(slab.layerId) ?? 0) + slab.elevation : 0;
+    const layer = layersById.get(slab.layerId);
+    const baseElev = layer ? (layerElevations.get(slab.layerId) ?? 0) + slab.elevation : 0;
+    const openingBounds = slab.openings.map((opening) => ({
+      opening,
+      minX: Math.min(...opening.map((point) => point.x)), maxX: Math.max(...opening.map((point) => point.x)),
+      minY: Math.min(...opening.map((point) => point.y)), maxY: Math.max(...opening.map((point) => point.y)),
+    }));
 
-    for (let i = 0; i < slab.vertices.length; i++) {
-      const vi = slab.vertices[i];
-      const vj = slab.vertices[(i + 1) % slab.vertices.length];
-      const intersection = lineSegmentIntersection(sx, sy, ex, ey, vi.x, vi.y, vj.x, vj.y);
-      if (intersection) {
-        const offsetX = projectPointOnSectionLine(intersection.x, intersection.y, sx, sy, ex, ey);
-        elements.push({
-          kind: 'slab-cut',
-          offsetX,
-          baseElevation: baseElev,
-          width: 0.2,
-          height: slab.thickness,
-          label: '',
-        });
+    const crossings = [0, 1];
+    for (const ring of [slab.vertices, ...slab.openings]) {
+      for (let index = 0; index < ring.length; index += 1) {
+        const start = ring[index];
+        const end = ring[(index + 1) % ring.length];
+        const intersection = lineSegmentIntersection(sx, sy, ex, ey, start.x, start.y, end.x, end.y);
+        if (intersection) crossings.push(intersection.t);
       }
+    }
+    crossings.sort((a, b) => a - b);
+    const uniqueCrossings = crossings.filter((value, index) => index === 0 || Math.abs(value - crossings[index - 1]) > 1e-9);
+    for (let index = 0; index < uniqueCrossings.length - 1; index += 1) {
+      const startT = uniqueCrossings[index];
+      const endT = uniqueCrossings[index + 1];
+      if (endT - startT <= 1e-9) continue;
+      const middleT = (startT + endT) / 2;
+      const middle = { x: sx + (ex - sx) * middleT, y: sy + (ey - sy) * middleT };
+      const inOuterRing = classifyPointInPolygon(middle, slab.vertices) !== 'outside';
+      const inOpening = openingBounds.some((bounds) => middle.x >= bounds.minX && middle.x <= bounds.maxX && middle.y >= bounds.minY && middle.y <= bounds.maxY
+        && classifyPointInPolygon(middle, bounds.opening) !== 'outside');
+      if (!inOuterRing || inOpening) continue;
+      elements.push({
+        kind: 'slab-cut',
+        offsetX: middleT * totalWidth,
+        baseElevation: baseElev,
+        width: (endT - startT) * totalWidth,
+        height: slab.thickness,
+        label: '',
+      });
     }
   }
 
   // Find stairs near the section line (by checking bounding area)
   for (const stair of document.stairs) {
-    const layer = document.layers.find((l) => l.id === stair.layerId);
-    const baseElev = layer ? (levelElevations.get(stair.layerId) ?? 0) : 0;
+    const layer = layersById.get(stair.layerId);
+    const baseElev = layer ? (layerElevations.get(stair.layerId) ?? 0) : 0;
     const stairMidX = (stair.startX + stair.endX) / 2;
     const stairMidY = (stair.startY + stair.endY) / 2;
     const dist = pointDistanceToSectionLine(stairMidX, stairMidY, sx, sy, ex, ey);
@@ -223,8 +243,8 @@ export function deriveSectionCut(
 
   // Find roofs near the section line
   for (const roof of document.roofs) {
-    const layer = document.layers.find((l) => l.id === roof.layerId);
-    const baseElev = layer ? (levelElevations.get(roof.layerId) ?? 0) + roof.elevation : 0;
+    const layer = layersById.get(roof.layerId);
+    const baseElev = layer ? (layerElevations.get(roof.layerId) ?? 0) + roof.elevation : 0;
     // Check if any roof edge intersects the section line
     for (let i = 0; i < roof.vertices.length; i++) {
       const vi = roof.vertices[i];
@@ -247,8 +267,8 @@ export function deriveSectionCut(
 
   // Find columns near the section line
   for (const column of document.columns) {
-    const layer = document.layers.find((l) => l.id === column.layerId);
-    const baseElev = layer ? (levelElevations.get(column.layerId) ?? 0) : 0;
+    const layer = layersById.get(column.layerId);
+    const baseElev = layer ? (layerElevations.get(column.layerId) ?? 0) : 0;
     const dist = pointDistanceToSectionLine(column.x, column.y, sx, sy, ex, ey);
     if (dist < 0.5) {
       const offsetX = projectPointOnSectionLine(column.x, column.y, sx, sy, ex, ey);
@@ -271,8 +291,8 @@ export function deriveSectionCut(
     const dist = pointDistanceToSectionLine(beamMidX, beamMidY, sx, sy, ex, ey);
     if (dist < 0.5) {
       const offsetX = projectPointOnSectionLine(beamMidX, beamMidY, sx, sy, ex, ey);
-      const layer = document.layers.find((l) => l.id === beam.layerId);
-      const baseElev = layer ? (levelElevations.get(beam.layerId) ?? 0) + beam.elevation : 0;
+      const layer = layersById.get(beam.layerId);
+      const baseElev = layer ? (layerElevations.get(beam.layerId) ?? 0) + beam.elevation : 0;
       elements.push({
         kind: 'beam-cut',
         offsetX,
@@ -461,9 +481,8 @@ export function deriveElevationView(
     if (faceW < 0.05) continue;
 
     const layer = document.layers.find((l) => l.id === wall.layerId);
-    const baseElev = layer && document.levels.find((lev) => lev.id === layer.levelId)
-      ? document.levels.find((lev) => lev.id === layer.levelId)!.datumElevation
-      : 0;
+    // Physical entity placement uses the owning layer's elevation (matching 3D and deriveSectionCut).
+    const baseElev = layer ? layer.elevation : 0;
 
     // Check openings on this wall
     const wallOpenings = indexes.openingsByWallId.get(wall.id) ?? [];

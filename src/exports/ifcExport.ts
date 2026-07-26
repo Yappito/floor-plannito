@@ -8,6 +8,7 @@
  */
 import type { ProjectDocument } from '../domain/model';
 import { distance } from '../geometry/vector';
+import { validateSimpleNonzeroRing } from '../geometry/regionGeometry';
 
 // ── ID allocation ──────────────────────────────────────────────
 // Store IDs as integers internally; format #N in a single function.
@@ -103,6 +104,7 @@ interface IfcWall extends IfcEntity {
 interface IfcSlab extends IfcEntity {
   name: string;
   vertices: { x: number; y: number }[];
+  openings: { x: number; y: number }[][];
   thickness: number;
   elevation: number;
 }
@@ -224,6 +226,12 @@ export function exportToIfc(document: ProjectDocument): string {
   // Get the first layer's elevation for default positioning
   const defaultLayerElevation = document.layers.length > 0 ? document.layers[0].elevation : 0;
 
+  // Resolve the elevation of the layer that owns each entity. Falls back to
+  // defaultLayerElevation when the layer is missing (matches wall behaviour).
+  const layerElevationById = new Map<string, number>();
+  for (const layer of document.layers) layerElevationById.set(layer.id, layer.elevation);
+  const owningLayerElevation = (layerId: string): number => layerElevationById.get(layerId) ?? defaultLayerElevation;
+
   // Collect walls
   const walls: IfcWall[] = [];
   for (const wall of document.walls) {
@@ -248,8 +256,9 @@ export function exportToIfc(document: ProjectDocument): string {
       id: nextId(),
       name: `Slab ${slabs.length + 1}`,
       vertices: slab.vertices,
+      openings: slab.openings,
       thickness: slab.thickness,
-      elevation: defaultLayerElevation + slab.elevation,
+      elevation: owningLayerElevation(slab.layerId) + slab.elevation,
     });
   }
 
@@ -344,7 +353,7 @@ export function exportToIfc(document: ProjectDocument): string {
       name: `Roof ${roofs.length + 1}`,
       vertices: roof.vertices,
       roofType: roof.roofType,
-      elevation: defaultLayerElevation + roof.elevation,
+      elevation: owningLayerElevation(roof.layerId) + roof.elevation,
       pitch: roof.pitch,
     });
   }
@@ -464,6 +473,13 @@ export function exportToIfc(document: ProjectDocument): string {
     return fmtId(profId);
   }
 
+  function createArbitraryProfileDefWithVoids(outerCurveId: string, innerCurveIds: string[]): string {
+    if (innerCurveIds.length === 0) return createArbitraryClosedProfileDef(outerCurveId);
+    const profId = nextId();
+    p(`${fmtId(profId)}=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,${outerCurveId},(${innerCurveIds.join(',')}));`);
+    return fmtId(profId);
+  }
+
   function createLocalPlacement(x: number, y: number, z: number, parent?: string): string {
     const pointId = nextId();
     const placementId = nextId();
@@ -474,6 +490,33 @@ export function exportToIfc(document: ProjectDocument): string {
       p(`${fmtId(placementId)}=IFCLOCALPLACEMENT($,${fmtId(pointId)});`);
     }
     return fmtId(placementId);
+  }
+
+  /**
+   * Create an IFCAXIS2PLACEMENT3D at (x,y,z) with optional axis/ref directions.
+   * Used as the Position argument of IFCEXTRUDEDAREASOLID, which requires an
+   * IfcAxis2Placement3D — not an IfcLocalPlacement (which is a product
+   * ObjectPlacement, not a geometric placement).
+   */
+  function createAxis2Placement3D(x: number, y: number, z: number, axisId?: string, refDirId?: string): string {
+    const pointId = nextId();
+    const placementId = nextId();
+    p(`${fmtId(pointId)}=IFCCARTESIANPOINT((${fin(x)},${fin(y)},${fin(z)}));`);
+    const axis = axisId ?? '$';
+    const ref = refDirId ?? '$';
+    p(`${fmtId(placementId)}=IFCAXIS2PLACEMENT3D(${fmtId(pointId)},${axis},${ref});`);
+    return fmtId(placementId);
+  }
+
+  /** Map internal roof types to IFC2x3 IfcRoofEnum enumeration values. */
+  function ifcRoofEnum(roofType: string): string {
+    switch (roofType) {
+      case 'flat': return '.FLAT_ROOF.';
+      case 'shed': return '.SHED_ROOF.';
+      case 'gable': return '.GABLE_ROOF.';
+      case 'hip': return '.HIP_ROOF.';
+      default: return '.FREEFORM_ROOF.';
+    }
   }
 
   // Walls
@@ -519,7 +562,7 @@ export function exportToIfc(document: ProjectDocument): string {
     p(`${fmtId(extDir)}=IFCDIRECTION((${fin(ux)},${fin(uy)},0.));`);
 
     const repId = nextId();
-    p(`${fmtId(repId)}=IFCEXTRIUDEDAREASOLID(${profId},${fmtId(axis2Placement)},${fmtId(extDir)},${fin(wallLen)});`);
+    p(`${fmtId(repId)}=IFCEXTRUDEDAREASOLID(${profId},${fmtId(axis2Placement)},${fmtId(extDir)},${fin(wallLen)});`);
 
     // Shape representation
     const shapeRepId = nextId();
@@ -601,22 +644,27 @@ export function exportToIfc(document: ProjectDocument): string {
   // Slabs
   for (const slab of slabs) {
     if (slab.vertices.length < 3) continue;
+    if (validateSimpleNonzeroRing(slab.vertices).valid === false) continue;
     const polylineId = createPolylineRep(slab.vertices, 0);
-    const profId = createArbitraryClosedProfileDef(polylineId);
+    const openingPolylineIds = slab.openings.map((opening) => createPolylineRep(opening, 0));
+    const profId = createArbitraryProfileDefWithVoids(polylineId, openingPolylineIds);
     const extDir = nextId();
     p(`${fmtId(extDir)}=IFCDIRECTION((0.,0.,1.));`);
-    const slabPlacementId = createLocalPlacement(0, 0, slab.elevation);
+    // The extruded solid's Position requires an IFCAXIS2PLACEMENT3D at origin.
+    // Elevation is applied once via the product's IFCLOCALPLACEMENT below.
+    const solidPlacementId = createAxis2Placement3D(0, 0, 0);
     const repId = nextId();
-    p(`${fmtId(repId)}=IFCEXTRIUDEDAREASOLID(${profId},${slabPlacementId},${fmtId(extDir)},${fin(slab.thickness)});`);
+    p(`${fmtId(repId)}=IFCEXTRUDEDAREASOLID(${profId},${solidPlacementId},${fmtId(extDir)},${fin(slab.thickness)});`);
     const shapeRepId = nextId();
     p(`${fmtId(shapeRepId)}=IFCSHAPEREPRESENTATION(${fmtId(contextId)},${ifcString('Body')},${ifcString('SweptSolid')},(${fmtId(repId)}));`);
     const prodShapeId = nextId();
     p(`${fmtId(prodShapeId)}=IFCPRODUCTDEFINITIONSHAPE($,$,(${fmtId(shapeRepId)}));`);
 
-    const slabPlacement2 = createLocalPlacement(0, 0, slab.elevation);
+    const slabElevation = slab.elevation;
+    const slabProductPlacement = createLocalPlacement(0, 0, slabElevation);
 
     const slabId = nextId();
-    p(`${fmtId(slabId)}=IFCSLAB(${ifcString(slab.name)},${fmtId(ownerHistoryId)},${ifcString(slab.name)},$,.NOTDEFINED.,${slabPlacement2},${prodShapeId},.FLOOR.);`);
+    p(`${fmtId(slabId)}=IFCSLAB(${ifcString(slab.name)},${fmtId(ownerHistoryId)},${ifcString(slab.name)},$,.NOTDEFINED.,${slabProductPlacement},${prodShapeId},.FLOOR.);`);
   }
 
   // Columns
@@ -643,21 +691,24 @@ export function exportToIfc(document: ProjectDocument): string {
   // Roofs
   for (const roof of roofs) {
     if (roof.vertices.length < 3) continue;
+    if (validateSimpleNonzeroRing(roof.vertices).valid === false) continue;
     const polylineId = createPolylineRep(roof.vertices, 0);
     const profId = createArbitraryClosedProfileDef(polylineId);
     const extDir = nextId();
     p(`${fmtId(extDir)}=IFCDIRECTION((0.,0.,1.));`);
-    const roofElevation = roof.elevation;
-    const roofPlacementId = createLocalPlacement(0, 0, roofElevation);
+    // The extruded solid's Position requires an IFCAXIS2PLACEMENT3D at origin.
+    // Elevation is applied once via the product's IFCLOCALPLACEMENT below.
+    const solidPlacementId = createAxis2Placement3D(0, 0, 0);
     const repId = nextId();
-    p(`${fmtId(repId)}=IFCEXTRIUDEDAREASOLID(${profId},${roofPlacementId},${fmtId(extDir)},${fin(0.2)});`);
+    p(`${fmtId(repId)}=IFCEXTRUDEDAREASOLID(${profId},${solidPlacementId},${fmtId(extDir)},${fin(0.2)});`);
     const shapeRepId = nextId();
     p(`${fmtId(shapeRepId)}=IFCSHAPEREPRESENTATION(${fmtId(contextId)},${ifcString('Body')},${ifcString('SweptSolid')},(${fmtId(repId)}));`);
     const prodShapeId = nextId();
     p(`${fmtId(prodShapeId)}=IFCPRODUCTDEFINITIONSHAPE($,$,(${fmtId(shapeRepId)}));`);
-    const roofPlacement2 = createLocalPlacement(0, 0, roofElevation);
+    const roofElevation = roof.elevation;
+    const roofProductPlacement = createLocalPlacement(0, 0, roofElevation);
     const roofId = nextId();
-    p(`${fmtId(roofId)}=IFCROOF(${ifcString(roof.name)},${fmtId(ownerHistoryId)},${ifcString(roof.name)},$,.NOTDEFINED.,${roofPlacement2},${prodShapeId},.${ifcString(roof.roofType.toUpperCase())}.);`);
+    p(`${fmtId(roofId)}=IFCROOF(${ifcString(roof.name)},${fmtId(ownerHistoryId)},${ifcString(roof.name)},$,.NOTDEFINED.,${roofProductPlacement},${prodShapeId},${ifcRoofEnum(roof.roofType)});`);
   }
 
   // Spaces from rooms
@@ -669,7 +720,7 @@ export function exportToIfc(document: ProjectDocument): string {
     p(`${fmtId(extDir)}=IFCDIRECTION((0.,0.,1.));`);
     const spacePlacementId = createLocalPlacement(0, 0, space.elevation);
     const repId = nextId();
-    p(`${fmtId(repId)}=IFCEXTRIUDEDAREASOLID(${profId},${spacePlacementId},${fmtId(extDir)},${fin(2.7)});`);
+    p(`${fmtId(repId)}=IFCEXTRUDEDAREASOLID(${profId},${spacePlacementId},${fmtId(extDir)},${fin(2.7)});`);
     const shapeRepId = nextId();
     p(`${fmtId(shapeRepId)}=IFCSHAPEREPRESENTATION(${fmtId(contextId)},${ifcString('Body')},${ifcString('SweptSolid')},(${fmtId(repId)}));`);
     const prodShapeId = nextId();

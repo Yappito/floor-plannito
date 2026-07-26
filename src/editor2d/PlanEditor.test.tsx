@@ -76,6 +76,46 @@ async function openStructuralTool(name: 'Column' | 'Beam' | 'Railing') {
   return screen.findByRole('dialog', { name: `Place ${name.toLowerCase()}` });
 }
 
+async function openRegionTool(name: 'Slab' | 'Zone' | 'Roof' | 'Site pad') {
+  const button = await screen.findByRole('button', { name });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  return screen.findByRole('dialog', { name: `Place ${name.toLowerCase()}` });
+}
+
+function continueRegionPlacement(dialog: HTMLElement) {
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Continue' }));
+}
+
+function polygonPointerDowns(editor: HTMLElement, points: readonly (readonly [number, number])[], pointerId = 90) {
+  for (const [clientX, clientY] of points) fireEvent.pointerDown(editor, { button: 0, pointerId, clientX, clientY });
+}
+
+function addRegionFixtures(document: ReturnType<typeof createDefaultProject>, includeOpening = true) {
+  const layerId = document.layers[0].id;
+  const slabId = createId();
+  const zoneId = createId();
+  const metadataZoneId = createId();
+  const roofId = createId();
+  const padId = createId();
+  document.slabs.push({
+    id: slabId, layerId, thickness: 0.2, elevation: 0,
+    vertices: [{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 6 }, { x: 0, y: 6 }],
+    openings: includeOpening ? [[{ x: 1, y: 1 }, { x: 2, y: 1 }, { x: 2, y: 2 }, { x: 1, y: 2 }]] : [],
+  });
+  document.zones.push(
+    { id: zoneId, name: 'North zone', color: '#336699', geometry: { layerId, vertices: [{ x: -4, y: 0 }, { x: -2, y: 0 }, { x: -3, y: 2 }] } },
+    { id: metadataZoneId, name: 'Metadata zone', color: '#884422', geometry: null },
+  );
+  document.roofs.push({
+    id: roofId, layerId, roofType: 'gable', pitch: 30, overhang: 0.3, fasciaDepth: 0.15,
+    elevation: 2.7, thickness: 0.2, ridgeDirection: Math.PI / 2,
+    vertices: [{ x: 0, y: -4 }, { x: 3, y: -4 }, { x: 1.5, y: -2 }],
+  });
+  document.settings.site.flatPads.push({ id: padId, name: 'Terrace', elevation: -0.1, vertices: [{ x: -5, y: -5 }, { x: -2, y: -5 }, { x: -3.5, y: -3 }] });
+  return { slabId, zoneId, metadataZoneId, roofId, padId };
+}
+
 function continueStructuralPlacement() {
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 }
@@ -1156,5 +1196,616 @@ describe('revision-cloud polygon placement interaction', () => {
     expect(editor.querySelector('.polygon-placement-preview')).toBeNull();
     expect(store.getState().document.revisionClouds).toHaveLength(0);
     expect(store.getState().undoStack).toHaveLength(0);
+  });
+});
+
+describe('region command availability and cancellation', () => {
+  it('Pro-gates all five commands, binds shaft openings to one editable slab, and cancels when locked', async () => {
+    const document = createDefaultProject();
+    addRegionFixtures(document, false);
+    const store = createDocumentStore(document);
+    const view = render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    for (const name of ['Slab', 'Shaft opening', 'Zone', 'Roof', 'Site pad']) {
+      expect(await screen.findByRole('button', { name })).toBeDisabled();
+    }
+
+    view.unmount();
+    useProModeStore.getState().setProfileDefault(true);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    for (const name of ['Slab', 'Zone', 'Roof', 'Site pad']) {
+      await waitFor(() => expect(screen.getByRole('button', { name })).toBeEnabled());
+    }
+    const shaftOpening = screen.getByRole('button', { name: 'Shaft opening' });
+    expect(shaftOpening).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Slab 1' }));
+    await waitFor(() => expect(shaftOpening).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Slab' }));
+    expect(await screen.findByRole('dialog', { name: 'Place slab' })).toBeInTheDocument();
+
+    store.getState().updateLayer(document.layers[0].id, { locked: true });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.queryByRole('dialog', { name: 'Place slab' })).not.toBeInTheDocument();
+    for (const name of ['Slab', 'Shaft opening', 'Zone', 'Roof']) expect(screen.getByRole('button', { name })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Site pad' })).toBeEnabled();
+    expect(store.getState().document.slabs).toHaveLength(1);
+    expect(store.getState().undoStack.map((entry) => entry.name)).toEqual(['Update layer']);
+  });
+
+  it('Escape closes a parameter dialog without a document or history write', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const dialog = await openRegionTool('Slab');
+    fireEvent.keyDown(within(dialog).getByRole('textbox', { name: 'Thickness' }), { key: 'Escape' });
+
+    expect(screen.queryByRole('dialog', { name: 'Place slab' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+    expect(store.getState().document.slabs).toEqual([]);
+    expect(store.getState().undoStack).toEqual([]);
+  });
+
+  it.each(['pointer cancel', 'tool change', 'layer change', 'Pro disable'] as const)('cancels on %s and ignores late completion events', async (cancellation) => {
+    useProModeStore.getState().setProfileDefault(true);
+    const document = createDefaultProject();
+    const secondLayerId = createId();
+    document.layers.push({ ...document.layers[0], id: secondLayerId, levelId: createId(), name: 'Upper', elevation: 3 });
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const dialog = await openRegionTool('Zone');
+    continueRegionPlacement(dialog);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    polygonPointerDowns(editor, [[400, 280], [500, 280]], 101);
+    expect(editor.querySelector('.polygon-placement-preview')).not.toBeNull();
+
+    if (cancellation === 'pointer cancel') fireEvent.pointerCancel(editor, { pointerId: 101 });
+    else if (cancellation === 'tool change') fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    else if (cancellation === 'layer change') useWorkspaceStore.getState().setActiveLayer(secondLayerId);
+    else useProModeStore.getState().setProfileDefault(false);
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true'));
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 101, clientX: 500, clientY: 380 });
+    fireEvent.pointerUp(editor, { button: 0, pointerId: 101, clientX: 500, clientY: 380 });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(store.getState().document.zones).toEqual([]);
+    expect(store.getState().undoStack).toEqual([]);
+    expect(editor.querySelector('.polygon-placement-preview')).toBeNull();
+  });
+});
+
+describe('outer region polygon placement', () => {
+  it('uses the shared numeric/CAD preview endpoints to add and undo one exact slab', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const dialog = await openRegionTool('Slab');
+    expect(within(dialog).getByRole('textbox', { name: 'Thickness' })).toHaveValue('0.2 m');
+    expect(within(dialog).getByRole('textbox', { name: 'Elevation' })).toHaveValue('0 m');
+    continueRegionPlacement(dialog);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 102, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 102, clientX: 500, clientY: 280 });
+    fireEvent.keyDown(editor, { key: '3' });
+    await screen.findByRole('textbox', { name: 'Edge length' });
+    const typedPreview = editor.querySelector('.polygon-placement-preview polyline')!.getAttribute('points');
+    expect(typedPreview).toBe('0,0 3,0');
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 102, clientX: 700, clientY: 280 });
+    expect(editor.querySelector('.polygon-placement-preview polyline')).toHaveAttribute('points', typedPreview!);
+    expect(store.getState().document.slabs).toHaveLength(0);
+
+    fireEvent.pointerMove(editor, { pointerId: 102, clientX: 550, clientY: 480 });
+    const cadInput = screen.getByRole('textbox', { name: 'CAD command input' });
+    fireEvent.change(cadInput, { target: { value: '@0,4' } });
+    const cadPreview = editor.querySelector('.polygon-placement-preview polyline')!.getAttribute('points');
+    expect(cadPreview).toBe('0,0 3,0 3,4');
+    fireEvent.keyDown(cadInput, { key: 'Enter' });
+    expect(editor.querySelector('.polygon-placement-preview polyline')).toHaveAttribute('points', cadPreview!);
+    fireEvent.keyDown(editor, { key: 'Enter' });
+
+    expect(store.getState().document.slabs).toHaveLength(1);
+    expect(store.getState().document.slabs[0]).toMatchObject({
+      vertices: [{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 3, y: 4 }],
+      openings: [], thickness: 0.2, elevation: 0,
+    });
+    expect(store.getState().undoStack.map((entry) => entry.name)).toEqual(['Add slab']);
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([store.getState().document.slabs[0].id]);
+    expect(editor.querySelector('.slab-region')).not.toBeNull();
+    store.getState().undo();
+    expect(store.getState().document.slabs).toEqual([]);
+  });
+
+  it('closes a configured zone on its first point and preserves exact fields', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const dialog = await openRegionTool('Zone');
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Name' }), { target: { value: 'Public wing' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Color' }), { target: { value: '#AABBCC' } });
+    continueRegionPlacement(dialog);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    polygonPointerDowns(editor, [[400, 280], [500, 280], [500, 380], [400, 280]], 103);
+
+    expect(store.getState().document.zones[0]).toMatchObject({
+      name: 'Public wing', color: '#aabbcc',
+      geometry: { layerId: store.getState().document.layers[0].id, vertices: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 2 }] },
+    });
+    expect(store.getState().undoStack.map((entry) => entry.name)).toEqual(['Add zone']);
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([store.getState().document.zones[0].id]);
+    store.getState().undo();
+    expect(store.getState().document.zones).toEqual([]);
+  });
+
+  it('defaults a roof to layer-relative zero elevation and persists every configured scalar', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const document = createDefaultProject();
+    document.layers[0].elevation = 4.2;
+    document.layers[0].height = 3.1;
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const dialog = await openRegionTool('Roof');
+    expect(within(dialog).getByRole('textbox', { name: 'Elevation' })).toHaveValue('0 m');
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Type' }), { target: { value: 'hip' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Pitch (degrees)' }), { target: { value: '25' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Overhang' }), { target: { value: '0.4' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Fascia depth' }), { target: { value: '0' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Thickness' }), { target: { value: '0.25' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Ridge direction (degrees)' }), { target: { value: '45' } });
+    continueRegionPlacement(dialog);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    polygonPointerDowns(editor, [[400, 280], [500, 280], [500, 380]], 104);
+    fireEvent.keyDown(editor, { key: 'Enter' });
+
+    expect(store.getState().document.roofs[0]).toMatchObject({
+      layerId: document.layers[0].id, vertices: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 2 }],
+      roofType: 'hip', pitch: 25, overhang: 0.4, fasciaDepth: 0,
+      elevation: 0, thickness: 0.25, ridgeDirection: expect.closeTo(Math.PI / 4),
+    });
+    expect(store.getState().undoStack.map((entry) => entry.name)).toEqual(['Add roof']);
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([store.getState().document.roofs[0].id]);
+    store.getState().undo();
+    expect(store.getState().document.roofs).toEqual([]);
+  });
+
+  it('adds a named, signed-elevation site pad through nested global settings', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const dialog = await openRegionTool('Site pad');
+    expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveValue('Pad 1');
+    expect(within(dialog).getByRole('textbox', { name: 'Elevation' })).toHaveValue('0 m');
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Name' }), { target: { value: 'Lower terrace' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Elevation' }), { target: { value: '-0.3 m' } });
+    continueRegionPlacement(dialog);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    polygonPointerDowns(editor, [[400, 280], [500, 280], [400, 380]], 105);
+    fireEvent.keyDown(editor, { key: 'Enter' });
+
+    expect(store.getState().document.settings.site.flatPads[0]).toMatchObject({
+      name: 'Lower terrace', elevation: -0.3,
+      vertices: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 2 }],
+    });
+    expect(store.getState().undoStack.map((entry) => entry.name)).toEqual(['Add site pad']);
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([`site-pad:${store.getState().document.settings.site.flatPads[0].id}`]);
+    store.getState().undo();
+    expect(store.getState().document.settings.site.flatPads).toEqual([]);
+  });
+
+  it('creates, selects, edits, and nudges a global site pad while the active layer is locked', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const document = createDefaultProject();
+    document.layers[0].locked = true;
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const toolButton = await screen.findByRole('button', { name: 'Site pad' });
+    expect(toolButton).toBeEnabled();
+    fireEvent.click(toolButton);
+    const dialog = await screen.findByRole('dialog', { name: 'Place site pad' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Name' }), { target: { value: 'Locked-layer pad' } });
+    continueRegionPlacement(dialog);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    polygonPointerDowns(editor, [[400, 280], [500, 280], [400, 380]], 115);
+    fireEvent.keyDown(editor, { key: 'Enter' });
+
+    const pad = store.getState().document.settings.site.flatPads[0];
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([`site-pad:${pad.id}`]);
+    const properties = screen.getByText('Site pad', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    expect(within(properties).getByRole('textbox', { name: 'Name' })).toBeEnabled();
+    fireEvent.change(within(properties).getByRole('textbox', { name: 'Name' }), { target: { value: 'Edited global pad' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: 'Name' }));
+    fireEvent.keyDown(editor, { key: 'ArrowRight' });
+    expect(store.getState().document.settings.site.flatPads[0]).toMatchObject({ name: 'Edited global pad', vertices: [{ x: 0.01, y: 0 }, { x: 2.01, y: 0 }, { x: 0.01, y: 2 }] });
+    fireEvent.pointerDown(editor, { button: 0, clientX: 700, clientY: 500 });
+    const padPath = editor.querySelector(`[data-eid="site-pad:${pad.id}"]`)!;
+    fireEvent.pointerDown(padPath, { button: 0 });
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([`site-pad:${pad.id}`]);
+  });
+
+  it.each([
+    ['zero-area', [[400, 280], [500, 280], [600, 280]], 'nonzero area'],
+    ['self-crossing', [[400, 280], [600, 430], [400, 480], [550, 280]], 'cannot cross or touch itself'],
+  ] as const)('rejects a %s outer ring visibly while preserving its draft', async (_caseName, points, error) => {
+    useProModeStore.getState().setProfileDefault(true);
+    const document = createDefaultProject();
+    document.settings.snap.enabled = false;
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    continueRegionPlacement(await openRegionTool('Zone'));
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    polygonPointerDowns(editor, points, 106);
+    fireEvent.keyDown(editor, { key: 'Enter' });
+
+    expect(store.getState().document.zones).toEqual([]);
+    expect(store.getState().undoStack).toEqual([]);
+    expect(editor.querySelector('.polygon-placement-preview')).not.toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent(error);
+  });
+
+  it('retains an outer polygon after a store failure and retries without redrawing', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    continueRegionPlacement(await openRegionTool('Zone'));
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    polygonPointerDowns(editor, [[400, 280], [500, 280], [400, 380]], 107);
+    const addZone = vi.spyOn(store.getState(), 'addZone').mockImplementationOnce(() => { throw new Error('Zone capacity reached.'); });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+
+    expect(store.getState().document.zones).toEqual([]);
+    expect(store.getState().undoStack).toEqual([]);
+    expect(editor.querySelector('.polygon-placement-preview')).not.toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Zone capacity reached');
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(addZone).toHaveBeenCalledTimes(2);
+    expect(store.getState().document.zones).toHaveLength(1);
+    expect(store.getState().undoStack.map((entry) => entry.name)).toEqual(['Add zone']);
+  });
+});
+
+describe('shaft-opening polygon placement', () => {
+  it('previews without mutation, commits under one selected slab, then removes and undoes the opening', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const document = createDefaultProject();
+    const { slabId } = addRegionFixtures(document, false);
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Slab 1' }));
+    const toolButton = screen.getByRole('button', { name: 'Shaft opening' });
+    await waitFor(() => expect(toolButton).toBeEnabled());
+    fireEvent.click(toolButton);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    polygonPointerDowns(editor, [[450, 330], [550, 330]], 108);
+    fireEvent.pointerMove(editor, { pointerId: 108, clientX: 450, clientY: 430 });
+    expect(editor.querySelector('.polygon-placement-preview')).not.toBeNull();
+    expect(store.getState().document.slabs[0].openings).toEqual([]);
+    expect(store.getState().undoStack).toEqual([]);
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 108, clientX: 450, clientY: 430 });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+
+    expect(store.getState().document.slabs[0].openings).toEqual([[{ x: 1, y: 1 }, { x: 3, y: 1 }, { x: 1, y: 3 }]]);
+    expect(store.getState().undoStack.map((entry) => entry.name)).toEqual(['Add slab opening']);
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([slabId]);
+    expect(screen.getByText('Openings (1)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(store.getState().document.slabs[0].openings).toEqual([]);
+    expect(store.getState().undoStack.map((entry) => entry.name)).toEqual(['Add slab opening', 'Delete slab opening']);
+    store.getState().undo();
+    expect(store.getState().document.slabs[0].openings).toHaveLength(1);
+  });
+
+  it.each([
+    ['outside', [[650, 530], [750, 530], [650, 630]], 'strictly inside'],
+    ['touching', [[400, 330], [500, 330], [450, 380]], 'strictly inside'],
+    ['overlapping', [[475, 355], [550, 355], [475, 430]], 'overlap or touch'],
+  ] as const)('keeps an %s opening draft without history, then allows a corrected redraw', async (_caseName, points, error) => {
+    useProModeStore.getState().setProfileDefault(true);
+    const document = createDefaultProject();
+    addRegionFixtures(document, true);
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Slab 1' }));
+    const shaftOpening = screen.getByRole('button', { name: 'Shaft opening' });
+    await waitFor(() => expect(shaftOpening).toBeEnabled());
+    fireEvent.click(shaftOpening);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    polygonPointerDowns(editor, points, 109);
+    fireEvent.keyDown(editor, { key: 'Enter' });
+
+    expect(store.getState().document.slabs[0].openings).toHaveLength(1);
+    expect(store.getState().undoStack).toEqual([]);
+    expect(editor.querySelector('.polygon-placement-preview')).not.toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent(error);
+
+    fireEvent.keyDown(editor, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Slab 1' }));
+    await waitFor(() => expect(shaftOpening).toBeEnabled());
+    fireEvent.click(shaftOpening);
+    polygonPointerDowns(editor, [[550, 430], [600, 430], [550, 480]], 110);
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(store.getState().document.slabs[0].openings).toHaveLength(2);
+    expect(store.getState().undoStack.map((entry) => entry.name)).toEqual(['Add slab opening']);
+  });
+
+  it('retries a store-failed opening without redrawing and keeps slab selection', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const document = createDefaultProject();
+    const { slabId } = addRegionFixtures(document, false);
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Slab 1' }));
+    const shaftOpening = screen.getByRole('button', { name: 'Shaft opening' });
+    await waitFor(() => expect(shaftOpening).toBeEnabled());
+    fireEvent.click(shaftOpening);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    polygonPointerDowns(editor, [[450, 330], [550, 330], [450, 430]], 111);
+    const addOpening = vi.spyOn(store.getState(), 'addSlabOpening').mockImplementationOnce(() => { throw new Error('Opening capacity reached.'); });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(store.getState().document.slabs[0].openings).toEqual([]);
+    expect(store.getState().undoStack).toEqual([]);
+    expect(editor.querySelector('.polygon-placement-preview')).not.toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Opening capacity reached');
+
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(addOpening).toHaveBeenCalledTimes(2);
+    expect(store.getState().document.slabs[0].openings).toHaveLength(1);
+    expect(store.getState().undoStack.map((entry) => entry.name)).toEqual(['Add slab opening']);
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([slabId]);
+  });
+});
+
+describe('region rendering and accessible selection', () => {
+  it('renders existing regions in Standard mode with exact SVG geometry and keeps metadata-only zones non-geometric', async () => {
+    const document = createDefaultProject();
+    const ids = addRegionFixtures(document, true);
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+
+    const slabPath = editor.querySelector(`[data-eid="${ids.slabId}"] .slab-region`)!;
+    expect(slabPath).toHaveAttribute('fill-rule', 'evenodd');
+    expect(slabPath.getAttribute('d')?.match(/M /g)).toHaveLength(2);
+    const zonePath = editor.querySelector(`[data-eid="${ids.zoneId}"]`)!;
+    expect(zonePath).toHaveAttribute('fill', '#33669933');
+    expect(zonePath).toHaveAttribute('stroke', '#336699');
+    const padPath = editor.querySelector(`[data-eid="site-pad:${ids.padId}"]`)!;
+    expect(padPath).toHaveAttribute('fill', 'rgba(157,174,139,0.35)');
+    expect(padPath).toHaveAttribute('stroke', '#718066');
+    const roofPolygon = editor.querySelector(`[data-eid="${ids.roofId}"] polygon`)!;
+    expect(roofPolygon).toHaveAttribute('points', '0,-4 3,-4 1.5,-2');
+    expect(editor.querySelector(`[data-eid="${ids.metadataZoneId}"]`)).toBeNull();
+
+    for (const [element, id] of [[slabPath, ids.slabId], [zonePath, ids.zoneId], [padPath, `site-pad:${ids.padId}`], [roofPolygon, ids.roofId]] as const) {
+      fireEvent.pointerDown(element, { button: 0 });
+      expect(useWorkspaceStore.getState().selectedIds).toEqual([id]);
+    }
+    expect(screen.getByRole('button', { name: 'Slab 1' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Zone: North zone' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Zone: Metadata zone (metadata only)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Roof 1 (gable)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Site pad: Terrace' })).toBeInTheDocument();
+  });
+
+  it('keeps transparent geometry-matched hit paths for every drawable region above the Canvas threshold', () => {
+    setCanvasViewportThresholdOverride(0);
+    const document = createDefaultProject();
+    const ids = addRegionFixtures(document, true);
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    expect(editor.parentElement?.querySelector('canvas.plan-canvas')).not.toBeNull();
+
+    for (const [selector, id] of [
+      ['.slab-hit', ids.slabId], ['.zone-hit', ids.zoneId], ['.site-pad-hit', `site-pad:${ids.padId}`], ['.roof-hit', ids.roofId],
+    ] as const) {
+      const hit = editor.querySelector(selector)!;
+      expect(hit.tagName).toBe('path');
+      expect(hit).toHaveAttribute('data-eid', id);
+      expect(hit).toHaveAttribute('fill', 'transparent');
+      expect(hit.getAttribute('d')).toMatch(/^M /);
+    }
+    expect(editor.querySelector('.slab-hit')).toHaveAttribute('fill-rule', 'evenodd');
+    expect(editor.querySelector('.slab-hit')?.getAttribute('d')?.match(/M /g)).toHaveLength(2);
+    fireEvent.pointerDown(editor.querySelector('.roof-hit')!, { button: 0 });
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([ids.roofId]);
+  });
+
+  it('keeps a project-global site pad distinct from a slab with the same raw UUID', async () => {
+    const document = createDefaultProject();
+    const collisionId = createId();
+    const layerId = document.layers[0].id;
+    document.slabs.push({ id: collisionId, layerId, vertices: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 0, y: 4 }], openings: [], thickness: 0.2, elevation: 0 });
+    document.settings.site.flatPads.push({ id: collisionId, name: 'Collision pad', elevation: 0, vertices: [{ x: -4, y: -4 }, { x: -2, y: -4 }, { x: -4, y: -2 }] });
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+
+    const slabPath = screen.getByRole('application', { name: '2D floor plan editor' }).querySelector(`[data-eid="${collisionId}"] .slab-region`)!;
+    const padPath = screen.getByRole('application', { name: '2D floor plan editor' }).querySelector(`[data-eid="site-pad:${collisionId}"]`)!;
+    expect(slabPath).not.toBeNull();
+    expect(padPath).toHaveAttribute('data-pad-id', collisionId);
+    fireEvent.pointerDown(padPath, { button: 0 });
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([`site-pad:${collisionId}`]);
+    expect(screen.getByText('Site pad', { selector: '.property-grid > strong' })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('application', { name: '2D floor plan editor' }), { key: 'ArrowRight' });
+    expect(store.getState().document.settings.site.flatPads[0].vertices[0]).toEqual({ x: -3.99, y: -4 });
+    expect(store.getState().document.slabs[0].vertices[0]).toEqual({ x: 0, y: 0 });
+
+    fireEvent.pointerDown(slabPath, { button: 0 });
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([collisionId]);
+    expect(screen.getByText('Slab', { selector: '.property-grid > strong' })).toBeInTheDocument();
+  });
+});
+
+describe('region inspector interaction', () => {
+  it('edits unit-aware fields, names, colors and roof scalars while rejecting invalid or locked writes', async () => {
+    const document = createDefaultProject('Imperial regions', 'imperial');
+    const ids = addRegionFixtures(document, true);
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Slab 1' }));
+    let properties = screen.getByText('Slab', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    expect(within(properties).getByText(/Outer .* · Net /)).toBeInTheDocument();
+    expect(within(properties).getByText('Openings (1)')).toBeInTheDocument();
+    expect(within(properties).getByText(/Opening 1 ·/)).toBeInTheDocument();
+    expect((within(properties).getByRole('textbox', { name: /^Thickness/ }) as HTMLInputElement).value).toContain("'");
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Thickness/ }), { target: { value: '24 in' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Thickness/ }));
+    properties = screen.getByText('Slab', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Elevation/ }), { target: { value: '-2' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Elevation/ }));
+    expect(store.getState().document.slabs[0]).toMatchObject({ thickness: expect.closeTo(0.6096), elevation: expect.closeTo(-0.6096) });
+    const slabHistory = store.getState().undoStack.length;
+    properties = screen.getByText('Slab', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Thickness/ }), { target: { value: '0' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Thickness/ }));
+    expect(store.getState().undoStack).toHaveLength(slabHistory);
+    expect(screen.getByRole('status')).toHaveTextContent('positive length');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zone: North zone' }));
+    properties = screen.getByText('Zone', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    expect(within(properties).getByText(/sq ft/)).toBeInTheDocument();
+    fireEvent.change(within(properties).getByRole('textbox', { name: 'Name' }), { target: { value: 'West wing' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: 'Name' }));
+    properties = screen.getByText('Zone', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByLabelText('Color'), { target: { value: '#123456' } });
+    expect(store.getState().document.zones.find((zone) => zone.id === ids.zoneId)).toMatchObject({ name: 'West wing', color: '#123456' });
+    const zoneHistory = store.getState().undoStack.length;
+    properties = screen.getByText('Zone', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: 'Name' }), { target: { value: ' ' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: 'Name' }));
+    expect(store.getState().undoStack).toHaveLength(zoneHistory);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Roof 1 (gable)' }));
+    properties = screen.getByText('Roof · gable').closest('.property-grid') as HTMLElement;
+    expect(within(properties).getByText(/footprint/)).toBeInTheDocument();
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Pitch/ }), { target: { value: '40' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Pitch/ }));
+    expect(store.getState().document.roofs[0].pitch).toBe(40);
+    properties = screen.getByText('Roof · gable').closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Fascia depth/ }), { target: { value: '0' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Fascia depth/ }));
+    expect(store.getState().document.roofs[0].fasciaDepth).toBe(0);
+    const roofHistory = store.getState().undoStack.length;
+    properties = screen.getByText('Roof · gable').closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Pitch/ }), { target: { value: '90' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Pitch/ }));
+    expect(store.getState().document.roofs[0].pitch).toBe(40);
+    expect(store.getState().undoStack).toHaveLength(roofHistory);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Site pad: Terrace' }));
+    properties = screen.getByText('Site pad', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    expect(within(properties).getByText(/sq ft/)).toBeInTheDocument();
+    fireEvent.change(within(properties).getByRole('textbox', { name: 'Name' }), { target: { value: 'Lower lawn' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: 'Name' }));
+    properties = screen.getByText('Site pad', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Elevation/ }), { target: { value: '-1 ft' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Elevation/ }));
+    expect(store.getState().document.settings.site.flatPads[0]).toMatchObject({ name: 'Lower lawn', elevation: expect.closeTo(-0.3048) });
+
+    store.getState().updateLayer(document.layers[0].id, { locked: true });
+    await waitFor(() => {
+      const lockedProperties = screen.getByText('Site pad', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+      for (const input of within(lockedProperties).getAllByRole('textbox')) expect(input).toBeEnabled();
+    });
+    const lockedHistory = store.getState().undoStack.length;
+    fireEvent.keyDown(screen.getByRole('application', { name: '2D floor plan editor' }), { key: 'ArrowRight' });
+    expect(store.getState().undoStack).toHaveLength(lockedHistory + 1);
+  });
+});
+
+describe('region selection commands', () => {
+  it.each(['slab', 'zone', 'site pad'] as const)('nudges, deep-duplicates, and deletes a %s with one dedicated command per action', async (kind) => {
+    const document = createDefaultProject();
+    const ids = addRegionFixtures(document, true);
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const buttonName = kind === 'slab' ? 'Slab 1' : kind === 'zone' ? 'Zone: North zone' : 'Site pad: Terrace';
+    const originalId = kind === 'slab' ? ids.slabId : kind === 'zone' ? ids.zoneId : ids.padId;
+    fireEvent.click(await screen.findByRole('button', { name: buttonName }));
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+
+    fireEvent.keyDown(editor, { key: 'ArrowRight' });
+    if (kind === 'slab') {
+      expect(store.getState().document.slabs.find((entry) => entry.id === originalId)?.vertices[0]).toEqual({ x: 0.01, y: 0 });
+      expect(store.getState().document.slabs.find((entry) => entry.id === originalId)?.openings[0][0]).toEqual({ x: 1.01, y: 1 });
+    } else if (kind === 'zone') {
+      expect(store.getState().document.zones.find((entry) => entry.id === originalId)?.geometry?.vertices[0]).toEqual({ x: -3.99, y: 0 });
+    } else expect(store.getState().document.settings.site.flatPads.find((entry) => entry.id === originalId)?.vertices[0]).toEqual({ x: -4.99, y: -5 });
+
+    fireEvent.keyDown(editor, { key: 'd', ctrlKey: true });
+    const selectedCopyId = useWorkspaceStore.getState().selectedIds[0];
+    const copyId = kind === 'site pad' ? selectedCopyId.replace('site-pad:', '') : selectedCopyId;
+    expect(copyId).not.toBe(originalId);
+    if (kind === 'slab') {
+      const original = store.getState().document.slabs.find((entry) => entry.id === originalId)!;
+      const copy = store.getState().document.slabs.find((entry) => entry.id === copyId)!;
+      expect(copy.vertices[0]).toEqual({ x: 0.26, y: 0.25 });
+      expect(copy.openings[0][0]).toEqual({ x: 1.26, y: 1.25 });
+      expect(copy.vertices).not.toBe(original.vertices);
+      expect(copy.openings[0]).not.toBe(original.openings[0]);
+    } else if (kind === 'zone') {
+      const original = store.getState().document.zones.find((entry) => entry.id === originalId)!;
+      const copy = store.getState().document.zones.find((entry) => entry.id === copyId)!;
+      expect(copy.geometry?.vertices[0]).toEqual({ x: -3.74, y: 0.25 });
+      expect(copy.geometry?.vertices).not.toBe(original.geometry?.vertices);
+    } else {
+      const original = store.getState().document.settings.site.flatPads.find((entry) => entry.id === originalId)!;
+      const copy = store.getState().document.settings.site.flatPads.find((entry) => entry.id === copyId)!;
+      expect(copy.vertices[0]).toEqual({ x: -4.74, y: -4.75 });
+      expect(copy.vertices).not.toBe(original.vertices);
+    }
+
+    fireEvent.keyDown(editor, { key: 'Delete' });
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([]);
+    const expectedNames = kind === 'slab'
+      ? ['Update slab', 'Add slab', 'Delete slab']
+      : kind === 'zone'
+        ? ['Update zone', 'Add zone', 'Delete zone']
+        : ['Update site pad', 'Add site pad', 'Delete site pad'];
+    expect(store.getState().undoStack.map((entry) => entry.name)).toEqual(expectedNames);
+  });
+
+  it('atomically nudges, deep-duplicates, and deletes a mixed slab, zone, and namespaced site-pad selection', async () => {
+    const document = createDefaultProject();
+    const ids = addRegionFixtures(document, true);
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Slab 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Zone: North zone' }), { shiftKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Site pad: Terrace' }), { shiftKey: true });
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([ids.slabId, ids.zoneId, `site-pad:${ids.padId}`]);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+
+    fireEvent.keyDown(editor, { key: 'ArrowRight' });
+    expect(store.getState().undoStack.map((entry) => entry.name)).toEqual(['Nudge selection']);
+    expect(store.getState().document.slabs[0].vertices[0]).toEqual({ x: 0.01, y: 0 });
+    expect(store.getState().document.slabs[0].openings[0][0]).toEqual({ x: 1.01, y: 1 });
+    expect(store.getState().document.zones[0].geometry?.vertices[0]).toEqual({ x: -3.99, y: 0 });
+    expect(store.getState().document.settings.site.flatPads[0].vertices[0]).toEqual({ x: -4.99, y: -5 });
+
+    fireEvent.keyDown(editor, { key: 'd', ctrlKey: true });
+    expect(store.getState().undoStack.map((entry) => entry.name)).toEqual(['Nudge selection', 'Duplicate selection']);
+    expect(store.getState().document.slabs).toHaveLength(2);
+    expect(store.getState().document.zones).toHaveLength(3);
+    expect(store.getState().document.settings.site.flatPads).toHaveLength(2);
+    const copiedSlab = store.getState().document.slabs[1];
+    const copiedZone = store.getState().document.zones.find((zone) => zone.id !== ids.zoneId && zone.geometry !== null)!;
+    const copiedPad = store.getState().document.settings.site.flatPads[1];
+    expect(copiedSlab.openings[0][0]).toEqual({ x: 1.26, y: 1.25 });
+    expect(copiedSlab.openings[0]).not.toBe(store.getState().document.slabs[0].openings[0]);
+    expect(copiedZone.geometry?.vertices[0]).toEqual({ x: -3.74, y: 0.25 });
+    expect(copiedZone.geometry?.vertices).not.toBe(store.getState().document.zones[0].geometry?.vertices);
+    expect(copiedPad.vertices[0]).toEqual({ x: -4.74, y: -4.75 });
+    expect(copiedPad.vertices).not.toBe(store.getState().document.settings.site.flatPads[0].vertices);
+    expect(useWorkspaceStore.getState().selectedIds).toEqual(expect.arrayContaining([copiedSlab.id, copiedZone.id, `site-pad:${copiedPad.id}`]));
+
+    fireEvent.keyDown(editor, { key: 'Delete' });
+    expect(store.getState().undoStack.map((entry) => entry.name)).toEqual(['Nudge selection', 'Duplicate selection', 'Delete selection']);
+    expect(store.getState().document.slabs.map((slab) => slab.id)).toEqual([ids.slabId]);
+    expect(store.getState().document.zones.some((zone) => zone.id === ids.zoneId)).toBe(true);
+    expect(store.getState().document.settings.site.flatPads.map((pad) => pad.id)).toEqual([ids.padId]);
+    store.getState().undo();
+    expect(store.getState().document.slabs).toHaveLength(2);
+    expect(store.getState().document.settings.site.flatPads).toHaveLength(2);
   });
 });

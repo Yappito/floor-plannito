@@ -70,6 +70,21 @@ describe('filterDocumentByActiveOptions', () => {
     const filtered = filterDocumentByActiveOptions(doc);
     expect(filtered.walls).toHaveLength(1);
   });
+
+  it('filters geometric zones through the explicit entity collection list', () => {
+    const doc = makeTestDoc();
+    const zoneId = createId();
+    doc.zones.push({
+      id: zoneId, name: 'Option zone', color: '#335577',
+      geometry: { layerId: doc.layers[0].id, vertices: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 2 }] },
+    });
+    doc.designOptionEntities.push({ entityId: zoneId, optionSetId: 'set-1', optionId: 'opt-a' });
+
+    expect(filterDocumentByActiveOptions(doc).zones).toHaveLength(1);
+    doc.designOptionSets[0].options[0].isActive = false;
+    doc.designOptionSets[0].options[1].isActive = true;
+    expect(filterDocumentByActiveOptions(doc).zones).toHaveLength(0);
+  });
 });
 
 describe('optionsForCompare', () => {
@@ -88,5 +103,17 @@ describe('optionsForCompare', () => {
     const result = optionsForCompare(doc, 'set-1', 'opt-a', 'opt-b');
     expect(result.docA.walls).toHaveLength(1);
     expect(result.docB.walls).toHaveLength(1);
+  });
+
+  it('preserves the matching geometric zone in option comparisons', () => {
+    const doc = makeTestDoc();
+    const zoneId = createId();
+    doc.zones.push({ id: zoneId, name: 'Option zone', color: '#335577', geometry: { layerId: doc.layers[0].id, vertices: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 2 }] } });
+    doc.designOptionEntities.push({ entityId: zoneId, optionSetId: 'set-1', optionId: 'opt-a' });
+
+    const result = optionsForCompare(doc, 'set-1', 'opt-a', 'opt-b');
+
+    expect(result.docA.zones).toHaveLength(1);
+    expect(result.docB.zones).toHaveLength(0);
   });
 });

@@ -7,6 +7,7 @@ import { pointAtWallOffset, wallPlanSegments } from '../editor2d/wallGeometry';
 import { isCurvedWall, signedArcLength, arcTangentAtT } from '../geometry/arc';
 import { conservativeTextCorners } from '../editor2d/textBounds';
 import { indexProjectDocument } from '../domain/documentIndexes';
+import { validateSimpleNonzeroRing } from '../geometry/regionGeometry';
 
 export interface PlanExportOptions {
   layerMode: 'active' | 'visible';
@@ -39,6 +40,10 @@ function backgroundCorners(background: Background): Point[] {
   return [{ x: 0, y: 0 }, { x: background.pixelWidth, y: 0 }, { x: background.pixelWidth, y: background.pixelHeight }, { x: 0, y: background.pixelHeight }].map((point) => sourceToPlan(point, background));
 }
 
+function closedPath(ring: readonly Point[]): string {
+  return ring.map((point, index) => `${index === 0 ? 'M' : 'L'} ${n(point.x)} ${n(point.y)}`).join(' ') + ' Z';
+}
+
 function furnitureMarkup(item: PlanItem): string {
   const transform = `translate(${n(item.transform.x)} ${n(item.transform.y)}) rotate(${n(item.transform.rotation * 180 / Math.PI)})`;
   const footprint = `<rect x="${n(-item.width / 2)}" y="${n(-item.depth / 2)}" width="${n(item.width)}" height="${n(item.depth)}" rx="${n(Math.min(item.width, item.depth) * 0.05)}"/>`;
@@ -51,13 +56,19 @@ function furnitureMarkup(item: PlanItem): string {
 }
 
 export async function generatePlanSvg(document: ProjectDocument, options: PlanExportOptions, assetBlobs = new Map<string, Blob>()): Promise<PlanSvgResult> {
-  const entityCount = document.walls.length + document.openings.length + document.items.length + document.labels.length + document.dimensions.length + document.backgrounds.length;
+  const entityCount = document.walls.length + document.openings.length + document.items.length + document.labels.length + document.dimensions.length + document.backgrounds.length
+    + document.slabs.length + document.zones.length + document.roofs.length + document.settings.site.flatPads.length;
   if (entityCount > MAX_PROJECT_ENTITIES) throw new Error('The plan contains too many entities to export safely.');
   const indexes = indexProjectDocument(document);
   const layerIds = new Set(document.layers.filter((layer) => options.layerMode === 'active' ? layer.id === options.activeLayerId : layer.visible).map((layer) => layer.id));
   if (!layerIds.size) throw new Error('There are no layers selected for export.');
   const points: Point[] = [];
   const markup: string[] = [];
+  for (const pad of document.settings.site.flatPads) {
+    const valid = validateSimpleNonzeroRing(pad.vertices).valid;
+    markup.push(`<path class="site-pad${valid ? '' : ' site-pad-invalid'}" data-pad="${escapeXml(pad.id)}" d="${closedPath(pad.vertices)}"${valid ? '' : ' fill="none"'}/>`);
+    points.push(...pad.vertices);
+  }
   for (const layer of document.layers.filter((entry) => layerIds.has(entry.id))) {
     const layerMarkup: string[] = [];
     if (options.includeBackground) {
@@ -70,6 +81,10 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
         layerMarkup.push(`<image class="background" href="${href}" width="${background.pixelWidth}" height="${background.pixelHeight}" opacity="${n(background.opacity)}" transform="${transform}"/>`);
         points.push(...backgroundCorners(background));
       }
+    }
+    for (const zone of document.zones.filter((entry) => entry.geometry?.layerId === layer.id)) {
+      layerMarkup.push(`<path class="zone" data-zone="${escapeXml(zone.id)}" d="${closedPath(zone.geometry!.vertices)}" fill="${zone.color}"/>`);
+      points.push(...zone.geometry!.vertices);
     }
     for (const wall of document.walls.filter((entry) => entry.layerId === layer.id)) {
       const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId);
@@ -192,8 +207,8 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
     }
     /* Slabs */
     for (const slab of document.slabs.filter((entry) => entry.layerId === layer.id)) {
-      const pts = slab.vertices.map(p => `${n(p.x)},${n(p.y)}`).join(' ');
-      layerMarkup.push(`<polygon class="slab" points="${pts}"/>`);
+      const path = [closedPath(slab.vertices), ...slab.openings.map(closedPath)].join(' ');
+      layerMarkup.push(`<path class="slab" d="${path}" fill-rule="evenodd"/>`);
       for (const p of slab.vertices) points.push(p);
     }
     /* Roofs */
@@ -337,7 +352,8 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
   if (![minX, minY, maxX, maxY].every(Number.isFinite) || maxX - minX > MAX_EXPORT_EXTENT || maxY - minY > MAX_EXPORT_EXTENT) throw new Error('The plan bounds are too large to export safely.');
   const margin = Math.max(.25, Math.max(maxX - minX, maxY - minY) * .04); const viewBox: [number, number, number, number] = [minX - margin, minY - margin, Math.max(.5, maxX - minX + margin * 2), Math.max(.5, maxY - minY + margin * 2)];
   const width = Math.ceil(viewBox[2] * 100); const height = Math.ceil(viewBox[3] * 100);
-  const style = '.wall{stroke:#263d34;stroke-linecap:square}.opening{fill:none;stroke:#375449;stroke-width:.025}.door path{stroke-dasharray:.08 .05}.furniture rect,.furniture circle{fill:#e1e7e2;stroke:#557064;stroke-width:.02}.furniture line{stroke:#71887d;stroke-width:.018}.label{fill:#24312c;font-family:serif}.dimension{fill:none;stroke:#46715e;stroke-width:.015}.dimension text{fill:#345245;stroke:none;font-family:sans-serif;font-size:.16px;text-anchor:middle}.column{fill:#b8c4bc;stroke:#6b7d73;stroke-width:.02}.beam{stroke:#8a9a90;fill:none;stroke-linecap:square}.beam-overhead{stroke:#6b7d73;fill:none;stroke-dasharray:.1 .1}.wiring{stroke:#a07050;stroke-width:.04}.slab{fill:rgba(200,200,200,0.5);stroke:#999;stroke-width:.02}.roof{fill:rgba(200,200,200,0.35);stroke:#888;stroke-width:.02;stroke-dasharray:0}.stair{fill:#e8e0d0;stroke:#8a7a60;stroke-width:.02}.railing{stroke:#8a7a60;stroke-width:.06;fill:none}.phase-demolition{stroke:#d4a017;stroke-dasharray:.15 .08}.phase-new{stroke:#1a7a3a}.leader-line{stroke:#5a7a6a;stroke-width:.015;fill:none}.leader-text{fill:#24312c;font-family:sans-serif;font-size:.16px}.marker{stroke:#263d34}.revision-cloud{stroke:#c0392b;stroke-width:.02;fill:none;stroke-dasharray:0}.revision-cloud-text{fill:#c0392b;font-family:sans-serif;font-size:.14px;text-anchor:middle}';
+  const regionStyle = `${document.settings.site.flatPads.length ? '.site-pad{fill:rgba(157,174,139,.35);stroke:#718066;stroke-width:.02}.site-pad-invalid{fill:none}' : ''}${document.zones.some((zone) => zone.geometry && layerIds.has(zone.geometry.layerId)) ? '.zone{fill-opacity:.2;stroke-width:.02}' : ''}`;
+  const style = `${regionStyle}.wall{stroke:#263d34;stroke-linecap:square}.opening{fill:none;stroke:#375449;stroke-width:.025}.door path{stroke-dasharray:.08 .05}.furniture rect,.furniture circle{fill:#e1e7e2;stroke:#557064;stroke-width:.02}.furniture line{stroke:#71887d;stroke-width:.018}.label{fill:#24312c;font-family:serif}.dimension{fill:none;stroke:#46715e;stroke-width:.015}.dimension text{fill:#345245;stroke:none;font-family:sans-serif;font-size:.16px;text-anchor:middle}.column{fill:#b8c4bc;stroke:#6b7d73;stroke-width:.02}.beam{stroke:#8a9a90;fill:none;stroke-linecap:square}.beam-overhead{stroke:#6b7d73;fill:none;stroke-dasharray:.1 .1}.wiring{stroke:#a07050;stroke-width:.04}.slab{fill:rgba(200,200,200,0.5);stroke:#999;stroke-width:.02}.roof{fill:rgba(200,200,200,0.35);stroke:#888;stroke-width:.02;stroke-dasharray:0}.stair{fill:#e8e0d0;stroke:#8a7a60;stroke-width:.02}.railing{stroke:#8a7a60;stroke-width:.06;fill:none}.phase-demolition{stroke:#d4a017;stroke-dasharray:.15 .08}.phase-new{stroke:#1a7a3a}.leader-line{stroke:#5a7a6a;stroke-width:.015;fill:none}.leader-text{fill:#24312c;font-family:sans-serif;font-size:.16px}.marker{stroke:#263d34}.revision-cloud{stroke:#c0392b;stroke-width:.02;fill:none;stroke-dasharray:0}.revision-cloud-text{fill:#c0392b;font-family:sans-serif;font-size:.14px;text-anchor:middle}`;
   const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewBox.map(n).join(' ')}"><title>${escapeXml(document.metadata.name)}</title><style>${style}</style>${markup.join('')}</svg>`;
   return { svg, width, height, viewBox };
 }

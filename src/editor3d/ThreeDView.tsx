@@ -11,6 +11,7 @@ import type { DerivedRoom } from '../geometry/rooms';
 import { deriveWallSolidBlocks } from '../geometry/walls';
 import { isCurvedWall, signedArcLength, arcTangentAtT, pointAtArcT } from '../geometry/arc';
 import { createGeometryWorkerClient, type GeometryWorkerClient } from '../geometry/geometryWorkerClient';
+import { validateSimpleNonzeroRing } from '../geometry/regionGeometry';
 import type { DocumentState } from '../state/documentStore';
 import { useWorkspaceStore } from '../state/workspaceStore';
 import { CommandButton, useCommandRegistrations } from '../commands/CommandProvider';
@@ -79,6 +80,19 @@ export function addDocumentScene(parent: THREE.Group, document: ProjectDocument,
   const wallGroups = new Map<string, THREE.Group>();
   const selected = new Set(selectedIds);
   const indexes = indexProjectDocument(document);
+  for (const pad of document.settings.site.flatPads) {
+    if (!validateSimpleNonzeroRing(pad.vertices).valid) continue;
+    const shape = new THREE.Shape();
+    shape.moveTo(pad.vertices[0].x, pad.vertices[0].y);
+    for (let index = 1; index < pad.vertices.length; index += 1) shape.lineTo(pad.vertices[index].x, pad.vertices[index].y);
+    shape.closePath();
+    const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), material('#91a47f', selected.has(`site-pad:${pad.id}`)));
+    mesh.name = `site-pad:${pad.id}`;
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.y = pad.elevation;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+  }
   for (const layer of document.layers.filter((entry) => layerIds.has(entry.id))) {
     for (const wall of document.walls.filter((entry) => entry.layerId === layer.id)) {
       const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId); if (!start || !end) continue;
@@ -226,12 +240,20 @@ export function addDocumentScene(parent: THREE.Group, document: ProjectDocument,
     // Slabs
     for (const slab of document.slabs.filter((s) => s.layerId === layer.id)) {
       if (slab.vertices.length < 3) continue;
+      if (validateSimpleNonzeroRing(slab.vertices).valid === false) continue;
       const shape = new THREE.Shape();
-      shape.moveTo(slab.vertices[0].x, -slab.vertices[0].y);
+      shape.moveTo(slab.vertices[0].x, slab.vertices[0].y);
       for (let i = 1; i < slab.vertices.length; i++) {
-        shape.lineTo(slab.vertices[i].x, -slab.vertices[i].y);
+        shape.lineTo(slab.vertices[i].x, slab.vertices[i].y);
       }
       shape.closePath();
+      for (const opening of slab.openings) {
+        const hole = new THREE.Path();
+        hole.moveTo(opening[0].x, opening[0].y);
+        for (let index = 1; index < opening.length; index += 1) hole.lineTo(opening[index].x, opening[index].y);
+        hole.closePath();
+        shape.holes.push(hole);
+      }
       const geometry = new THREE.ExtrudeGeometry(shape, { depth: slab.thickness, bevelEnabled: false });
       const material = new THREE.MeshStandardMaterial({
         color: selectedIds.includes(slab.id) ? '#c15e3e' : '#c8c8c8',
@@ -239,27 +261,31 @@ export function addDocumentScene(parent: THREE.Group, document: ProjectDocument,
         side: THREE.DoubleSide,
       });
       const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = `slab:${slab.id}`;
       mesh.position.set(0, layer.elevation + slab.elevation, 0);
-      mesh.rotation.x = 0;
+      mesh.rotation.x = -Math.PI / 2;
       parent.add(mesh);
     }
     // Roofs
     for (const roof of document.roofs.filter((r) => r.layerId === layer.id)) {
       if (roof.vertices.length < 3) continue;
+      if (validateSimpleNonzeroRing(roof.vertices).valid === false) continue;
       const baseZ = layer.elevation + roof.elevation;
       const roofColor = selectedIds.includes(roof.id) ? '#c15e3e' : '#a09080';
       const material = new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.8, side: THREE.DoubleSide });
       if (roof.roofType === 'flat') {
         // Flat roof: extruded polygon
         const shape = new THREE.Shape();
-        shape.moveTo(roof.vertices[0].x, -roof.vertices[0].y);
+        shape.moveTo(roof.vertices[0].x, roof.vertices[0].y);
         for (let i = 1; i < roof.vertices.length; i++) {
-          shape.lineTo(roof.vertices[i].x, -roof.vertices[i].y);
+          shape.lineTo(roof.vertices[i].x, roof.vertices[i].y);
         }
         shape.closePath();
         const geo = new THREE.ExtrudeGeometry(shape, { depth: roof.thickness, bevelEnabled: false });
         const mesh = new THREE.Mesh(geo, material);
+        mesh.name = `roof:${roof.id}`;
         mesh.position.set(0, baseZ, 0);
+        mesh.rotation.x = -Math.PI / 2;
         parent.add(mesh);
       } else {
         // Pitched roof: compute ridge line and build faces
@@ -292,16 +318,17 @@ export function addDocumentScene(parent: THREE.Group, document: ProjectDocument,
           const p1 = roof.vertices[j];
           // Face: two triangles forming a quad from edge to ridge
           // Triangle 1: p0-base, p1-base, ridge-top
-          verts3D.push(p0.x, -p0.y, baseZTop, p1.x, -p1.y, baseZTop, ridgeX, -ridgeY, ridgeTopZ);
+          verts3D.push(p0.x, baseZTop, -p0.y, p1.x, baseZTop, -p1.y, ridgeX, ridgeTopZ, -ridgeY);
           // Triangle 2: p0-base, ridge-top, p1-base (separate for hip-style or gable)
           // For gable/hip, create the underside
-          verts3D.push(p0.x, -p0.y, baseZ, p1.x, -p1.y, baseZ, p0.x, -p0.y, baseZTop);
-          verts3D.push(p1.x, -p1.y, baseZ, p1.x, -p1.y, baseZTop, p0.x, -p0.y, baseZTop);
+          verts3D.push(p0.x, baseZ, -p0.y, p1.x, baseZ, -p1.y, p0.x, baseZTop, -p0.y);
+          verts3D.push(p1.x, baseZ, -p1.y, p1.x, baseZTop, -p1.y, p0.x, baseZTop, -p0.y);
         }
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.Float32BufferAttribute(verts3D, 3));
         geo.computeVertexNormals();
         const mesh = new THREE.Mesh(geo, material);
+        mesh.name = `roof:${roof.id}`;
         parent.add(mesh);
       }
     }
@@ -347,14 +374,18 @@ export function addFloors(parent: THREE.Group, document: ProjectDocument, layerI
   return floors;
 }
 
-function disposeScene(scene: THREE.Scene): void {
-  scene.traverse((object) => {
+function disposeObject3D(root: THREE.Object3D): void {
+  root.traverse((object) => {
     const renderable = object as THREE.Object3D & { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
     renderable.geometry?.dispose();
     if (renderable.material) {
       const materials = Array.isArray(renderable.material) ? renderable.material : [renderable.material]; materials.forEach((entry) => entry.dispose());
     }
   });
+}
+
+function disposeScene(scene: THREE.Scene): void {
+  disposeObject3D(scene);
 }
 
 export default function ThreeDView({ store }: ThreeDViewProps) {
@@ -595,6 +626,8 @@ export default function ThreeDView({ store }: ThreeDViewProps) {
       for (const floor of floors) { floor.geometry.dispose(); (floor.material as THREE.Material).dispose(); scene.remove(floor); }
       for (const label of measureLabels) { scene.remove(label); label.material.map?.dispose(); label.material.dispose(); }
       renderer.domElement.removeEventListener('click', measureClick);
+      // Dispose modelRoot geometries/materials while still attached so traverse reaches them.
+      disposeObject3D(modelRoot);
       scene.remove(modelRoot);
       disposeScene(scene);
       renderer.dispose();

@@ -128,6 +128,20 @@ describe('Quantity takeoff', () => {
     const finishSched = schedules.find((s) => s.name === 'Room Finishes');
     expect(finishSched).toBeDefined();
   });
+
+  it('reports net slab area after subtracting shaft openings', () => {
+    const doc = createDefaultProject('Test');
+    const layerId = doc.layers[0].id;
+    doc.slabs.push({
+      id: 'slab-1', layerId, thickness: 0.2, elevation: 0,
+      vertices: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }],
+      openings: [[{ x: 2, y: 2 }, { x: 4, y: 2 }, { x: 4, y: 4 }, { x: 2, y: 4 }]],
+    });
+
+    const slabSchedule = quantityTakeoff(doc).find((schedule) => schedule.name === 'Slab Takeoff');
+
+    expect(slabSchedule?.rows).toEqual([{ totalArea: '96 m²', count: 1 }]);
+  });
 });
 
 describe('CSV export', () => {
