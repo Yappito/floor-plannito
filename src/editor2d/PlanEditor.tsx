@@ -164,6 +164,8 @@ const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
   { tool: 'fillet', icon: '⌒', commandId: 'drafting.fillet' },
   { tool: 'chamfer', icon: '∠', commandId: 'drafting.chamfer' },
   { tool: 'array', icon: '⊞', commandId: 'drafting.array' },
+  { tool: 'section-mark', icon: '✂', commandId: 'tool.section-mark' },
+  { tool: 'elevation-marker', icon: '◉', commandId: 'tool.elevation-marker' },
 ];
 const STRUCTURAL_TOOLS = new Set<Tool>(['column', 'beam', 'railing', 'stair']);
 const REGION_TOOLS = new Set<Tool>(['slab', 'slab-opening', 'zone', 'roof', 'site-pad']);
@@ -274,7 +276,7 @@ function useAssetUrls(db: FloorPlanDatabase, document: ProjectDocument): { urls:
   return { urls, error };
 }
 
-function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | 'guide-line' | 'guide-point' | 'column' | 'beam' | 'wiring-polyline' | 'slab' | 'stair' | 'railing' | 'roof' | 'zone' | 'site-pad' | 'leader' | 'marker' | 'revision-cloud' | 'dimension-style' | null {
+function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | 'guide-line' | 'guide-point' | 'column' | 'beam' | 'wiring-polyline' | 'slab' | 'stair' | 'railing' | 'roof' | 'zone' | 'site-pad' | 'leader' | 'marker' | 'revision-cloud' | 'dimension-style' | 'section-line' | 'elevation' | null {
   const sitePadId = sitePadIdFromSelectionKey(id);
   if (sitePadId && document.settings.site.flatPads.some((entry) => entry.id === sitePadId)) return 'site-pad';
   if (document.rooms.some((entry) => entry.id === id)) return 'room';
@@ -298,6 +300,8 @@ function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' |
   if (document.markers.some((entry) => entry.id === id)) return 'marker';
   if (document.revisionClouds.some((entry) => entry.id === id)) return 'revision-cloud';
   if (document.dimensionStyles.some((entry) => entry.id === id)) return 'dimension-style';
+  if (document.sectionLines.some((entry) => entry.id === id)) return 'section-line';
+  if (document.elevations.some((entry) => entry.id === id)) return 'elevation';
   return null;
 }
 
@@ -468,6 +472,10 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const revisionCloudPlacementRef = useRef<PlacementSession | null>(null);
   const [wiringPlacement, setWiringPlacement] = useState<PlacementSession | null>(null);
   const wiringPlacementRef = useRef<PlacementSession | null>(null);
+  const [sectionLinePlacement, setSectionLinePlacement] = useState<PlacementSession | null>(null);
+  const sectionLinePlacementRef = useRef<PlacementSession | null>(null);
+  const [elevationPlacement, setElevationPlacement] = useState<PlacementSession | null>(null);
+  const elevationPlacementRef = useRef<PlacementSession | null>(null);
   const [regionPlacement, setRegionPlacement] = useState<RegionPlacementState | null>(null);
   const regionPlacementRef = useRef<RegionPlacementState | null>(null);
   const [labelPoint, setLabelPoint] = useState<Vec2 | null>(null);
@@ -606,6 +614,30 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     wiringPlacementRef.current = null;
     setWiringPlacement(null);
   }, []);
+  const updateSectionLinePlacement = useCallback((event: PlacementEvent): PlacementSession | null => {
+    const current = sectionLinePlacementRef.current;
+    if (!current) return null;
+    const next = transitionPlacement(current, event);
+    sectionLinePlacementRef.current = next;
+    setSectionLinePlacement(next);
+    return next;
+  }, []);
+  const clearSectionLinePlacement = useCallback(() => {
+    sectionLinePlacementRef.current = null;
+    setSectionLinePlacement(null);
+  }, []);
+  const updateElevationPlacement = useCallback((event: PlacementEvent): PlacementSession | null => {
+    const current = elevationPlacementRef.current;
+    if (!current) return null;
+    const next = transitionPlacement(current, event);
+    elevationPlacementRef.current = next;
+    setElevationPlacement(next);
+    return next;
+  }, []);
+  const clearElevationPlacement = useCallback(() => {
+    elevationPlacementRef.current = null;
+    setElevationPlacement(null);
+  }, []);
   const rectangleRoomDraftRef = useRef(rectangleRoomDraft);
   useEffect(() => { rectangleRoomDraftRef.current = rectangleRoomDraft; }, [rectangleRoomDraft]);
   useEffect(() => () => {
@@ -626,6 +658,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     clearWiringPlacement();
     if (structuralPlacementRef.current) updateStructuralPlacement({ type: 'cancel' });
     clearRegionPlacement();
+    clearSectionLinePlacement();
+    clearElevationPlacement();
     furniturePlacementRef.current = null;
     revisionCloudPlacementRef.current = null;
     structuralPlacementRef.current = null;
@@ -642,7 +676,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       setTool('select');
       setMessage('Structural placement was canceled because the active layer changed.');
     }
-  }, [activeLayerId, clearRectangleRoomDraft, clearRegionPlacement, clearWiringPlacement, resetDrawingInput, setTool, updateFurniturePlacement, updateRevisionCloudPlacement, updateStructuralPlacement]);
+  }, [activeLayerId, clearRectangleRoomDraft, clearRegionPlacement, clearSectionLinePlacement, clearElevationPlacement, clearWiringPlacement, resetDrawingInput, setTool, updateFurniturePlacement, updateRevisionCloudPlacement, updateStructuralPlacement]);
 
   const previousTool = useRef(tool);
   useEffect(() => {
@@ -675,14 +709,22 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       setStructuralDrag(null);
     }
     if (!REGION_TOOLS.has(tool) && regionPlacementRef.current) clearRegionPlacement();
+    if (tool !== 'section-mark' && sectionLinePlacementRef.current) {
+      clearSectionLinePlacement();
+    }
+    if (tool !== 'elevation-marker' && elevationPlacementRef.current) {
+      clearElevationPlacement();
+    }
     resetDrawingInput();
-  }, [clearRectangleRoomDraft, clearRegionPlacement, clearWiringPlacement, resetDrawingInput, tool, updateFurniturePlacement, updateRevisionCloudPlacement, updateStructuralPlacement]);
+  }, [clearRectangleRoomDraft, clearRegionPlacement, clearSectionLinePlacement, clearElevationPlacement, clearWiringPlacement, resetDrawingInput, tool, updateFurniturePlacement, updateRevisionCloudPlacement, updateStructuralPlacement]);
 
   useEffect(() => {
     if (effectiveProMode || (tool !== 'revision-cloud' && tool !== 'wiring' && !STRUCTURAL_TOOLS.has(tool) && !REGION_TOOLS.has(tool))) return;
     if (revisionCloudPlacementRef.current) updateRevisionCloudPlacement({ type: 'cancel' });
     clearWiringPlacement();
     if (structuralPlacementRef.current) updateStructuralPlacement({ type: 'cancel' });
+    clearSectionLinePlacement();
+    clearElevationPlacement();
     revisionCloudPlacementRef.current = null;
     structuralPlacementRef.current = null;
     clearRegionPlacement();
@@ -694,7 +736,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     resetDrawingInput();
     setTool('select');
     setMessage('Placement was canceled because Pro mode was disabled.');
-  }, [clearRegionPlacement, clearWiringPlacement, effectiveProMode, resetDrawingInput, setTool, tool, updateRevisionCloudPlacement, updateStructuralPlacement]);
+  }, [clearRegionPlacement, clearSectionLinePlacement, clearElevationPlacement, clearWiringPlacement, effectiveProMode, resetDrawingInput, setTool, tool, updateRevisionCloudPlacement, updateStructuralPlacement]);
 
   useEffect(() => {
     if (drawingText === null || !((tool === 'wall' && draft) || (tool === 'rectangle-room' && rectangleRoomDraft) || (tool === 'item' && furniturePlacement) || (tool === 'column' && structuralPlacement) || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && structuralPlacement) || (tool === 'revision-cloud' && revisionCloudPlacement) || (tool === 'wiring' && wiringPlacement) || (REGION_TOOLS.has(tool) && regionPlacement?.session))) return;
@@ -813,6 +855,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     ? tool === 'item'
       ? furnitureAngleStatus.status === 'invalid' ? furnitureAngleStatus.message : drawingGestureError
       : tool === 'column'
+        ? structuralAngleStatus.status === 'invalid' ? structuralAngleStatus.message : drawingGestureError
+      : tool === 'elevation-marker'
         ? structuralAngleStatus.status === 'invalid' ? structuralAngleStatus.message : drawingGestureError
       : drawingResolution?.error ?? rectangleRoomPreviewState.error ?? (drawingLengthStatus.status === 'invalid' ? drawingLengthStatus.message : drawingGestureError)
     : null;
@@ -1169,6 +1213,50 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     } catch (error) { reportError(error); return false; }
   };
 
+  const commitSectionLine = useCallback((points: [Vec2, Vec2]): boolean => {
+    const workspace = useWorkspaceStore.getState();
+    if (workspace.tool !== 'section-mark') return false;
+    const length = distance(points[0], points[1]);
+    if (length + drawingLengthTolerance(MIN_TYPED_DRAWING_LENGTH_METRES) < MIN_TYPED_DRAWING_LENGTH_METRES) {
+      setMessage('Section line is too short.');
+      return false;
+    }
+    const id = createId();
+    try {
+      store.getState().addSectionLine({
+        id,
+        name: 'Section A',
+        startX: points[0].x,
+        startY: points[0].y,
+        endX: points[1].x,
+        endY: points[1].y,
+        cutDepth: 5,
+        showBackground: true,
+      });
+      select([id]);
+      setMessage('Section line added.');
+      return true;
+    } catch (error) { reportError(error); return false; }
+  }, [store, select, reportError, setMessage]);
+  const commitElevationPlacement = useCallback((point: Vec2, direction: number): boolean => {
+    const workspace = useWorkspaceStore.getState();
+    if (workspace.tool !== 'elevation-marker') return false;
+    const id = createId();
+    try {
+      store.getState().addElevation({
+        id,
+        name: 'Elevation A',
+        viewpointX: point.x,
+        viewpointY: point.y,
+        direction,
+        viewWidth: 20,
+        viewHeight: 5,
+      });
+      select([id]);
+      setMessage('Elevation marker added.');
+      return true;
+    } catch (error) { reportError(error); return false; }
+  }, [store, select, reportError, setMessage]);
   const regionOwnerIsLive = (current: RegionPlacementState): boolean => {
     const workspace = useWorkspaceStore.getState();
     const proState = useProModeStore.getState();
@@ -1253,7 +1341,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   };
 
   const addPointTool = (point: Vec2) => {
-    if (tool !== 'measure' && activeLayer.locked) { reportLockedLayer(); return; }
+    if (tool !== 'measure' && tool !== 'section-mark' && tool !== 'elevation-marker' && activeLayer.locked) { reportLockedLayer(); return; }
     if (tool === 'item') {
       if (!furnitureChoice) setFurnitureOpen(true);
     } else if (tool === 'label') {
@@ -1317,6 +1405,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     if (sitePadId && currentDocument.settings.site.flatPads.some((pad) => pad.id === sitePadId)) return true;
     const zone = currentDocument.zones.find((entry) => entry.id === id);
     if (zone && !zone.geometry) return true;
+    // Section lines and elevations are project-global entities — no layerId, always editable.
+    if (currentDocument.sectionLines.some((entry) => entry.id === id)) return true;
+    if (currentDocument.elevations.some((entry) => entry.id === id)) return true;
     return isEntityEditable(currentDocument, id);
   }, []);
 
@@ -1368,6 +1459,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         draftDocument.leaders = draftDocument.leaders.filter((entry) => !selectedIdSet.has(entry.id));
         draftDocument.markers = draftDocument.markers.filter((entry) => !selectedIdSet.has(entry.id));
         draftDocument.revisionClouds = draftDocument.revisionClouds.filter((entry) => !selectedIdSet.has(entry.id));
+        draftDocument.sectionLines = draftDocument.sectionLines.filter((entry) => !selectedIdSet.has(entry.id));
+        draftDocument.elevations = draftDocument.elevations.filter((entry) => !selectedIdSet.has(entry.id));
         draftDocument.settings.site.flatPads = draftDocument.settings.site.flatPads.filter((pad) => !selectedPadIdSet.has(pad.id));
         const usedVertices = new Set(draftDocument.walls.flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
         const endpointCandidateSet = new Set(endpointCandidates);
@@ -1427,6 +1520,13 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         });
         draftDocument.revisionClouds.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => {
           for (const v of entry.vertices) { v.x += delta.x; v.y += delta.y; }
+        });
+        draftDocument.sectionLines.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => {
+          entry.startX += delta.x; entry.startY += delta.y;
+          entry.endX += delta.x; entry.endY += delta.y;
+        });
+        draftDocument.elevations.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => {
+          entry.viewpointX += delta.x; entry.viewpointY += delta.y;
         });
         draftDocument.settings.site.flatPads.filter((pad) => selectedPadIdSet.has(pad.id)).forEach((pad) => { pad.vertices.forEach((point) => { point.x += delta.x; point.y += delta.y; }); });
         const vertexIds = new Set(draftDocument.walls.filter((wall) => selectedIdSet.has(wall.id)).flatMap((wall) => [wall.startVertexId, wall.endVertexId]));
@@ -1525,6 +1625,16 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           draftDocument.revisionClouds.push(copy);
           newIds.push(copy.id);
         });
+        draftDocument.sectionLines.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => {
+          const copy = { ...entry, id: createId(), startX: entry.startX + shift, startY: entry.startY + shift, endX: entry.endX + shift, endY: entry.endY + shift };
+          draftDocument.sectionLines.push(copy);
+          newIds.push(copy.id);
+        });
+        draftDocument.elevations.filter((entry) => selectedIdSet.has(entry.id)).forEach((entry) => {
+          const copy = { ...entry, id: createId(), viewpointX: entry.viewpointX + shift, viewpointY: entry.viewpointY + shift };
+          draftDocument.elevations.push(copy);
+          newIds.push(copy.id);
+        });
         const selectedWallIds = new Set(draftDocument.walls.filter((entry) => selectedIdSet.has(entry.id)).map((entry) => entry.id));
         for (const opening of [...draftDocument.openings].filter((entry) => selectedIdSet.has(entry.id) && !selectedWallIds.has(entry.wallId))) {
           const wall = wallsById.get(opening.wallId);
@@ -1568,6 +1678,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         || (tool === 'rectangle-room' && rectangleRoomDraft !== null)
         || (tool === 'item' && furniturePlacement?.stage === 'placement' && furniturePlacement.preview !== null)
         || (tool === 'column' && structuralParameters?.kind === 'column' && structuralParameters.shape === 'rectangular' && structuralPlacement?.stage === 'placement' && structuralPlacement.preview !== null)
+        || (tool === 'elevation-marker' && elevationPlacement?.stage === 'placement' && elevationPlacement.preview !== null)
         || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && structuralPlacement?.stage === 'placement' && structuralPlacement.accepted.length === 1 && structuralPlacement.preview !== null)
         || (tool === 'revision-cloud' && revisionCloudPlacement?.stage === 'placement' && revisionCloudPlacement.accepted.length > 0 && revisionCloudPlacement.preview !== null)
         || (tool === 'wiring' && wiringPlacement?.stage === 'placement' && wiringPlacement.accepted.length > 0 && wiringPlacement.preview !== null)
@@ -1591,13 +1702,16 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           } else if (tool === 'column') {
             const angle = parseDrawingAngle(event.key);
             if (angle.status === 'valid') updateStructuralPlacement({ type: 'set-rotation', radians: angle.radians });
+          } else if (tool === 'elevation-marker') {
+            const angle = parseDrawingAngle(event.key);
+            if (angle.status === 'valid') updateElevationPlacement({ type: 'set-rotation', radians: angle.radians });
           }
         }
       }
     };
     window.addEventListener('keydown', keydown, true);
     return () => window.removeEventListener('keydown', keydown, true);
-  }, [draft, drawingText, furniturePlacement, rectangleRoomDraft, regionPlacement, revisionCloudPlacement, wiringPlacement, structuralParameters, structuralPlacement, toggleDrawingAngle, tool, updateFurniturePlacement, updateStructuralPlacement]);
+  }, [draft, drawingText, elevationPlacement, furniturePlacement, rectangleRoomDraft, regionPlacement, revisionCloudPlacement, wiringPlacement, structuralParameters, structuralPlacement, toggleDrawingAngle, tool, updateElevationPlacement, updateFurniturePlacement, updateStructuralPlacement]);
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -1644,9 +1758,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     event.stopPropagation();
     const next = event.shiftKey ? (selectedIds.includes(id) ? selectedIds.filter((entry) => entry !== id) : [...selectedIds, id]) : selectedIds.includes(id) ? selectedIds : [id];
     select(next);
-    if (kind === 'item' || kind === 'label' || kind === 'background' || kind === 'leader' || kind === 'marker' || kind === 'revision-cloud') {
-      if (!areEntitiesEditable(document, next)) { reportLockedLayer(); return; }
-      setDrag({ start: worldPoint(event.clientX, event.clientY), current: worldPoint(event.clientX, event.clientY), ids: next });
+    if (kind === 'item' || kind === 'label' || kind === 'background' || kind === 'leader' || kind === 'marker' || kind === 'revision-cloud' || kind === 'section-line' || kind === 'elevation') {
+      if (kind !== 'section-line' && kind !== 'elevation' && !areEntitiesEditable(document, next)) { reportLockedLayer(); return; }
     } else if (kind === 'wall' && next.length === 1) {
       if (!areEntitiesEditable(document, next)) { reportLockedLayer(); return; }
       setWallDrag({ wallId: id, mode: 'whole', startPos: worldPoint(event.clientX, event.clientY), currentPos: worldPoint(event.clientX, event.clientY) });
@@ -1693,7 +1806,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     }
     if (tool === 'select') { select([]); return; }
     if (tool === 'split') { return; }
-    if (tool !== 'measure' && tool !== 'site-pad' && activeLayer.locked) { reportLockedLayer(); return; }
+    if (tool !== 'measure' && tool !== 'site-pad' && tool !== 'section-mark' && tool !== 'elevation-marker' && activeLayer.locked) { reportLockedLayer(); return; }
     // Pro drafting tools
     if (tool === 'guide-line') {
       const result = snapped(point);
@@ -1721,6 +1834,34 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     }
     if (tool === 'offset' || tool === 'trim' || tool === 'extend' || tool === 'fillet' || tool === 'chamfer' || tool === 'array') {
       handleDraftingVerbClick(point);
+      return;
+    }
+    if (tool === 'section-mark') {
+      const snapResult = snapped(point);
+      const next = updateSectionLinePlacement({ type: 'accept', candidate: placementCandidate(snapResult) });
+      if (next?.completion?.mode === 'two-point-line') {
+        const pts = next.completion.points;
+        if (pts.length === 2) {
+          commitSectionLine([pts[0].point, pts[1].point]);
+          clearSectionLinePlacement();
+          setTool('select');
+        }
+      } else if (next) {
+        resetDrawingInput();
+        setMessage('Click a second point to define the section cut line.');
+      }
+      return;
+    }
+    if (tool === 'elevation-marker') {
+      const snapResult = snapped(point);
+      const moved = updateElevationPlacement({ type: 'move', candidate: placementCandidate(snapResult) });
+      if (!moved) return;
+      const completed = updateElevationPlacement({ type: 'accept', candidate: placementCandidate(snapResult) });
+      if (completed?.completion?.mode === 'point-rotation') {
+        commitElevationPlacement(completed.completion.point.point, completed.completion.rotation ?? 0);
+        clearElevationPlacement();
+        setTool('select');
+      }
       return;
     }
     const placementAnchor = tool === 'wall' ? draft?.start
@@ -1925,6 +2066,14 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       updateRegionPlacement({ type: 'move', candidate: placementCandidate(result) });
       return;
     }
+    if (tool === 'section-mark' && sectionLinePlacement?.stage === 'placement') {
+      updateSectionLinePlacement({ type: 'move', candidate: placementCandidate(result) });
+      return;
+    }
+    if (tool === 'elevation-marker' && elevationPlacement?.stage === 'placement') {
+      updateElevationPlacement({ type: 'move', candidate: placementCandidate(result) });
+      return;
+    }
     if (rectangleRoomDraft) {
       if (event.pointerId !== rectangleRoomDraft.pointerId) return;
       setDrawingGestureError(null);
@@ -2066,6 +2215,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const selectedLeader = selectedIds.length === 1 ? document.leaders.find((l) => l.id === selectedIds[0]) ?? null : null;
   const selectedMarker = selectedIds.length === 1 ? document.markers.find((m) => m.id === selectedIds[0]) ?? null : null;
   const selectedRevisionCloud = selectedIds.length === 1 ? document.revisionClouds.find((r) => r.id === selectedIds[0]) ?? null : null;
+  const selectedSectionLine = selectedIds.length === 1 ? document.sectionLines.find((s) => s.id === selectedIds[0]) ?? null : null;
+  const selectedElevationEntity = selectedIds.length === 1 ? document.elevations.find((e) => e.id === selectedIds[0]) ?? null : null;
   const selectedSlab = selectedIds.length === 1 ? document.slabs.find((entry) => entry.id === selectedIds[0]) ?? null : null;
   const selectedZone = selectedIds.length === 1 ? document.zones.find((entry) => entry.id === selectedIds[0]) ?? null : null;
   const selectedRoof = selectedIds.length === 1 ? document.roofs.find((entry) => entry.id === selectedIds[0]) ?? null : null;
@@ -2152,6 +2303,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     clearWiringPlacement();
     if (structuralPlacementRef.current) updateStructuralPlacement({ type: 'cancel' });
     clearRegionPlacement();
+    clearSectionLinePlacement();
+    clearElevationPlacement();
     furniturePlacementRef.current = null;
     revisionCloudPlacementRef.current = null;
     structuralPlacementRef.current = null;
@@ -2202,6 +2355,27 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       if (structuralAngleStatus.status === 'invalid') { setMessage(structuralAngleStatus.message); return true; }
       updateStructuralPlacement({ type: 'set-rotation', radians: structuralAngleStatus.radians });
       commitStructuralColumn();
+      return true;
+    }
+    if (tool === 'elevation-marker' && elevationPlacementRef.current) {
+      if (drawingText === null) return false;
+      if (structuralAngleStatus.status === 'empty') {
+        const error = 'Enter an angle before accepting numeric placement input.';
+        setDrawingGestureError(error);
+        setMessage(error);
+        return true;
+      }
+      if (structuralAngleStatus.status === 'invalid') { setMessage(structuralAngleStatus.message); return true; }
+      updateElevationPlacement({ type: 'set-rotation', radians: structuralAngleStatus.radians });
+      const current = elevationPlacementRef.current;
+      if (current && current.preview) {
+        const completed = transitionPlacement(current, { type: 'finish' });
+        if (completed.completion?.mode === 'point-rotation') {
+          commitElevationPlacement(completed.completion.point.point, completed.completion.rotation ?? 0);
+          clearElevationPlacement();
+          setTool('select');
+        }
+      }
       return true;
     }
     const hasCadInput = cadInputResult.kind !== 'empty';
@@ -2268,6 +2442,17 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     if (REGION_TOOLS.has(tool)) { finishRegionPlacement(); return; }
     if (tool === 'item') { commitFurniturePlacement(); return; }
     if (tool === 'column') { commitStructuralColumn(); return; }
+    if (tool === 'elevation-marker') {
+      const current = elevationPlacementRef.current;
+      if (!current || current.stage !== 'placement') return;
+      const completed = transitionPlacement(current, { type: 'finish' });
+      if (completed.completion?.mode === 'point-rotation') {
+        commitElevationPlacement(completed.completion.point.point, completed.completion.rotation ?? 0);
+        clearElevationPlacement();
+        setTool('select');
+      }
+      return;
+    }
     if (tool === 'beam' || tool === 'railing' || tool === 'stair') { finishStructuralLine(); return; }
     if (tool === 'wall') {
       setDraft(null);
@@ -2643,6 +2828,16 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       wiringPlacementRef.current = placement;
       setWiringPlacement(placement);
     }
+    if (nextTool === 'section-mark') {
+      const placement = createPlacementSession({ mode: 'two-point-line', owner: { tool: 'section-mark', layerId: activeLayerId } });
+      sectionLinePlacementRef.current = placement;
+      setSectionLinePlacement(placement);
+    }
+    if (nextTool === 'elevation-marker') {
+      const placement = createPlacementSession({ mode: 'point-rotation', owner: { tool: 'elevation-marker', layerId: activeLayerId } });
+      elevationPlacementRef.current = placement;
+      setElevationPlacement(placement);
+    }
     if (STRUCTURAL_TOOLS.has(nextTool)) setStructuralDialog(nextTool as StructuralTool);
     setDraft(null); setWallDrag(null); setMeasure(null); setMeasureFixed(false); setCalibrationPoints([]);
     setGuideDraft(null);
@@ -2661,6 +2856,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     else if (nextTool === 'railing') setMessage('Choose railing properties before drawing it.');
     else if (nextTool === 'revision-cloud') setMessage('Click snapped points to draw a revision cloud. Enter or click the first point closes it after three points.');
     else if (nextTool === 'wiring') setMessage('Click snapped points to draw a wiring polyline. Press Enter to finish after at least two points.');
+    else if (nextTool === 'section-mark') setMessage('Click two points to define the section cut line.');
+    else if (nextTool === 'elevation-marker') setMessage('Click to place the elevation marker viewpoint.');
   };
   const activateRegionTool = (nextTool: RegionTool, targetSlabId: string | null = null) => {
     activateTool(nextTool);
@@ -2700,8 +2897,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     ['selection.nudgeLarge.up', { handler: () => nudgeSelection({ x: 0, y: -.1 }), disabledReason: selectionDisabledReason }],
     ['selection.nudgeLarge.down', { handler: () => nudgeSelection({ x: 0, y: .1 }), disabledReason: selectionDisabledReason }],
     ['drawing.cancel', { handler: cancelDrawing }],
-    ['drawing.finish', { handler: finishDrawing, disabledReason: tool === 'wall' || tool === 'item' || tool === 'column' || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && (structuralPlacement?.accepted.length ?? 0) > 0) || (tool === 'revision-cloud' && (revisionCloudPlacement?.accepted.length ?? 0) >= 3) || (tool === 'wiring' && (wiringPlacement?.accepted.length ?? 0) >= 2) || (REGION_TOOLS.has(tool) && (regionPlacement?.session?.accepted.length ?? 0) >= 3) || (tool === 'rectangle-room' && rectangleRoomDraft !== null && (drawingText !== null || cadInputResult.kind !== 'empty')) ? null : 'There is no active placement or numeric drawing input to finish.' }],
-    ...TOOL_BUTTONS.filter((entry) => !['tool.revisionCloud', 'tool.wiring', 'tool.column', 'tool.beam', 'tool.railing', 'tool.stair', 'tool.slab', 'tool.slabOpening', 'tool.zone', 'tool.roof', 'tool.sitePad'].includes(entry.commandId)).map((entry) => [entry.commandId, { handler: () => activateTool(entry.tool), active: tool === entry.tool, disabledReason: activeLayer.locked && LAYER_EDITING_TOOLS.has(entry.tool) ? lockedLayerReason : null }] as const),
+    ['drawing.finish', { handler: finishDrawing, disabledReason: tool === 'wall' || tool === 'item' || tool === 'column' || tool === 'elevation-marker' || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && (structuralPlacement?.accepted.length ?? 0) > 0) || (tool === 'revision-cloud' && (revisionCloudPlacement?.accepted.length ?? 0) >= 3) || (tool === 'wiring' && (wiringPlacement?.accepted.length ?? 0) >= 2) || (REGION_TOOLS.has(tool) && (regionPlacement?.session?.accepted.length ?? 0) >= 3) || (tool === 'rectangle-room' && rectangleRoomDraft !== null && (drawingText !== null || cadInputResult.kind !== 'empty')) ? null : 'There is no active placement or numeric drawing input to finish.' }],
+    ...TOOL_BUTTONS.filter((entry) => !['tool.revisionCloud', 'tool.wiring', 'tool.column', 'tool.beam', 'tool.railing', 'tool.stair', 'tool.slab', 'tool.slabOpening', 'tool.zone', 'tool.roof', 'tool.sitePad', 'tool.section-mark', 'tool.elevation-marker'].includes(entry.commandId)).map((entry) => [entry.commandId, { handler: () => activateTool(entry.tool), active: tool === entry.tool, disabledReason: activeLayer.locked && LAYER_EDITING_TOOLS.has(entry.tool) ? lockedLayerReason : null }] as const),
 
     ['tool.stair', { handler: () => activateTool('stair'), active: tool === 'stair', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['project.importReference', { handler: () => setImportOpen(true), disabledReason: lockedLayerReason }],
@@ -2724,6 +2921,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     ['layer.add', { handler: addLayer }],
     ['layer.rename', { handler: renameLayer }],
     ['layer.delete', { handler: removeLayer, disabledReason: document.layers.length === 1 ? 'A project must keep at least one layer.' : null }],
+    ['tool.section-mark', { handler: () => activateTool('section-mark'), active: tool === 'section-mark', disabledReason: !effectiveProMode ? 'Pro mode only' : null }],
+    ['tool.elevation-marker', { handler: () => activateTool('elevation-marker'), active: tool === 'elevation-marker', disabledReason: !effectiveProMode ? 'Pro mode only' : null }],
     ['tool.guideLine', { handler: () => activateTool('guide-line'), active: tool === 'guide-line', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['tool.guidePoint', { handler: () => activateTool('guide-point'), active: tool === 'guide-point', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['tool.revisionCloud', { handler: () => activateTool('revision-cloud'), active: tool === 'revision-cloud', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
@@ -2773,8 +2972,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         <CommandButton commandId="view.zoomOut">−</CommandButton>
         <CommandButton commandId="project.save" />
       </div>
-      {drawingText !== null && (drawingResolution || tool === 'item' || tool === 'column') && <div className="drawing-input" data-tool={tool}>
-        <label htmlFor="drawing-length-input">{tool === 'rectangle-room' ? 'Rectangle diagonal' : tool === 'item' ? 'Furniture angle' : tool === 'column' ? 'Column angle' : tool === 'revision-cloud' || tool === 'wiring' || REGION_TOOLS.has(tool) ? 'Edge length' : tool === 'beam' ? 'Beam length' : tool === 'railing' ? 'Railing length' : tool === 'stair' ? 'Stair length' : 'Wall length'}</label>
+      {drawingText !== null && (drawingResolution || tool === 'item' || tool === 'column' || tool === 'elevation-marker') && <div className="drawing-input" data-tool={tool}>
+        <label htmlFor="drawing-length-input">{tool === 'rectangle-room' ? 'Rectangle diagonal' : tool === 'item' ? 'Furniture angle' : tool === 'column' ? 'Column angle' : tool === 'elevation-marker' ? 'Elevation direction' : tool === 'revision-cloud' || tool === 'wiring' || REGION_TOOLS.has(tool) ? 'Edge length' : tool === 'beam' ? 'Beam length' : tool === 'railing' ? 'Railing length' : tool === 'stair' ? 'Stair length' : 'Wall length'}</label>
         <input
           ref={drawingInputRef}
           id="drawing-length-input"
@@ -2794,15 +2993,21 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
               const angle = parseDrawingAngle(event.target.value);
               if (angle.status === 'valid') updateStructuralPlacement({ type: 'set-rotation', radians: angle.radians });
               else updateStructuralPlacement({ type: 'clear-rotation' });
+            } else if (tool === 'elevation-marker') {
+              const angle = parseDrawingAngle(event.target.value);
+              if (angle.status === 'valid') updateElevationPlacement({ type: 'set-rotation', radians: angle.radians });
+              else updateElevationPlacement({ type: 'clear-rotation' });
             }
           }}
           onKeyDown={drawingInputKeyDown}
         />
-        <span id="drawing-input-help">{tool === 'item' || tool === 'column' ? 'Enter an angle from -360° to 360°. Enter places; Escape cancels.' : `Bare values use ${document.settings.displayUnit === 'metric' ? 'metres' : 'feet'}; unit notation overrides this. Enter accepts and Escape cancels.`}</span>
+        <span id="drawing-input-help">{tool === 'item' || tool === 'column' || tool === 'elevation-marker' ? 'Enter an angle from -360° to 360°. Enter places; Escape cancels.' : `Bare values use ${document.settings.displayUnit === 'metric' ? 'metres' : 'feet'}; unit notation overrides this. Enter accepts and Escape cancels.`}</span>
         {drawingInputError && <span id="drawing-input-error" role="alert">{drawingInputError}</span>}
         <span id="drawing-input-status" aria-live="polite">{tool === 'item'
           ? furnitureAngleStatus.status === 'valid' ? `Parsed angle ${furnitureAngleStatus.degrees}°.` : furnitureAngleStatus.status === 'empty' ? 'Enter an angle.' : 'Angle is invalid.'
           : tool === 'column'
+            ? structuralAngleStatus.status === 'valid' ? `Parsed angle ${structuralAngleStatus.degrees}°.` : structuralAngleStatus.status === 'empty' ? 'Enter an angle.' : 'Angle is invalid.'
+          : tool === 'elevation-marker'
             ? structuralAngleStatus.status === 'valid' ? `Parsed angle ${structuralAngleStatus.degrees}°.` : structuralAngleStatus.status === 'empty' ? 'Enter an angle.' : 'Angle is invalid.'
           : <>{drawingLengthStatus.status === 'valid' ? `Parsed length ${formatLength(drawingLengthStatus.metres, document.settings.displayUnit)}.` : drawingLengthStatus.status === 'empty' ? 'Enter a positive length.' : 'Length is invalid.'} {lockedAngle === null ? 'Angle unlocked.' : `Angle locked at ${formatAngle(lockedAngle)}.`}</>}</span>
       </div>}
@@ -3253,11 +3458,63 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
               <line x1={gp.x} y1={gp.y - 6 / camera.zoom} x2={gp.x} y2={gp.y + 6 / camera.zoom} />
             </g>
           ))}
+          {/* Section lines (project-wide) */}
+          {!useCanvasViewport && document.sectionLines.map((sl) => {
+            const isSelected = selectedIds.includes(sl.id);
+            const cx = (sl.startX + sl.endX) / 2;
+            const cy = (sl.startY + sl.endY) / 2;
+            return <g key={sl.id} data-eid={sl.id} className={`section-line ${isSelected ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(sl.id, event)}>
+              <line className="section-cut-line" x1={sl.startX} y1={sl.startY} x2={sl.endX} y2={sl.endY} stroke="#c0392b" strokeWidth={2 / camera.zoom} />
+              {/* Arrow heads at both ends */}
+              <polygon className="section-arrow" points="0,-0.08 0.15,0 0,0.08" fill="#c0392b" stroke="none" transform={`translate(${sl.startX},${sl.startY}) rotate(${Math.atan2(sl.startY - sl.endY, sl.startX - sl.endX) * 180 / Math.PI})`} />
+              <polygon className="section-arrow" points="0,-0.08 0.15,0 0,0.08" fill="#c0392b" stroke="none" transform={`translate(${sl.endX},${sl.endY}) rotate(${Math.atan2(sl.endY - sl.startY, sl.endX - sl.startX) * 180 / Math.PI})`} />
+              {/* Name label */}
+              <text className="section-label" x={cx} y={cy - 0.12} textAnchor="middle" fontSize={0.16} fill="#c0392b">{sl.name}</text>
+              <text className="section-depth-label" x={cx} y={cy + 0.12} textAnchor="middle" fontSize={0.12} fill="#c0392b">Depth {sl.cutDepth}m</text>
+            </g>;
+          })}
+          {useCanvasViewport && document.sectionLines.map((sl) => (
+            <line key={sl.id} data-eid={sl.id} className="entity-hit" x1={sl.startX} y1={sl.startY} x2={sl.endX} y2={sl.endY} onPointerDown={(event) => entityPointerDown(sl.id, event)} />
+          ))}
+          {/* Elevations (project-wide) */}
+          {!useCanvasViewport && document.elevations.map((el) => {
+            const isSelected = selectedIds.includes(el.id);
+            const arrowLen = 0.6;
+            const ex = el.viewpointX + Math.cos(el.direction) * arrowLen;
+            const ey = el.viewpointY + Math.sin(el.direction) * arrowLen;
+            return <g key={el.id} data-eid={el.id} className={`elevation ${isSelected ? 'is-selected' : ''}`} onPointerDown={(event) => entityPointerDown(el.id, event)}>
+              <circle className="elevation-viewpoint" cx={el.viewpointX} cy={el.viewpointY} r={0.1} fill="#2980b9" stroke="#2980b9" strokeWidth={1 / camera.zoom} />
+              <line className="elevation-direction" x1={el.viewpointX} y1={el.viewpointY} x2={ex} y2={ey} stroke="#2980b9" strokeWidth={2 / camera.zoom} markerEnd={isSelected ? 'none' : 'url(#arrowhead)'} />
+              {/* View width indicator */}
+              <line className="elevation-view-width" x1={el.viewpointX + Math.cos(el.direction + Math.PI / 2) * el.viewWidth / 2} y1={el.viewpointY + Math.sin(el.direction + Math.PI / 2) * el.viewWidth / 2} x2={el.viewpointX + Math.cos(el.direction - Math.PI / 2) * el.viewWidth / 2} y2={el.viewpointY + Math.sin(el.direction - Math.PI / 2) * el.viewWidth / 2} stroke="#2980b9" strokeWidth={0.5 / camera.zoom} strokeDasharray={`${2 / camera.zoom} ${2 / camera.zoom}`} />
+              <text className="elevation-label" x={el.viewpointX + 0.15} y={el.viewpointY - 0.15} fontSize={0.16} fill="#2980b9">{el.name}</text>
+            </g>;
+          })}
+          {useCanvasViewport && document.elevations.map((el) => (
+            <circle key={el.id} data-eid={el.id} className="entity-hit" cx={el.viewpointX} cy={el.viewpointY} r={0.3} onPointerDown={(event) => entityPointerDown(el.id, event)} />
+          ))}
           {/* Guide line draft */}
           {!useCanvasViewport && tool === 'guide-line' && guideDraft && <g className="draft-line" pointerEvents="none" aria-hidden="true">
             <line x1={guideDraft.start.x} y1={guideDraft.start.y} x2={guideDraft.current.x} y2={guideDraft.current.y} stroke="#c15e3e" strokeWidth={1 / camera.zoom} strokeDasharray={`${4 / camera.zoom} ${4 / camera.zoom}`} />
             <circle cx={guideDraft.start.x} cy={guideDraft.start.y} r={4 / camera.zoom} fill="#c15e3e" />
           </g>}
+          {/* Section line draft preview */}
+          {tool === 'section-mark' && sectionLinePlacement?.stage === 'placement' && sectionLinePlacement.accepted[0] && (() => {
+            const start = sectionLinePlacement.accepted[0].point;
+            const endpoint = sectionLinePlacement.preview?.point ?? start;
+            if (distance(start, endpoint) <= 1e-9) return null;
+            return <g className="section-mark-preview" pointerEvents="none" aria-hidden="true">
+              <line x1={start.x} y1={start.y} x2={endpoint.x} y2={endpoint.y} stroke="#c0392b" strokeWidth={2 / camera.zoom} strokeDasharray={`${4 / camera.zoom} ${4 / camera.zoom}`} />
+              <text className="placement-preview-label" x={(start.x + endpoint.x) / 2} y={(start.y + endpoint.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(start, endpoint), document.settings.displayUnit)}</text>
+            </g>;
+          })()}
+          {/* Elevation marker draft preview */}
+          {tool === 'elevation-marker' && elevationPlacement?.stage === 'placement' && elevationPlacement.preview && (
+            <g className="elevation-marker-preview" pointerEvents="none" aria-hidden="true">
+              <circle cx={elevationPlacement.preview.point.x} cy={elevationPlacement.preview.point.y} r={0.1} fill="#2980b9" opacity={0.5} />
+              <line x1={elevationPlacement.preview.point.x} y1={elevationPlacement.preview.point.y} x2={elevationPlacement.preview.point.x + 0.6} y2={elevationPlacement.preview.point.y} stroke="#2980b9" strokeWidth={1.5 / camera.zoom} opacity={0.5} strokeDasharray={`${2 / camera.zoom} ${2 / camera.zoom}`} />
+            </g>
+          )}
           {tool === 'item' && furnitureChoice && furniturePlacement?.stage === 'placement' && furniturePlacementPreview && <PlacementPreview kind="point-rotation" point={furniturePlacementPreview.point} rotation={furniturePlacementPreview.rotation} item={furnitureChoice} />}
           {tool === 'column' && structuralParameters?.kind === 'column' && structuralPlacement?.stage === 'placement' && structuralColumnCandidate && (structuralParameters.shape === 'rectangular'
             ? <PlacementPreview kind="column" shape="rectangular" point={structuralColumnCandidate.point} rotation={structuralPlacement.rotation ?? 0} width={structuralParameters.width} depth={structuralParameters.depth} />
@@ -3402,6 +3659,25 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           <PropertyField label="Arc radius" value={selectedRevisionCloud.arcRadius} suffix="m" onCommit={(value) => { if (value > 0) store.getState().updateRevisionCloud(selectedRevisionCloud.id, { arcRadius: value }); }} />
           <p className="property-note">Vertices: {selectedRevisionCloud.vertices.length}</p>
         </div>}
+        {selectedSectionLine && <div className="property-grid">
+          <strong>Section line</strong>
+          <label className="property-field"><span>Name</span><input key={selectedSectionLine.name} defaultValue={selectedSectionLine.name} maxLength={80} onBlur={(event) => { const name = event.currentTarget.value.trim(); if (name) store.getState().updateSectionLine(selectedSectionLine.id, { name }); }} /></label>
+          <PropertyField label="Start X" value={selectedSectionLine.startX} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateSectionLine(selectedSectionLine.id, { startX: value }); }} />
+          <PropertyField label="Start Y" value={selectedSectionLine.startY} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateSectionLine(selectedSectionLine.id, { startY: value }); }} />
+          <PropertyField label="End X" value={selectedSectionLine.endX} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateSectionLine(selectedSectionLine.id, { endX: value }); }} />
+          <PropertyField label="End Y" value={selectedSectionLine.endY} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateSectionLine(selectedSectionLine.id, { endY: value }); }} />
+          <PropertyField label="Cut depth" value={selectedSectionLine.cutDepth} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0 && value <= 20) store.getState().updateSectionLine(selectedSectionLine.id, { cutDepth: value }); }} />
+          <label className="check-row"><input type="checkbox" checked={selectedSectionLine.showBackground} onChange={(event) => store.getState().updateSectionLine(selectedSectionLine.id, { showBackground: event.target.checked })} /> Show background</label>
+        </div>}
+        {selectedElevationEntity && <div className="property-grid">
+          <strong>Elevation</strong>
+          <label className="property-field"><span>Name</span><input key={selectedElevationEntity.name} defaultValue={selectedElevationEntity.name} maxLength={80} onBlur={(event) => { const name = event.currentTarget.value.trim(); if (name) store.getState().updateElevation(selectedElevationEntity.id, { name }); }} /></label>
+          <PropertyField label="Viewpoint X" value={selectedElevationEntity.viewpointX} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateElevation(selectedElevationEntity.id, { viewpointX: value }); }} />
+          <PropertyField label="Viewpoint Y" value={selectedElevationEntity.viewpointY} suffix="m" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateElevation(selectedElevationEntity.id, { viewpointY: value }); }} />
+          <PropertyField label="Direction" value={selectedElevationEntity.direction * 180 / Math.PI} suffix="°" onCommit={(value) => { if (Number.isFinite(value)) store.getState().updateElevation(selectedElevationEntity.id, { direction: value * Math.PI / 180 }); }} />
+          <PropertyField label="View width" value={selectedElevationEntity.viewWidth} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0 && value <= 100) store.getState().updateElevation(selectedElevationEntity.id, { viewWidth: value }); }} />
+          <PropertyField label="View height" value={selectedElevationEntity.viewHeight} suffix="m" onCommit={(value) => { if (Number.isFinite(value) && value > 0 && value <= 10) store.getState().updateElevation(selectedElevationEntity.id, { viewHeight: value }); }} />
+        </div>}
         {selectedSlab && (() => {
           const outerArea = polygonArea(selectedSlab.vertices);
           const openingArea = selectedSlab.openings.reduce((total, opening) => total + polygonArea(opening), 0);
@@ -3519,6 +3795,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         ...document.stairs.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Stair ${index + 1}` })),
         ...document.railings.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Railing ${index + 1}` })),
         ...document.roofs.filter((entry) => entry.layerId === activeLayerId).map((entry, index) => ({ id: entry.id, label: `Roof ${index + 1} (${entry.roofType})` })),
+        // Project-wide annotations (no layerId filter)
+        ...document.sectionLines.map((entry) => ({ id: entry.id, label: `Section line: ${entry.name}` })),
+        ...document.elevations.map((entry) => ({ id: entry.id, label: `Elevation: ${entry.name}` })),
       ]).map((entry) => <button key={entry.id} className={selectedIds.includes(entry.id) ? 'is-selected' : ''} aria-pressed={selectedIds.includes(entry.id)} onClick={(event) => select(event.shiftKey ? [...selectedIds.filter((id) => id !== entry.id), ...(selectedIds.includes(entry.id) ? [] : [entry.id])] : [entry.id])}>{entry.label}</button>)}</div></section>
       {useMemo(() => {
         if (document.vertices.length === 0 && document.walls.length === 0) return null;

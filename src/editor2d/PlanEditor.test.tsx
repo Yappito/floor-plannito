@@ -1860,3 +1860,110 @@ describe('region selection commands', () => {
     expect(store.getState().document.settings.site.flatPads).toHaveLength(2);
   });
 });
+
+describe('section-line placement and inspection', () => {
+  it('is Pro-gated, places a section line in two clicks, one history entry, undo removes it', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    // Pro gate
+    useProModeStore.getState().setProfileDefault(false);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Section mark' })).toBeDisabled());
+    useProModeStore.getState().setProfileDefault(true);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Section mark' })).toBeEnabled());
+    // Activate section-mark tool
+    fireEvent.click(screen.getByRole('button', { name: 'Section mark' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Section mark' })).toHaveAttribute('aria-pressed', 'true'));
+    // Two-click placement
+    fireEvent.pointerMove(editor, { pointerId: 90, clientX: 400, clientY: 280 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 90, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 90, clientX: 500, clientY: 280 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 90, clientX: 500, clientY: 280 });
+    expect(store.getState().document.sectionLines).toHaveLength(1);
+    const sl = store.getState().document.sectionLines[0];
+    expect(sl.name).toBe('Section A');
+    expect(Number.isFinite(sl.startX)).toBe(true);
+    expect(Number.isFinite(sl.endX)).toBe(true);
+    // One history entry
+    expect(store.getState().undoStack).toHaveLength(1);
+    // Undo
+    store.getState().undo();
+    expect(store.getState().document.sectionLines).toHaveLength(0);
+  });
+
+  it('edits section line properties in inspector', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const document = createDefaultProject();
+    const sectionLineId = createId();
+    document.sectionLines.push({
+      id: sectionLineId, name: 'Section A',
+      startX: 0, startY: 0, endX: 2, endY: 0,
+      cutDepth: 5, showBackground: true,
+    });
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    useWorkspaceStore.getState().select([sectionLineId]);
+    const nameInput = await screen.findByDisplayValue('Section A');
+    expect(nameInput).toBeInTheDocument();
+    // Verify cut depth field exists
+    expect(screen.getByText(/Cut depth/)).toBeInTheDocument();
+    // Change name
+    fireEvent.change(nameInput, { target: { value: 'Section B' } });
+    fireEvent.blur(nameInput);
+    expect(store.getState().document.sectionLines[0].name).toBe('Section B');
+  });
+});
+
+describe('elevation-marker placement and inspection', () => {
+  it('is Pro-gated, places an elevation marker in click+drag, one history entry, undo removes it', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    // Pro gate
+    useProModeStore.getState().setProfileDefault(false);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Elevation marker' })).toBeDisabled());
+    useProModeStore.getState().setProfileDefault(true);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Elevation marker' })).toBeEnabled());
+    // Activate elevation-marker tool
+    fireEvent.click(screen.getByRole('button', { name: 'Elevation marker' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Elevation marker' })).toHaveAttribute('aria-pressed', 'true'));
+    // Click + move to set direction
+    fireEvent.pointerMove(editor, { pointerId: 91, clientX: 400, clientY: 300 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 91, clientX: 400, clientY: 300 });
+    fireEvent.pointerMove(editor, { pointerId: 91, clientX: 450, clientY: 300 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 91, clientX: 450, clientY: 300 });
+    expect(store.getState().document.elevations).toHaveLength(1);
+    const el = store.getState().document.elevations[0];
+    expect(el.name).toBe('Elevation A');
+    expect(Number.isFinite(el.viewpointX)).toBe(true);
+    // One history entry
+    expect(store.getState().undoStack).toHaveLength(1);
+    // Undo
+    store.getState().undo();
+    expect(store.getState().document.elevations).toHaveLength(0);
+  });
+
+  it('edits elevation properties in inspector', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const document = createDefaultProject();
+    const elevationId = createId();
+    document.elevations.push({
+      id: elevationId, name: 'Elevation A',
+      viewpointX: 1, viewpointY: 2, direction: 0,
+      viewWidth: 20, viewHeight: 5,
+    });
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    useWorkspaceStore.getState().select([elevationId]);
+    const nameInput = await screen.findByDisplayValue('Elevation A');
+    expect(nameInput).toBeInTheDocument();
+    // Verify direction field exists
+    expect(screen.getByText(/Direction/)).toBeInTheDocument();
+    // Change name
+    fireEvent.change(nameInput, { target: { value: 'Elevation B' } });
+    fireEvent.blur(nameInput);
+    expect(store.getState().document.elevations[0].name).toBe('Elevation B');
+  });
+});

@@ -106,6 +106,7 @@ describe('command definitions', () => {
       'tool.north-arrow': [],
       'tool.scale-bar': [],
       'tool.section-mark': [],
+      'tool.elevation-marker': [],
       'drafting.offset': [],
       'drafting.trim': [],
       'drafting.extend': [],
