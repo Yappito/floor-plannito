@@ -462,7 +462,7 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
         const selected = selectedSet.has(railing.id);
         ctx.save();
         ctx.strokeStyle = selected ? '#c15e3e' : '#8a7a60';
-        ctx.lineWidth = 0.04 / scale;
+        ctx.lineWidth = 0.08;
         ctx.beginPath();
         ctx.moveTo(railing.vertices[0].x, railing.vertices[0].y);
         for (let i = 1; i < railing.vertices.length; i++) {

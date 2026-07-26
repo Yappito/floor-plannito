@@ -13,7 +13,8 @@ beforeAll(() => {
   class ResizeObserverMock { observe() {} unobserve() {} disconnect() {} }
   class PointerEventMock extends MouseEvent {
     pointerId: number;
-    constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; }
+    pointerType: string;
+    constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; this.pointerType = init.pointerType ?? ''; }
   }
   vi.stubGlobal('ResizeObserver', ResizeObserverMock);
   vi.stubGlobal('PointerEvent', PointerEventMock);
@@ -27,7 +28,12 @@ beforeAll(() => {
   });
 });
 
-afterEach(() => { cleanup(); useWorkspaceStore.getState().reset(); setCanvasViewportThresholdOverride(null); });
+afterEach(() => {
+  cleanup();
+  useWorkspaceStore.getState().reset();
+  setCanvasViewportThresholdOverride(null);
+  (HTMLCanvasElement.prototype.getContext as unknown as { mockReturnValue(value: CanvasRenderingContext2D | null): void }).mockReturnValue(null);
+});
 afterAll(() => {
   vi.unstubAllGlobals();
   delete (SVGSVGElement.prototype as Partial<SVGSVGElement>).setPointerCapture;
@@ -146,5 +152,56 @@ describe('PlanEditor canvas viewport rendering', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true'));
     fireEvent.pointerDown(itemHitRect!, { button: 0 });
     expect(useWorkspaceStore.getState().selectedIds.length).toBe(1);
+  });
+
+  it('uses transparent, geometry-matching structural hit overlays above the threshold', () => {
+    setCanvasViewportThresholdOverride(0);
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    const columnId = createId();
+    const railingId = createId();
+    document.columns.push({ id: columnId, layerId, shape: 'rectangular', x: 2, y: 3, rotation: Math.PI / 4, width: 0.4, depth: 0.6, height: 2.7 });
+    document.railings.push({ id: railingId, layerId, vertices: [{ x: 0, y: 0 }, { x: 1, y: 2 }, { x: 3, y: 1 }], height: 0.9, offset: 0 });
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const svg = screen.getByRole('application', { name: '2D floor plan editor' });
+
+    const columnHit = svg.querySelector(`[data-eid="${columnId}"]`);
+    expect(columnHit?.tagName).toBe('rect');
+    expect(columnHit).toHaveAttribute('fill', 'transparent');
+    expect(columnHit?.getAttribute('transform')).toContain('rotate(45');
+    const railingHit = svg.querySelector(`[data-eid="${railingId}"]`);
+    expect(railingHit?.tagName).toBe('polyline');
+    expect(railingHit).toHaveAttribute('fill', 'none');
+    expect(railingHit).toHaveAttribute('points', '0,0 1,2 3,1');
+    expect(svg.querySelector(`rect[data-eid="${railingId}"]`)).toBeNull();
+  });
+
+  it('draws Canvas railings at the SVG-matching 0.08 world-space width', async () => {
+    setCanvasViewportThresholdOverride(0);
+    const railingStrokes: number[] = [];
+    const target: Record<PropertyKey, unknown> = {
+      strokeStyle: '',
+      lineWidth: 0,
+      stroke() {
+        if (target.strokeStyle === '#8a7a60') railingStrokes.push(target.lineWidth as number);
+      },
+    };
+    const context = new Proxy(target, {
+      get(object, property) {
+        if (!(property in object)) object[property] = vi.fn();
+        return object[property];
+      },
+      set(object, property, value) { object[property] = value; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    const getContext = HTMLCanvasElement.prototype.getContext as unknown as { mockReturnValue(value: CanvasRenderingContext2D | null): void };
+    getContext.mockReturnValue(context);
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    document.railings.push({ id: createId(), layerId, vertices: [{ x: 0, y: 0 }, { x: 2, y: 0 }], height: 0.9, offset: 0 });
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    await waitFor(() => expect(railingStrokes).toContain(0.08));
+    getContext.mockReturnValue(null);
   });
 });

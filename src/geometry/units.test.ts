@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { formatArea, formatLength } from './units';
+import { formatArea, formatLength, parseLength } from './units';
+
+describe('parseLength', () => {
+  it('round-trips signed imperial display values and accepts a whole-measure sign', () => {
+    expect(parseLength(formatLength(-0.6096, 'imperial'), 'imperial')).toBeCloseTo(-0.6096);
+    expect(parseLength('-2 ft 3 in', 'imperial')).toBeCloseTo(-0.6858);
+  });
+});
 
 describe('formatLength', () => {
   it('formats metric with default decimal precision', () => {

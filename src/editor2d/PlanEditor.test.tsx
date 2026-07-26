@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CommandProvider } from '../commands/CommandProvider';
 import { createDefaultProject, createId } from '../domain/defaults';
@@ -19,9 +19,11 @@ beforeAll(() => {
   }
   class PointerEventMock extends MouseEvent {
     pointerId: number;
+    pointerType: string;
     constructor(type: string, init: PointerEventInit = {}) {
       super(type, init);
       this.pointerId = init.pointerId ?? 0;
+      this.pointerType = init.pointerType ?? '';
     }
   }
   vi.stubGlobal('ResizeObserver', ResizeObserverMock);
@@ -65,6 +67,17 @@ async function chooseCatalogFurniture(name = 'Writing desk') {
   fireEvent.click(furniture);
   const choice = await screen.findByRole('button', { name: new RegExp(name) });
   fireEvent.click(choice);
+}
+
+async function openStructuralTool(name: 'Column' | 'Beam' | 'Railing') {
+  const button = await screen.findByRole('button', { name });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  return screen.findByRole('dialog', { name: `Place ${name.toLowerCase()}` });
+}
+
+function continueStructuralPlacement() {
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 }
 
 function addHorizontalWall(document: ReturnType<typeof createDefaultProject>) {
@@ -509,6 +522,452 @@ describe('furniture placement interaction', () => {
     expect(store.getState().document.customFurnitureDefinitions[0].name).toBe('Retry desk');
     expect(store.getState().document.items).toHaveLength(1);
     expect(store.getState().undoStack).toHaveLength(1);
+  });
+});
+
+describe('structural element placement interaction', () => {
+  it('registers visible unbound Pro tools and gates every tool on Pro access and the active layer lock', async () => {
+    const unlockedStore = createDocumentStore(createDefaultProject());
+    const view = render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={unlockedStore} /></CommandProvider>);
+    for (const name of ['Column', 'Beam', 'Railing']) expect(await screen.findByRole('button', { name })).toBeDisabled();
+
+    useProModeStore.getState().setProfileDefault(true);
+    for (const name of ['Column', 'Beam', 'Railing']) await waitFor(() => expect(screen.getByRole('button', { name })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Column' }));
+    fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Place column' }), { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+    expect(unlockedStore.getState().undoStack).toHaveLength(0);
+
+    view.unmount();
+    const lockedDocument = createDefaultProject();
+    lockedDocument.layers[0].locked = true;
+    const lockedStore = createDocumentStore(lockedDocument);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={lockedStore} /></CommandProvider>);
+    for (const name of ['Column', 'Beam', 'Railing']) expect(await screen.findByRole('button', { name })).toBeDisabled();
+  });
+
+  it('previews a rectangular column over Canvas, applies numeric rotation, commits once, renders rotation, and undoes once', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    setCanvasViewportThresholdOverride(-1);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const dialog = await openStructuralTool('Column');
+    expect(within(dialog).getByRole('textbox', { name: 'Width' })).toHaveValue('0.4 m');
+    expect(within(dialog).getByRole('textbox', { name: 'Depth' })).toHaveValue('0.4 m');
+    expect(within(dialog).getByRole('textbox', { name: 'Height' })).toHaveValue('2.7 m');
+    continueStructuralPlacement();
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerMove(editor, { pointerId: 60, clientX: 450, clientY: 330 });
+    const preview = editor.querySelector('.structural-column-preview');
+    expect(preview).not.toBeNull();
+    expect(preview?.closest('svg')).toBe(editor);
+    expect(editor.parentElement?.querySelector('canvas.plan-canvas')).not.toBeNull();
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 60, clientX: 450, clientY: 330 });
+    fireEvent.pointerMove(editor, { pointerId: 60, clientX: 450, clientY: 380 });
+    fireEvent.keyDown(editor, { key: '9' });
+    const angleInput = await screen.findByRole('textbox', { name: 'Column angle' });
+    fireEvent.change(angleInput, { target: { value: '90' } });
+    expect(preview).toHaveAttribute('transform', expect.stringContaining('rotate(90)'));
+    fireEvent.pointerUp(editor, { button: 0, pointerId: 60, clientX: 450, clientY: 380 });
+
+    expect(store.getState().document.columns).toHaveLength(1);
+    expect(store.getState().document.columns[0]).toMatchObject({ shape: 'rectangular', x: 1, y: 1, width: 0.4, depth: 0.4, height: 2.7 });
+    const column = store.getState().document.columns[0];
+    expect(column.shape).toBe('rectangular');
+    if (column.shape !== 'rectangular') throw new Error('Expected a rectangular column.');
+    expect(column.rotation).toBeCloseTo(Math.PI / 2);
+    expect(store.getState().undoStack).toHaveLength(1);
+    const committed = editor.querySelector(`[data-eid="${store.getState().document.columns[0].id}"]`);
+    expect(committed?.getAttribute('transform')).toContain('rotate(90');
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(store.getState().document.columns).toHaveLength(1);
+    store.getState().undo();
+    expect(store.getState().document.columns).toHaveLength(0);
+  });
+
+  it('uses conditional circular-column parameters and never exposes or persists rotation', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const dialog = await openStructuralTool('Column');
+    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Shape' }), { target: { value: 'circular' } });
+    expect(within(dialog).queryByRole('textbox', { name: 'Width' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('textbox', { name: 'Depth' })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('textbox', { name: 'Radius' })).toHaveValue('0.25 m');
+    continueStructuralPlacement();
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerMove(editor, { pointerId: 61, clientX: 500, clientY: 330 });
+    expect(editor.querySelector('.structural-column-preview circle')).not.toBeNull();
+    fireEvent.keyDown(editor, { key: '9' });
+    expect(screen.queryByRole('textbox', { name: 'Column angle' })).not.toBeInTheDocument();
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 61, clientX: 500, clientY: 330 });
+    fireEvent.pointerMove(editor, { pointerId: 61, clientX: 500, clientY: 380 });
+    fireEvent.pointerUp(editor, { button: 0, pointerId: 61, clientX: 500, clientY: 380 });
+
+    expect(store.getState().document.columns[0]).toMatchObject({ shape: 'circular', x: 2, y: 1, radius: 0.25, height: 2.7 });
+    expect('rotation' in store.getState().document.columns[0]).toBe(false);
+    expect(store.getState().undoStack).toHaveLength(1);
+  });
+
+  it('cleans touch tracking after column placement so a later single-touch drag is not treated as a stale pinch', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    await openStructuralTool('Column');
+    continueStructuralPlacement();
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 80, pointerType: 'touch', clientX: 450, clientY: 330 });
+    fireEvent.pointerUp(editor, { button: 0, pointerId: 80, pointerType: 'touch', clientX: 450, clientY: 330 });
+    expect(store.getState().document.columns).toHaveLength(1);
+
+    await openStructuralTool('Column');
+    continueStructuralPlacement();
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 81, pointerType: 'touch', clientX: 500, clientY: 330 });
+    fireEvent.pointerMove(editor, { pointerId: 81, pointerType: 'touch', clientX: 500, clientY: 380 });
+    expect(editor.querySelector('.structural-column-preview')?.getAttribute('transform')).toContain('rotate(90)');
+    fireEvent.pointerCancel(editor, { pointerId: 81, pointerType: 'touch' });
+    expect(store.getState().document.columns).toHaveLength(1);
+  });
+
+  it('draws beams with exact typed and CAD endpoints, enforces minimum length, cancels with Escape, and undoes each one-command add', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    let dialog = await openStructuralTool('Beam');
+    expect(within(dialog).getByRole('textbox', { name: 'Width' })).toHaveValue('0.3 m');
+    expect(within(dialog).getByRole('textbox', { name: 'Depth' })).toHaveValue('0.4 m');
+    expect(within(dialog).getByRole('textbox', { name: 'Elevation' })).toHaveValue('2.3 m');
+    continueStructuralPlacement();
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 62, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 62, clientX: 500, clientY: 280 });
+    fireEvent.keyDown(editor, { key: '3' });
+    const lengthInput = await screen.findByRole('textbox', { name: 'Beam length' });
+    expect(editor.querySelector('.structural-beam-preview .beam-line')).toHaveAttribute('x2', '3');
+    fireEvent.keyDown(lengthInput, { key: 'Enter' });
+    expect(store.getState().document.beams[0]).toMatchObject({ startX: 0, startY: 0, endX: 3, endY: 0, width: 0.3, depth: 0.4, elevation: 2.3 });
+    expect(store.getState().undoStack).toHaveLength(1);
+    store.getState().undo();
+    expect(store.getState().document.beams).toHaveLength(0);
+
+    dialog = await openStructuralTool('Beam');
+    continueStructuralPlacement();
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 63, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 63, clientX: 500, clientY: 330 });
+    const cadInput = await screen.findByRole('textbox', { name: 'CAD command input' });
+    fireEvent.change(cadInput, { target: { value: '@3,4' } });
+    const cadPreview = editor.querySelector('.structural-beam-preview .beam-line');
+    expect(cadPreview).toHaveAttribute('x2', '3');
+    expect(cadPreview).toHaveAttribute('y2', '4');
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 63, clientX: 450, clientY: 280 });
+    expect(store.getState().document.beams[0]).toMatchObject({ endX: 3, endY: 4 });
+    expect(store.getState().undoStack).toHaveLength(1);
+    store.getState().undo();
+
+    dialog = await openStructuralTool('Beam');
+    continueStructuralPlacement();
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 64, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 64, clientX: 450, clientY: 280 });
+    fireEvent.keyDown(editor, { key: '0' });
+    const shortInput = await screen.findByRole('textbox', { name: 'Beam length' });
+    fireEvent.change(shortInput, { target: { value: '0.001 m' } });
+    fireEvent.keyDown(shortInput, { key: 'Enter' });
+    expect(shortInput).toHaveAttribute('aria-invalid', 'true');
+    expect(store.getState().document.beams).toHaveLength(0);
+    fireEvent.keyDown(shortInput, { key: 'Escape' });
+    expect(store.getState().document.beams).toHaveLength(0);
+    expect(store.getState().undoStack).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('applies tolerance-aware structural line minimum and maximum bounds to completion', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const document = createDefaultProject();
+    document.settings.snap.enabled = false;
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} initialCamera={{ x: 400, y: 280, zoom: 1000 }} /></CommandProvider>);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+
+    await openStructuralTool('Beam'); continueStructuralPlacement();
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 82, clientX: 400, clientY: 280 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 82, clientX: 410, clientY: 280 });
+    expect(store.getState().document.beams).toHaveLength(1);
+    expect(store.getState().document.beams[0].endX - store.getState().document.beams[0].startX).toBeCloseTo(0.01);
+    store.getState().undo();
+
+    await openStructuralTool('Beam'); continueStructuralPlacement();
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 83, clientX: 400, clientY: 280 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 83, clientX: 409, clientY: 280 });
+    expect(store.getState().document.beams).toHaveLength(0);
+    expect(screen.getByRole('status')).toHaveTextContent('at least 0.01 m');
+    fireEvent.keyDown(editor, { key: 'Escape' });
+
+    await openStructuralTool('Beam'); continueStructuralPlacement();
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 84, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 84, clientX: 410, clientY: 280 });
+    let cadInput = await screen.findByRole('textbox', { name: 'CAD command input' });
+    fireEvent.change(cadInput, { target: { value: '@1000000,0' } });
+    fireEvent.keyDown(cadInput, { key: 'Enter' });
+    expect(store.getState().document.beams[0].endX).toBe(1_000_000);
+    store.getState().undo();
+
+    await openStructuralTool('Beam'); continueStructuralPlacement();
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 85, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 85, clientX: 410, clientY: 280 });
+    cadInput = await screen.findByRole('textbox', { name: 'CAD command input' });
+    fireEvent.change(cadInput, { target: { value: '@1000001,0' } });
+    fireEvent.keyDown(cadInput, { key: 'Enter' });
+    expect(store.getState().document.beams).toHaveLength(0);
+    expect(screen.getByRole('status')).toHaveTextContent('may not exceed 1,000,000 m');
+    fireEvent.keyDown(cadInput, { key: 'Escape' });
+    expect(store.getState().undoStack).toHaveLength(0);
+  });
+
+  it('adds a railing with exactly two points and defaults in one undoable command', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const dialog = await openStructuralTool('Railing');
+    expect(within(dialog).getByRole('textbox', { name: 'Height' })).toHaveValue('0.9 m');
+    expect(within(dialog).getByRole('textbox', { name: 'Offset' })).toHaveValue('0 m');
+    continueStructuralPlacement();
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 65, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 65, clientX: 500, clientY: 330 });
+    const railingPreview = editor.querySelector('.structural-railing-preview .railing-line');
+    expect(railingPreview).not.toBeNull();
+    const previewEnd = { x: Number(railingPreview?.getAttribute('x2')), y: Number(railingPreview?.getAttribute('y2')) };
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 65, clientX: 500, clientY: 330 });
+
+    expect(store.getState().document.railings[0]).toMatchObject({ vertices: [{ x: 0, y: 0 }, previewEnd], height: 0.9, offset: 0 });
+    expect(store.getState().document.railings[0].vertices).toHaveLength(2);
+    expect(store.getState().undoStack).toHaveLength(1);
+    store.getState().undo();
+    expect(store.getState().document.railings).toHaveLength(0);
+  });
+
+  it('preserves point and line sessions after store failures so each completion can be retried safely', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    await openStructuralTool('Column');
+    continueStructuralPlacement();
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    const addColumn = vi.spyOn(store.getState(), 'addColumn').mockImplementationOnce(() => { throw new Error('Column capacity reached.'); });
+    fireEvent.pointerMove(editor, { pointerId: 66, clientX: 450, clientY: 330 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 66, clientX: 450, clientY: 330 });
+    fireEvent.pointerUp(editor, { button: 0, pointerId: 66, clientX: 450, clientY: 330 });
+    expect(store.getState().document.columns).toHaveLength(0);
+    expect(editor.querySelector('.structural-column-preview')).not.toBeNull();
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(store.getState().document.columns).toHaveLength(1);
+    expect(addColumn).toHaveBeenCalledTimes(2);
+
+    await openStructuralTool('Beam');
+    continueStructuralPlacement();
+    const addBeam = vi.spyOn(store.getState(), 'addBeam').mockImplementationOnce(() => { throw new Error('Beam capacity reached.'); });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 67, clientX: 400, clientY: 280 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 67, clientX: 500, clientY: 280 });
+    expect(store.getState().document.beams).toHaveLength(0);
+    expect(editor.querySelector('.structural-beam-preview')).not.toBeNull();
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(store.getState().document.beams).toHaveLength(1);
+    expect(store.getState().document.beams[0]).toMatchObject({ endX: 2, endY: 0 });
+    expect(addBeam).toHaveBeenCalledTimes(2);
+
+    await openStructuralTool('Railing');
+    continueStructuralPlacement();
+    const addRailing = vi.spyOn(store.getState(), 'addRailing').mockImplementationOnce(() => { throw new Error('Railing capacity reached.'); });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 73, clientX: 400, clientY: 280 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 73, clientX: 500, clientY: 330 });
+    expect(store.getState().document.railings).toHaveLength(0);
+    expect(editor.querySelector('.structural-railing-preview')).not.toBeNull();
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(store.getState().document.railings).toHaveLength(1);
+    expect(store.getState().document.railings[0].vertices).toHaveLength(2);
+    expect(addRailing).toHaveBeenCalledTimes(2);
+    expect(store.getState().undoStack).toHaveLength(3);
+  });
+
+  it('cancels transient structural sessions on pointer cancel, tool, layer, and Pro changes without entity writes', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const document = createDefaultProject();
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+
+    await openStructuralTool('Beam'); continueStructuralPlacement();
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 68, clientX: 400, clientY: 280 });
+    fireEvent.pointerCancel(editor, { pointerId: 68 });
+    expect(store.getState().document.beams).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+
+    await openStructuralTool('Beam'); continueStructuralPlacement();
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 69, clientX: 400, clientY: 280 });
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    expect(store.getState().document.beams).toHaveLength(0);
+
+    const secondLayerId = createId();
+    store.getState().addLayer({ id: secondLayerId, levelId: createId(), name: 'Second', elevation: 2.7, height: 3, visible: true, locked: false });
+    await openStructuralTool('Railing'); continueStructuralPlacement();
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 70, clientX: 400, clientY: 280 });
+    useWorkspaceStore.getState().setActiveLayer(secondLayerId);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(store.getState().document.railings).toHaveLength(0);
+
+    await openStructuralTool('Beam'); continueStructuralPlacement();
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 72, clientX: 400, clientY: 280 });
+    store.getState().updateLayer(secondLayerId, { locked: true });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(store.getState().document.beams).toHaveLength(0);
+    store.getState().updateLayer(secondLayerId, { locked: false });
+
+    await openStructuralTool('Column'); continueStructuralPlacement();
+    fireEvent.pointerMove(editor, { pointerId: 71, clientX: 450, clientY: 330 });
+    useProModeStore.getState().setProfileDefault(false);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(store.getState().document.columns).toHaveLength(0);
+    expect(store.getState().document.beams).toHaveLength(0);
+    expect(store.getState().document.railings).toHaveLength(0);
+  });
+});
+
+describe('structural element inspector interaction', () => {
+  it('pointer-selects a committed normal-SVG beam through its transparent hit line and opens its inspector', async () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    const beamId = createId();
+    document.beams.push({ id: beamId, layerId, startX: 0, startY: 0, endX: 2, endY: 0, width: 0.3, depth: 0.4, elevation: 2.3 });
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Beam 1' }));
+    fireEvent.pointerDown(editor, { button: 0, clientX: 700, clientY: 500 });
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([]);
+
+    const hitLine = editor.querySelector(`[data-eid="${beamId}"] .entity-hit`);
+    expect(hitLine).not.toBeNull();
+    fireEvent.pointerDown(hitLine!, { button: 0 });
+    expect(useWorkspaceStore.getState().selectedIds).toEqual([beamId]);
+    expect(screen.getByText('Beam', { selector: '.property-grid > strong' })).toBeInTheDocument();
+  });
+
+  it('edits both column variants, beam fields, and railing endpoints/properties while preserving middle points and disabling locked fields', async () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    document.columns.push(
+      { id: createId(), layerId, shape: 'rectangular', x: 1, y: 2, rotation: 0, width: 0.4, depth: 0.5, height: 2.7 },
+      { id: createId(), layerId, shape: 'circular', x: 3, y: 4, radius: 0.25, height: 2.7 },
+    );
+    document.beams.push({ id: createId(), layerId, startX: 0, startY: 0, endX: 2, endY: 0, width: 0.3, depth: 0.4, elevation: 2.3 });
+    document.railings.push({ id: createId(), layerId, vertices: [{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 0 }], height: 0.9, offset: 0 });
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Column 1 (rectangular)' }));
+    let properties = screen.getByText('Rectangular column').closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Width/ }), { target: { value: '0.8' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Width/ }));
+    properties = screen.getByText('Rectangular column').closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Rotation/ }), { target: { value: '45' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Rotation/ }));
+    expect(document.columns[0].shape).toBe('rectangular');
+    expect(store.getState().document.columns[0]).toMatchObject({ width: 0.8, rotation: expect.closeTo(Math.PI / 4) });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Column 2 (circular)' }));
+    properties = screen.getByText('Circular column').closest('.property-grid') as HTMLElement;
+    expect(within(properties).queryByRole('textbox', { name: /^Rotation/ })).not.toBeInTheDocument();
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Radius/ }), { target: { value: '0.6' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Radius/ }));
+    expect(store.getState().document.columns[1]).toMatchObject({ shape: 'circular', radius: 0.6 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Beam 1' }));
+    properties = screen.getByText('Beam', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^End Y/ }), { target: { value: '3' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^End Y/ }));
+    properties = screen.getByText('Beam', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Elevation/ }), { target: { value: '-0.5 m' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Elevation/ }));
+    expect(store.getState().document.beams[0]).toMatchObject({ endY: 3, elevation: -0.5 });
+    properties = screen.getByText('Beam', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^End X/ }), { target: { value: '0 m' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^End X/ }));
+    const beamHistoryBeforeInvalid = store.getState().undoStack.length;
+    properties = screen.getByText('Beam', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^End Y/ }), { target: { value: '0 m' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^End Y/ }));
+    expect(store.getState().document.beams[0]).toMatchObject({ endX: 0, endY: 3 });
+    expect(store.getState().undoStack).toHaveLength(beamHistoryBeforeInvalid);
+    expect(screen.getByRole('status')).toHaveTextContent('at least 0.01 m');
+    properties = screen.getByText('Beam', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^End X/ }), { target: { value: '1000001 m' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^End X/ }));
+    expect(store.getState().document.beams[0].endX).toBe(0);
+    expect(store.getState().undoStack).toHaveLength(beamHistoryBeforeInvalid);
+    expect(screen.getByRole('status')).toHaveTextContent('may not exceed 1,000,000 m');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Railing 1' }));
+    properties = screen.getByText('Railing', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    expect(within(properties).getByText('Points: 3')).toBeInTheDocument();
+    const railingHistoryBeforeInvalid = store.getState().undoStack.length;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^First X/ }), { target: { value: '2 m' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^First X/ }));
+    expect(store.getState().document.railings[0].vertices).toEqual([{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 0 }]);
+    expect(store.getState().undoStack).toHaveLength(railingHistoryBeforeInvalid);
+    expect(screen.getByRole('status')).toHaveTextContent('at least 0.01 m');
+    properties = screen.getByText('Railing', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^First X/ }), { target: { value: '-2' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^First X/ }));
+    properties = screen.getByText('Railing', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Last Y/ }), { target: { value: '4' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Last Y/ }));
+    properties = screen.getByText('Railing', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Height/ }), { target: { value: '1.1' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Height/ }));
+    properties = screen.getByText('Railing', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Offset/ }), { target: { value: '0.2' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Offset/ }));
+    expect(store.getState().document.railings[0]).toMatchObject({ vertices: [{ x: -2, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 4 }], height: 1.1, offset: 0.2 });
+
+    store.getState().updateLayer(layerId, { locked: true });
+    await waitFor(() => {
+      properties = screen.getByText('Railing', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+      for (const input of within(properties).getAllByRole('textbox')) expect(input).toBeDisabled();
+    });
+  });
+
+  it('parses structural inspector lengths in imperial display units and accepts explicit notation', async () => {
+    const document = createDefaultProject('Imperial structure', 'imperial');
+    const layerId = document.layers[0].id;
+    document.columns.push({ id: createId(), layerId, shape: 'rectangular', x: 0, y: 0, rotation: 0, width: 0.4, depth: 0.4, height: 2.7 });
+    document.beams.push({ id: createId(), layerId, startX: 0, startY: 0, endX: 2, endY: 0, width: 0.3, depth: 0.4, elevation: 0 });
+    document.railings.push({ id: createId(), layerId, vertices: [{ x: 0, y: 0 }, { x: 2, y: 0 }], height: 0.9, offset: 0 });
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Column 1 (rectangular)' }));
+    let properties = screen.getByText('Rectangular column').closest('.property-grid') as HTMLElement;
+    expect((within(properties).getByRole('textbox', { name: /^Width/ }) as HTMLInputElement).value).toContain("'");
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Width/ }), { target: { value: '24 in' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Width/ }));
+    const column = store.getState().document.columns[0];
+    if (column.shape !== 'rectangular') throw new Error('Expected a rectangular column.');
+    expect(column.width).toBeCloseTo(0.6096);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Beam 1' }));
+    properties = screen.getByText('Beam', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^End X/ }), { target: { value: '10 ft' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^End X/ }));
+    properties = screen.getByText('Beam', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Elevation/ }), { target: { value: '-2' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Elevation/ }));
+    expect(store.getState().document.beams[0]).toMatchObject({ endX: expect.closeTo(3.048), elevation: expect.closeTo(-0.6096) });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Railing 1' }));
+    properties = screen.getByText('Railing', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
+    fireEvent.change(within(properties).getByRole('textbox', { name: /^Height/ }), { target: { value: '42 in' } });
+    fireEvent.blur(within(properties).getByRole('textbox', { name: /^Height/ }));
+    expect(store.getState().document.railings[0].height).toBeCloseTo(1.0668);
   });
 });
 

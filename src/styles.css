@@ -271,6 +271,10 @@ kbd { border: 1px solid #cbc7bc; border-bottom-width: 2px; border-radius: 3px; p
 .placement-preview .furniture-symbol > rect, .placement-preview .furniture-symbol > circle { fill: #74a88e; stroke: #285b48; stroke-dasharray: 4 3; }
 .polygon-placement-preview polyline, .polygon-placement-preview polygon { fill: rgb(193 94 62 / 8%); stroke: #c05d3e; stroke-width: 2px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 .polygon-placement-preview circle { fill: #fff; stroke: #c05d3e; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.structural-column-preview { opacity: .55; }
+.structural-column-preview rect, .structural-column-preview circle { fill: #8daf9d; stroke: #285b48; stroke-width: 2px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+.structural-beam-preview .beam-line, .structural-beam-preview .beam-overhead, .structural-railing-preview .railing-line { stroke: #c05d3e; stroke-dasharray: 6 4; }
+.structural-beam-preview circle, .structural-railing-preview circle { fill: #fff; stroke: #c05d3e; stroke-width: 2px; vector-effect: non-scaling-stroke; }
 .revision-cloud__path { stroke: #c0392b; stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: stroke; }
 .revision-cloud.is-selected .revision-cloud__path { stroke: #a22f23; stroke-width: 3px; }
 .plan-label { fill: #30473d; font-family: Georgia, serif; cursor: move; paint-order: stroke; stroke: #fffdf8; stroke-width: 3px; vector-effect: non-scaling-stroke; }
@@ -322,6 +326,9 @@ image.is-selected { filter: drop-shadow(0 0 4px #b95f43); }
 .editor-dialog p { color: var(--muted); font-size: 12px; }
 .editor-dialog > label { display: grid; gap: 6px; font-size: 11px; font-weight: 700; }
 .editor-dialog > label > input { padding: 10px; border: 1px solid #ccc7bb; border-radius: 3px; }
+.structural-placement-dialog { display: grid; gap: 10px; }
+.structural-placement-dialog > label { display: grid; gap: 6px; font-size: 11px; font-weight: 700; }
+.structural-placement-dialog > label > input, .structural-placement-dialog > label > select { padding: 10px; border: 1px solid #ccc7bb; border-radius: 3px; background: #fff; }
 .file-drop { position: relative; place-items: center; margin: 22px 0 12px; padding: 30px 15px; border: 1px dashed #729080; background: #edf2ed; color: var(--green); text-align: center; cursor: pointer; }
 .file-drop input { position: absolute; opacity: 0; inset: 0; width: 100%; cursor: pointer; }
 .file-drop span { font-size: 14px; }
@@ -603,8 +610,8 @@ image.is-selected { filter: drop-shadow(0 0 4px #b95f43); }
   fill: none;
   pointer-events: none;
 }
-.beam-line.is-selected,
-.beam-overhead.is-selected {
+.is-selected .beam-line,
+.is-selected .beam-overhead {
   stroke: #c15e3e;
 }
 
@@ -656,7 +663,7 @@ image.is-selected { filter: drop-shadow(0 0 4px #b95f43); }
   fill: none;
   stroke-linecap: round;
 }
-.railing-line.is-selected {
+.is-selected .railing-line {
   stroke: #c15e3e;
 }
 

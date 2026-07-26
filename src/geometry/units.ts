@@ -18,7 +18,7 @@ function parseFraction(value: string): number | null {
 }
 
 export function parseLength(input: string, defaultUnit: DisplayUnit = 'metric'): number | null {
-  const value = input.trim().toLowerCase().replace(/′/g, "'").replace(/[″”]/g, '"');
+  const value = input.trim().toLowerCase().replace(/−/g, '-').replace(/′/g, "'").replace(/[″”]/g, '"');
   if (!value) return null;
 
   const metric = value.match(/^([+-]?\d+(?:\.\d+)?)\s*(m|cm|mm)$/);
@@ -27,12 +27,13 @@ export function parseLength(input: string, defaultUnit: DisplayUnit = 'metric'):
     return amount * (metric[2] === 'm' ? 1 : metric[2] === 'cm' ? 0.01 : 0.001);
   }
 
-  const imperial = value.match(/^\s*(?:(\d+(?:\.\d+)?)\s*(?:'|ft|feet|foot))?\s*(?:(\d+(?:\.\d+)?(?:\s+\d+\/\d+)?|\d+\/\d+)\s*(?:"|in|inch|inches))?\s*$/);
-  if (imperial && (imperial[1] || imperial[2])) {
-    const feet = imperial[1] ? Number(imperial[1]) : 0;
-    const inches = imperial[2] ? parseFraction(imperial[2]) : 0;
+  const imperial = value.match(/^\s*([+-])?\s*(?:(\d+(?:\.\d+)?)\s*(?:'|ft|feet|foot))?\s*(?:(\d+(?:\.\d+)?(?:\s+\d+\/\d+)?|\d+\/\d+)\s*(?:"|in|inch|inches))?\s*$/);
+  if (imperial && (imperial[2] || imperial[3])) {
+    const sign = imperial[1] === '-' ? -1 : 1;
+    const feet = imperial[2] ? Number(imperial[2]) : 0;
+    const inches = imperial[3] ? parseFraction(imperial[3]) : 0;
     if (inches === null) return null;
-    return feet * METRES_PER_FOOT + inches * METRES_PER_INCH;
+    return sign * (feet * METRES_PER_FOOT + inches * METRES_PER_INCH);
   }
 
   if (!/^[+-]?\d+(?:\.\d+)?$/.test(value)) return null;
