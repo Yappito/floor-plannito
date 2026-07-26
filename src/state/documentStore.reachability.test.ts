@@ -8,9 +8,6 @@ type AddOrUpdateMethod = Extract<keyof DocumentState, `add${string}` | `update${
 
 const UNREACHABLE_METHOD_REASONS = {
   addBackground: 'Background import writes through execute atomically instead of calling addBackground.',
-  addSnapshot: 'P5.8 is the planned UI workflow for creating snapshots.',
-  addDesignOptionSet: 'P5.8 is the planned UI workflow for creating design option sets.',
-  addDesignOptionEntity: 'P5.8 is the planned UI workflow for assigning entities to design options.',
   addDimensionStyle: 'P2.10/P14 de-scopes the dimension-style creation workflow.',
   addLeader: 'P2.10/P14 de-scopes the leader creation workflow.',
   addMarker: 'P2.10/P14 de-scopes the marker creation workflow.',

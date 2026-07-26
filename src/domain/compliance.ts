@@ -18,6 +18,8 @@ export interface ComplianceCheck {
   detail?: string;
   advisory: true;
   disclaimer: string;
+  /** Entity ID this check relates to, if any. Used for inline plan markers. */
+  entityId?: string;
 }
 
 export interface ComplianceResult {
@@ -394,7 +396,9 @@ export function runComplianceChecks(document: ProjectDocument, options?: {
   // Door clear width (check all doors)
   for (const opening of document.openings) {
     if (opening.kind === 'door') {
-      checks.push(checkDoorClearWidth(opening));
+      const check = checkDoorClearWidth(opening);
+      check.entityId = opening.id;
+      checks.push(check);
     }
   }
 
@@ -407,7 +411,9 @@ export function runComplianceChecks(document: ProjectDocument, options?: {
     const run = distance({ x: stair.startX, y: stair.startY }, { x: stair.endX, y: stair.endY });
     const treadMm = (run / stair.numRisers) * 1000;
     if (riserMm > 0 && treadMm > 0) {
-      checks.push(checkStairRiserTread(riserMm, treadMm));
+      const check = checkStairRiserTread(riserMm, treadMm);
+      check.entityId = stair.id;
+      checks.push(check);
     }
   }
 
@@ -418,13 +424,17 @@ export function runComplianceChecks(document: ProjectDocument, options?: {
   for (const room of document.rooms) {
     const geom = computeRoomGeometry(room, document);
     if (geom) {
-      checks.push(checkMinimumRoomArea(geom.area, room.name));
+      const check = checkMinimumRoomArea(geom.area, room.name);
+      check.entityId = room.id;
+      checks.push(check);
     } else {
       checks.push(checkMinimumRoomArea(0, room.name));
     }
     const layer = document.layers.find((l) => l.id === room.layerId);
     if (layer?.height) {
-      checks.push(checkMinimumRoomHeight(layer.height));
+      const check = checkMinimumRoomHeight(layer.height);
+      check.entityId = room.id;
+      checks.push(check);
     }
   }
 
@@ -478,8 +488,12 @@ export function runComplianceChecks(document: ProjectDocument, options?: {
       const winArea = roomWindowAreas.get(room.id) ?? 0;
       const openArea = roomOpenableAreas.get(room.id) ?? 0;
       if (floorArea > 0) {
-        checks.push(checkDaylightRatio(winArea, floorArea));
-        checks.push(checkVentilationRatio(openArea, floorArea));
+        const dlCheck = checkDaylightRatio(winArea, floorArea);
+        dlCheck.entityId = room.id;
+        checks.push(dlCheck);
+        const vnCheck = checkVentilationRatio(openArea, floorArea);
+        vnCheck.entityId = room.id;
+        checks.push(vnCheck);
       }
     }
   } else {
@@ -508,11 +522,14 @@ export function runComplianceChecks(document: ProjectDocument, options?: {
   const hobItem = document.items.find((i) => i.catalogItemId?.includes('hob') || i.catalogItemId === 'kitchen-hob');
   const fridgeItem = document.items.find((i) => i.catalogItemId?.includes('fridge') || i.catalogItemId === 'kitchen-fridge');
   if (sinkItem && hobItem && fridgeItem) {
-    checks.push(checkKitchenTriangle(
+    const kitchenCheck = checkKitchenTriangle(
       { x: sinkItem.transform.x, y: sinkItem.transform.y },
       { x: hobItem.transform.x, y: hobItem.transform.y },
       { x: fridgeItem.transform.x, y: fridgeItem.transform.y },
-    ));
+    );
+    // Kitchen triangle applies to all three items; use sink as primary anchor.
+    kitchenCheck.entityId = sinkItem.id;
+    checks.push(kitchenCheck);
   }
 
   return { checks };

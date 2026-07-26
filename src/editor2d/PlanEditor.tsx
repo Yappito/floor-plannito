@@ -6,7 +6,7 @@ import { ORIGINAL_CATALOG, type CatalogItem } from '../domain/catalog';
 import { areEntitiesEditable, isEntityEditable } from '../domain/entityEditability';
 import { furnitureName } from '../domain/furniture';
 import { indexProjectDocument } from '../domain/documentIndexes';
-import type { Beam, Column, CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Railing, Roof, SitePad, Slab, Stair, Vertex, Wall, WindowOpening, Zone } from '../domain/model';
+import type { Beam, Column, CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Railing, Roof, SitePad, Slab, Snapshot, Stair, Vertex, Wall, WindowOpening, Zone } from '../domain/model';
 import { doorSubtypeGeometry, doorSwingClearance, doorWalkwayClearance, windowSubtypeGeometry } from '../geometry/doors';
 import { deriveRectangleRoom, MAX_RECTANGLE_ROOM_SIDE_METRES } from '../geometry/rectangleRoom';
 import { roomCentroid } from '../domain/rooms';
@@ -18,7 +18,7 @@ import { isCurvedWall, signedArcLength, closestPointOnArc, arcTangentAtT } from 
 import { planToSource } from '../geometry/transforms';
 import { validateOpeningIntervals } from '../geometry/walls';
 import { validateSimpleNonzeroRing } from '../geometry/regionGeometry';
-import { checkStairRiserTread, checkStairHeadroom } from '../domain/compliance';
+import { checkStairRiserTread, checkStairHeadroom, runComplianceChecks, type ComplianceCheck } from '../domain/compliance';
 import { getAssetForProject, type FloorPlanDatabase } from '../persistence/database';
 import type { DocumentState } from '../state/documentStore';
 import { useWorkspaceStore } from '../state/workspaceStore';
@@ -274,6 +274,81 @@ function useAssetUrls(db: FloorPlanDatabase, document: ProjectDocument): { urls:
     };
   }, [assetKey, db, document.backgrounds, document.id]);
   return { urls, error };
+}
+
+/** Return the approximate plan position of an entity by its ID, or null if unknown. */
+function entityPosition(document: ProjectDocument, id: string): Vec2 | null {
+  const wall = document.walls.find((e) => e.id === id);
+  if (wall) {
+    const start = document.vertices.find((v) => v.id === wall.startVertexId);
+    const end = document.vertices.find((v) => v.id === wall.endVertexId);
+    if (start && end) return { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+  }
+  const room = document.rooms.find((e) => e.id === id);
+  if (room) {
+    const geo = room.wallIds.length > 0 ? (() => {
+      const pts: Vec2[] = [];
+      for (const wid of room.wallIds) {
+        const w = document.walls.find((entry) => entry.id === wid);
+        const v = w && document.vertices.find((entry) => entry.id === w.startVertexId);
+        if (v) pts.push({ x: v.x, y: v.y });
+      }
+      return pts;
+    })() : [];
+    if (geo.length > 0) {
+      const cx = geo.reduce((s, p) => s + p.x, 0) / geo.length;
+      const cy = geo.reduce((s, p) => s + p.y, 0) / geo.length;
+      return { x: cx, y: cy };
+    }
+    return null;
+  }
+  const opening = document.openings.find((e) => e.id === id);
+  if (opening) {
+    const hostWall = document.walls.find((w) => w.id === opening.wallId);
+    if (hostWall) {
+      const start = document.vertices.find((v) => v.id === hostWall.startVertexId);
+      const end = document.vertices.find((v) => v.id === hostWall.endVertexId);
+      if (start && end) {
+        const t = (opening.offset + opening.width / 2) / Math.max(0.001, distance(start, end));
+        return { x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t };
+      }
+    }
+  }
+  const item = document.items.find((e) => e.id === id);
+  if (item) return { x: item.transform.x, y: item.transform.y };
+  const stair = document.stairs.find((e) => e.id === id);
+  if (stair) return { x: (stair.startX + stair.endX) / 2, y: (stair.startY + stair.endY) / 2 };
+  const col = document.columns.find((e) => e.id === id);
+  if (col) return { x: col.x, y: col.y };
+  const beam = document.beams.find((e) => e.id === id);
+  if (beam) return { x: (beam.startX + beam.endX) / 2, y: (beam.startY + beam.endY) / 2 };
+  const slab = document.slabs.find((e) => e.id === id);
+  if (slab && slab.vertices.length > 0) {
+    const cx = slab.vertices.reduce((s, v) => s + v.x, 0) / slab.vertices.length;
+    const cy = slab.vertices.reduce((s, v) => s + v.y, 0) / slab.vertices.length;
+    return { x: cx, y: cy };
+  }
+  const zone = document.zones.find((e) => e.id === id);
+  if (zone && zone.geometry && zone.geometry.vertices.length > 0) {
+    const cx = zone.geometry.vertices.reduce((s, v) => s + v.x, 0) / zone.geometry.vertices.length;
+    const cy = zone.geometry.vertices.reduce((s, v) => s + v.y, 0) / zone.geometry.vertices.length;
+    return { x: cx, y: cy };
+  }
+  const roof = document.roofs.find((e) => e.id === id);
+  if (roof && roof.vertices.length > 0) {
+    const cx = roof.vertices.reduce((s, v) => s + v.x, 0) / roof.vertices.length;
+    const cy = roof.vertices.reduce((s, v) => s + v.y, 0) / roof.vertices.length;
+    return { x: cx, y: cy };
+  }
+  const sitePad = document.settings.site.flatPads.find((e) => e.id === id);
+  if (sitePad && sitePad.vertices.length > 0) {
+    const cx = sitePad.vertices.reduce((s, v) => s + v.x, 0) / sitePad.vertices.length;
+    const cy = sitePad.vertices.reduce((s, v) => s + v.y, 0) / sitePad.vertices.length;
+    return { x: cx, y: cy };
+  }
+  const railing = document.railings.find((e) => e.id === id);
+  if (railing && railing.vertices.length > 0) return { x: railing.vertices[0].x, y: railing.vertices[0].y };
+  return null;
 }
 
 function entityKind(document: ProjectDocument, id: string): 'wall' | 'opening' | 'item' | 'label' | 'dimension' | 'background' | 'room' | 'guide-line' | 'guide-point' | 'column' | 'beam' | 'wiring-polyline' | 'slab' | 'stair' | 'railing' | 'roof' | 'zone' | 'site-pad' | 'leader' | 'marker' | 'revision-cloud' | 'dimension-style' | 'section-line' | 'elevation' | null {
@@ -2958,6 +3033,14 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     }
   }
 
+  const complianceChecks = useMemo(() => {
+    if (!effectiveProMode) return [];
+    const result = runComplianceChecks(document);
+    return result.checks.filter((c): c is ComplianceCheck & { entityId: string } =>
+      c.status !== 'pass' && !!c.entityId,
+    );
+  }, [document, effectiveProMode]);
+
   return <div className="editor-layout">
     <nav className="tool-rail" data-tour="editor-tools" aria-label="Drawing tools">
       {TOOL_BUTTONS.map((entry) => <RailCommandButton key={entry.tool} commandId={entry.commandId} icon={entry.icon} active={tool === entry.tool} />)}
@@ -3559,6 +3642,35 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           {!useCanvasViewport && measureMode === 'path' && measurePoints.length >= 2 && <g className="measure-path" pointerEvents="none" aria-hidden="true">{measurePoints.slice(0, -1).map((p, i) => <line key={i} x1={p.x} y1={p.y} x2={measurePoints[i + 1].x} y2={measurePoints[i + 1].y} stroke="#c15e3e" strokeWidth={1.5 / camera.zoom} />)}<text x={measurePoints[0].x} y={measurePoints[0].y - 10 / camera.zoom} fontSize={12 / camera.zoom}>Path {formatLength(pathLength(measurePoints), document.settings.displayUnit)}</text></g>}
           {!useCanvasViewport && measureMode === 'angle' && measurePoints.length === 3 && <g className="measure-angle" pointerEvents="none" aria-hidden="true"><line x1={measurePoints[0].x} y1={measurePoints[0].y} x2={measurePoints[1].x} y2={measurePoints[1].y} stroke="#c15e3e" strokeWidth={1.5 / camera.zoom} /><line x1={measurePoints[1].x} y1={measurePoints[1].y} x2={measurePoints[2].x} y2={measurePoints[2].y} stroke="#c15e3e" strokeWidth={1.5 / camera.zoom} /><circle cx={measurePoints[1].x} cy={measurePoints[1].y} r={3 / camera.zoom} fill="#c15e3e" /><text x={measurePoints[1].x + 10 / camera.zoom} y={measurePoints[1].y - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatAngle(angleBetween(measurePoints[0], measurePoints[1], measurePoints[2]))}</text></g>}
           {calibrationPoints.length > 0 && <g className="calibration-line"><circle cx={calibrationPoints[0].x} cy={calibrationPoints[0].y} r={6 / camera.zoom} />{calibrationPoints[1] && <><line x1={calibrationPoints[0].x} y1={calibrationPoints[0].y} x2={calibrationPoints[1].x} y2={calibrationPoints[1].y} /><circle cx={calibrationPoints[1].x} cy={calibrationPoints[1].y} r={6 / camera.zoom} /></>}</g>}
+          {/* Compliance annotation markers (P5.7) — gated on Pro mode, advisory only */}
+          {effectiveProMode && complianceChecks.length > 0 && <g className="compliance-markers" pointerEvents="none" aria-label="Compliance annotations">
+            {complianceChecks.flatMap((check) => {
+              const pos = entityPosition(document, check.entityId);
+              if (!pos) return [];
+              const color = check.status === 'fail' ? '#d32f2f'
+                : check.status === 'warn' ? '#f9a825'
+                : '#1976d2';
+              const icon = check.status === 'fail' ? '\u2715'
+                : check.status === 'warn' ? '\u26A0'
+                : '\u2139';
+              const size = 6 / camera.zoom;
+              return <g key={check.entityId} className={`compliance-marker compliance-${check.status}`}
+                pointerEvents="auto"
+                style={{ cursor: 'pointer' }}
+                onPointerDown={(event) => {
+                  event.stopPropagation();
+                  event.currentTarget.parentElement?.querySelector?.('.compliance-marker-tooltip')?.remove();
+                  select([check.entityId]);
+                }}>
+                <title>{`${check.name}: ${check.message} · Advisory only — verify against local codes and a qualified professional.`}</title>
+                <circle cx={pos.x} cy={pos.y} r={size} fill={color} opacity={0.85}
+                  stroke="#fff" strokeWidth={1.5 / camera.zoom} />
+                <text x={pos.x} y={pos.y + size * 0.35} textAnchor="middle"
+                  fontSize={size * 1.1} fill="#fff" pointerEvents="none"
+                  style={{ fontFamily: 'sans-serif', fontWeight: 'bold' }}>{icon}</text>
+              </g>;
+            })}
+          </g>}
         </g>
       </svg>
       <div className="editor-status" role="status"><span>{assets.error ?? drawingResolution?.error ?? rectangleRoomPreviewState.error ?? drawingGestureError ?? (rectangleRoomPreview ? `Rectangle room preview · Diagonal ${formatLength(rectangleRoomResolution?.actualLength ?? 0, document.settings.displayUnit)} · Width ${formatLength(rectangleRoomPreview.width, document.settings.displayUnit)} · Height ${formatLength(rectangleRoomPreview.height, document.settings.displayUnit)} · Centerline area ${formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · Preview only; no room entity is persisted.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'wall' && wallResolution ? `Wall preview · Length ${formatLength(wallResolution.actualLength, document.settings.displayUnit)}.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'revision-cloud' && revisionCloudPlacement ? `Revision cloud preview · ${revisionCloudPlacement.accepted.length} accepted point${revisionCloudPlacement.accepted.length === 1 ? '' : 's'} · no document changes until closed.` : tool === 'wiring' && wiringPlacement ? `Wiring preview · ${wiringPlacement.accepted.length} accepted point${wiringPlacement.accepted.length === 1 ? '' : 's'} · no document changes until closed.` : REGION_TOOLS.has(tool) && regionPlacement?.session ? `Region preview · ${regionPlacement.session.accepted.length} accepted point${regionPlacement.session.accepted.length === 1 ? '' : 's'} · no document changes until closed.` : message)}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${(rectangleRoomResolution?.snap.kind && rectangleRoomResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[rectangleRoomResolution.snap.kind]}` : (tool === 'wall' && wallResolution?.snap.kind && wallResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[wallResolution.snap.kind]}` : (tool === 'revision-cloud' && revisionCloudResolution?.snap.kind && revisionCloudResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[revisionCloudResolution.snap.kind]}` : (tool === 'wiring' && wiringResolution?.snap.kind && wiringResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[wiringResolution.snap.kind]}` : (REGION_TOOLS.has(tool) && regionResolution?.snap.kind && regionResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[regionResolution.snap.kind]}` : (draft?.snap.kind && draft.snap.kind !== 'none') ? ` · ${SNAP_LABEL[draft.snap.kind]}` : ''}` : 'Snap off'}</span></div>
@@ -3799,6 +3911,88 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         ...document.sectionLines.map((entry) => ({ id: entry.id, label: `Section line: ${entry.name}` })),
         ...document.elevations.map((entry) => ({ id: entry.id, label: `Elevation: ${entry.name}` })),
       ]).map((entry) => <button key={entry.id} className={selectedIds.includes(entry.id) ? 'is-selected' : ''} aria-pressed={selectedIds.includes(entry.id)} onClick={(event) => select(event.shiftKey ? [...selectedIds.filter((id) => id !== entry.id), ...(selectedIds.includes(entry.id) ? [] : [entry.id])] : [entry.id])}>{entry.label}</button>)}</div></section>
+      {effectiveProMode && <section className="snapshot-section"><span className="eyebrow">Versioning</span><h2>Snapshots</h2>
+        <div className="snapshot-controls">
+          <button onClick={() => {
+            try {
+              const doc = store.getState().document;
+              const snapshot: Snapshot = {
+                id: createId(),
+                name: `Snapshot ${doc.snapshots.length + 1}`,
+                createdAt: new Date().toISOString(),
+                description: '',
+                documentJson: JSON.stringify(doc),
+              };
+              store.getState().addSnapshot(snapshot);
+            } catch (error) { reportError(error); }
+          }}>+ Create snapshot</button>
+        </div>
+        <div className="snapshot-list">
+          {document.snapshots.map((snapshot) => (
+            <div key={snapshot.id} className="snapshot-item">
+              <strong>{snapshot.name}</strong>
+              <small>{new Date(snapshot.createdAt).toLocaleDateString()}</small>
+              <div className="snapshot-actions">
+                <button onClick={() => {
+                  try { store.getState().restoreSnapshot(snapshot.id); } catch (error) { reportError(error); }
+                }}>Restore</button>
+                <button className="danger-link" onClick={() => {
+                  try { store.getState().deleteSnapshot(snapshot.id); } catch (error) { reportError(error); }
+                }}>Delete</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>}
+      {effectiveProMode && <section className="design-options-section"><span className="eyebrow">Options</span><h2>Design Option Sets</h2>
+        <div className="design-option-controls">
+          <button onClick={() => {
+            const name = window.prompt('Option set name:');
+            if (!name || !name.trim()) return;
+            try {
+              store.getState().addDesignOptionSet({
+                id: createId(),
+                name: name.trim(),
+                options: [{ id: createId(), name: 'Option 1', isActive: true }],
+              });
+            } catch (error) { reportError(error); }
+          }}>+ Add option set</button>
+        </div>
+        <div className="design-option-sets-list">
+          {document.designOptionSets.map((set) => (
+            <div key={set.id} className="design-option-set">
+              <strong>{set.name}</strong>
+              <button className="danger-link" onClick={() => {
+                try { store.getState().deleteDesignOptionSet(set.id); } catch (error) { reportError(error); }
+              }}>Remove</button>
+              <div className="design-options-list">
+                {set.options.map((option) => (
+                  <label key={option.id} className="check-row">
+                    <input
+                      type="radio"
+                      name={`dos-${set.id}`}
+                      checked={option.isActive}
+                      onChange={() => {
+                        try { store.getState().setActiveOption(set.id, option.id); } catch (error) { reportError(error); }
+                      }}
+                    />
+                    {option.name}
+                  </label>
+                ))}
+              </div>
+              {selectedIds.length > 0 && <button onClick={() => {
+                const activeOption = set.options.find((o) => o.isActive);
+                if (!activeOption) return;
+                try {
+                  for (const entityId of selectedIds) {
+                    store.getState().addDesignOptionEntity({ entityId, optionSetId: set.id, optionId: activeOption.id });
+                  }
+                } catch (error) { reportError(error); }
+              }}>Assign selection to active option</button>}
+            </div>
+          ))}
+        </div>
+      </section>}
       {useMemo(() => {
         if (document.vertices.length === 0 && document.walls.length === 0) return null;
         const result = auditModel(document);
