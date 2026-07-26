@@ -5,6 +5,7 @@ import {
   checkDoorClearWidth,
   checkCorridorWidth,
   checkStairRiserTread,
+  checkStairHeadroom,
   checkMinimumRoomArea,
   checkWheelchairTurningCircle,
   checkDaylightRatio,
@@ -82,6 +83,41 @@ describe('checkStairRiserTread', () => {
   it('warns for extreme proportions (riser too high)', () => {
     const result = checkStairRiserTread(220, 280);
     expect(result.status).toBe('warn');
+  });
+});
+
+describe('checkStairHeadroom', () => {
+  it('passes when stair is fully inside a slab opening with adequate clearance', () => {
+    const stair = { startX: 1, startY: 1, endX: 3, endY: 1, width: 1, totalRise: 2.7 };
+    const slab = { elevation: 0, layerId: 'layer1', vertices: [{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 6 }, { x: 0, y: 6 }], openings: [[{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 6 }, { x: 0, y: 6 }]] };
+    const slabLayerElevations = new Map([['layer1', 5]]);
+    const result = checkStairHeadroom(stair, 0, [slab], slabLayerElevations);
+    expect(result.status).toBe('pass');
+    expect(result.message).toContain('clear');
+  });
+
+  it('warns when headroom is below the minimum', () => {
+    const stair = { startX: 1, startY: 1, endX: 3, endY: 1, width: 1, totalRise: 2.7 };
+    const slab = { elevation: 0, layerId: 'layer1', vertices: [{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 6 }, { x: 0, y: 6 }], openings: [[{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 6 }, { x: 0, y: 6 }]] };
+    const slabLayerElevations = new Map([['layer1', 3.5]]);
+    const result = checkStairHeadroom(stair, 0, [slab], slabLayerElevations, 2.0);
+    expect(result.status).toBe('warn');
+    expect(result.message).toContain('below');
+  });
+
+  it('warns when stair footprint crosses a slab opening edge', () => {
+    const stair = { startX: 2, startY: 2, endX: 8, endY: 2, width: 4, totalRise: 2.7 };
+    const slab = { elevation: 0, layerId: 'layer1', vertices: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }], openings: [[{ x: 3, y: 3 }, { x: 7, y: 3 }, { x: 7, y: 7 }, { x: 3, y: 7 }]] };
+    const slabLayerElevations = new Map([['layer1', 5]]);
+    const result = checkStairHeadroom(stair, 0, [slab], slabLayerElevations);
+    expect(result.status).toBe('warn');
+    expect(result.message).toMatch(/crosses|varies/i);
+  });
+
+  it('returns info when no overhead slab opening exists', () => {
+    const stair = { startX: 0, startY: 0, endX: 3, endY: 0, width: 1, totalRise: 2.7 };
+    const result = checkStairHeadroom(stair, 0, [], new Map());
+    expect(result.status).toBe('info');
   });
 });
 

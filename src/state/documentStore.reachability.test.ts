@@ -8,7 +8,6 @@ type AddOrUpdateMethod = Extract<keyof DocumentState, `add${string}` | `update${
 
 const UNREACHABLE_METHOD_REASONS = {
   addBackground: 'Background import writes through execute atomically instead of calling addBackground.',
-  addStair: 'P5.4 is the planned UI workflow for creating stairs.',
   addWiringPolyline: 'P5.5 is the planned UI workflow for creating wiring polylines.',
   addSectionLine: 'P5.6 is the planned UI workflow for creating section lines.',
   addElevation: 'P5.6 is the planned UI workflow for creating elevations.',
@@ -20,7 +19,6 @@ const UNREACHABLE_METHOD_REASONS = {
   addMarker: 'P2.10/P14 de-scopes the marker creation workflow.',
   updateGuideLine: 'The guide-line property editor does not yet call updateGuideLine.',
   updateGuidePoint: 'The guide-point property editor does not yet call updateGuidePoint.',
-  updateStair: 'P5.4 has not yet shipped the stair property workflow.',
   updateLevel: 'The level property editor does not yet call updateLevel.',
   updateSheet: 'The sheet property editor does not yet call updateSheet.',
   updateSectionLine: 'P5.6 has not yet shipped the section-line property workflow.',

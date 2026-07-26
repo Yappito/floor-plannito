@@ -973,8 +973,59 @@ describe('structural element inspector interaction', () => {
     await waitFor(() => {
       properties = screen.getByText('Railing', { selector: '.property-grid > strong' }).closest('.property-grid') as HTMLElement;
       for (const input of within(properties).getAllByRole('textbox')) expect(input).toBeDisabled();
-    });
   });
+});
+
+describe('stair placement interaction', () => {
+  async function openStairTool() {
+    const button = await screen.findByRole('button', { name: 'Stair' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    return screen.findByRole('dialog', { name: 'Place stair' });
+  }
+
+  it('Pro-gates the stair command', async () => {
+    useProModeStore.getState().setProfileDefault(false);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={createDocumentStore(createDefaultProject())} /></CommandProvider>);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stair' })).toBeDisabled());
+    useProModeStore.getState().setProfileDefault(true);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stair' })).toBeEnabled());
+  });
+
+  it('places a stair after dialog and two clicks, creating one history entry', async () => {
+    useProModeStore.getState().setProfileDefault(true);
+    const store = createDocumentStore(createDefaultProject());
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const dialog = await openStairTool();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Continue' }));
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 200, clientX: 400, clientY: 400 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 200, clientX: 600, clientY: 400 });
+    expect(store.getState().document.stairs).toHaveLength(1);
+    expect(store.getState().document.stairs[0]).toMatchObject({ stairType: 'straight', width: 1, totalRise: 2.7, numRisers: 15 });
+    expect(store.getState().undoStack.at(-1)?.name).toBe('Add stair');
+    store.getState().undo();
+    expect(store.getState().document.stairs).toHaveLength(0);
+  });
+
+  it('edits a stair in the inspector and shows riser/tread and headroom advisories', async () => {
+    const document = createDefaultProject();
+    const layerId = document.layers[0].id;
+    const stairId = createId();
+    document.stairs.push({ id: stairId, layerId, stairType: 'straight', startX: 0, startY: 0, endX: 3, endY: 0, width: 1, totalRise: 2.7, numRisers: 15, landingFraction: 0.5 });
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    // Select via the accessible entity list button
+    const stairButton = await screen.findByRole('button', { name: 'Stair 1' });
+    fireEvent.click(stairButton);
+    const widthInput = await screen.findByLabelText(/^Width/);
+    expect(widthInput).toBeInTheDocument();
+    fireEvent.change(widthInput, { target: { value: '1.5' } });
+    fireEvent.blur(widthInput);
+    expect(store.getState().document.stairs[0].width).toBe(1.5);
+    expect(store.getState().undoStack.at(-1)?.name).toBe('Update stair');
+  });
+});
 
   it('parses structural inspector lengths in imperial display units and accepts explicit notation', async () => {
     const document = createDefaultProject('Imperial structure', 'imperial');

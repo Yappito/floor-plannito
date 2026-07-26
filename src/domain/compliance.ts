@@ -7,6 +7,7 @@
 import type { ProjectDocument, WindowOpening } from './model';
 import { distance } from '../geometry/vector';
 import { computeRoomGeometry } from './rooms';
+import { classifyPointInPolygon, segmentsIntersect } from '../geometry/regionGeometry';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -103,6 +104,70 @@ export function checkStairRiserTread(riserMm: number, treadMm: number): Complian
     return advisory('warn', 'Stair riser/tread', `2R+T = ${twoRT} mm — outside the 550–700 mm advisory range.`, `Riser: ${riserMm} mm, Tread: ${treadMm} mm. Verify against local building code.`);
   }
   return advisory('pass', 'Stair riser/tread', `2R+T = ${twoRT} mm (range: 550–700 mm).`, `Riser: ${riserMm} mm, Tread: ${treadMm} mm.`);
+}
+
+/**
+ * Check stair headroom against overhead slab openings.
+ * A stair under a solid slab is the normal multi-storey case (not a violation).
+ * Only where an opening exists directly above the stair is the clear headroom meaningful.
+ */
+export function checkStairHeadroom(
+  stair: { startX: number; startY: number; endX: number; endY: number; width: number; totalRise: number },
+  stairLayerElevation: number,
+  slabs: Array<{ elevation: number; vertices: { x: number; y: number }[]; openings: { x: number; y: number }[][]; layerId: string }>,
+  slabLayerElevations: Map<string, number>,
+  minHeadroomM = 2.0,
+): ComplianceCheck {
+  // Stair footprint rectangle: start/end ± width/2 perpendicular.
+  const dx = stair.endX - stair.startX;
+  const dy = stair.endY - stair.startY;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-9) return advisory('info', 'Stair headroom', 'Stair has zero length; headroom not checked.');
+  const px = -dy / len * stair.width / 2;
+  const py = dx / len * stair.width / 2;
+  const footprint = [
+    { x: stair.startX + px, y: stair.startY + py },
+    { x: stair.endX + px, y: stair.endY + py },
+    { x: stair.endX - px, y: stair.endY - py },
+    { x: stair.startX - px, y: stair.startY - py },
+  ];
+
+  const stairTop = stairLayerElevation + stair.totalRise;
+  let foundOpening = false;
+
+  for (const slab of slabs) {
+    const slabZ = (slabLayerElevations.get(slab.layerId) ?? 0) + slab.elevation;
+    if (slabZ <= stairTop + 1e-9) continue; // not overhead
+    for (const opening of slab.openings) {
+      // Check if footprint intersects or is inside the opening.
+      const cornersInside = footprint.filter((p) => classifyPointInPolygon(p, opening) !== 'outside');
+      const edgesCross = footprint.some((_, i) => {
+        const j = (i + 1) % footprint.length;
+        return opening.some((_, oi) => {
+          const oj = (oi + 1) % opening.length;
+          return segmentsIntersect(footprint[i], footprint[j], opening[oi], opening[oj]);
+        });
+      });
+      if (cornersInside.length === 4) {
+        // Fully inside opening — clear headroom = slabZ - stairTop.
+        foundOpening = true;
+        const headroom = slabZ - stairTop;
+        if (headroom >= minHeadroomM) {
+          return advisory('pass', 'Stair headroom', `${headroom.toFixed(2)} m clear above stair (min: ${minHeadroomM} m).`, 'Measured through overhead slab opening.');
+        }
+        return advisory('warn', 'Stair headroom', `${headroom.toFixed(2)} m clear — below ${minHeadroomM} m advisory minimum.`, 'Verify against local building code.');
+      }
+      if (cornersInside.length > 0 || edgesCross) {
+        foundOpening = true;
+        return advisory('warn', 'Stair headroom', 'Stair footprint crosses a slab opening edge — headroom varies.', 'Verify clear headroom at the opening boundary.');
+      }
+    }
+  }
+
+  if (!foundOpening) {
+    return advisory('info', 'Stair headroom', 'No overhead slab opening above stair; headroom not checked.', 'A stair under a solid slab is the normal multi-storey termination case.');
+  }
+  return advisory('pass', 'Stair headroom', 'Headroom is adequate.', 'Advisory only — verify against local building code.');
 }
 
 export function checkMinimumRoomArea(areaM2: number, roomName: string, minAreaM2 = 6): ComplianceCheck {

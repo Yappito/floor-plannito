@@ -6,7 +6,7 @@ import { ORIGINAL_CATALOG, type CatalogItem } from '../domain/catalog';
 import { areEntitiesEditable, isEntityEditable } from '../domain/entityEditability';
 import { furnitureName } from '../domain/furniture';
 import { indexProjectDocument } from '../domain/documentIndexes';
-import type { Beam, Column, CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Railing, Roof, SitePad, Slab, Vertex, Wall, WindowOpening, Zone } from '../domain/model';
+import type { Beam, Column, CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Railing, Roof, SitePad, Slab, Stair, Vertex, Wall, WindowOpening, Zone } from '../domain/model';
 import { doorSubtypeGeometry, doorSwingClearance, doorWalkwayClearance, windowSubtypeGeometry } from '../geometry/doors';
 import { deriveRectangleRoom, MAX_RECTANGLE_ROOM_SIDE_METRES } from '../geometry/rectangleRoom';
 import { roomCentroid } from '../domain/rooms';
@@ -18,6 +18,7 @@ import { isCurvedWall, signedArcLength, closestPointOnArc, arcTangentAtT } from 
 import { planToSource } from '../geometry/transforms';
 import { validateOpeningIntervals } from '../geometry/walls';
 import { validateSimpleNonzeroRing } from '../geometry/regionGeometry';
+import { checkStairRiserTread, checkStairHeadroom } from '../domain/compliance';
 import { getAssetForProject, type FloorPlanDatabase } from '../persistence/database';
 import type { DocumentState } from '../state/documentStore';
 import { useWorkspaceStore } from '../state/workspaceStore';
@@ -57,6 +58,7 @@ import { createGuideLine, createGuidePoint } from './guideUtils';
 import { findSharedVertex } from './draftingVerbs';
 import { PlacementPreview } from './PlacementPreview';
 import { StructuralPlacementDialog, type StructuralPlacementParameters } from './StructuralPlacementDialog';
+import { StairPlacementDialog, type StairPlacementParameters } from './StairPlacementDialog';
 import { RegionPlacementDialog, type RegionPlacementParameters } from './RegionPlacementDialog';
 import {
   createPlacementSession,
@@ -74,7 +76,7 @@ type RectangleRoomDraft = { first: Vec2; pointerId: number; layerId: string; sna
 type DragState = { start: Vec2; current: Vec2; ids: string[] };
 type FurnitureChoice = Pick<PlanItem, 'category' | 'catalogItemId' | 'customItemId' | 'width' | 'depth' | 'height'> & { customDefinition: CustomFurnitureDefinition | null };
 type FurnitureDrag = { pointerId: number };
-type StructuralTool = StructuralPlacementParameters['kind'];
+type StructuralTool = StructuralPlacementParameters['kind'] | 'stair';
 type StructuralPlacementSession = PlacementSession<StructuralPlacementParameters>;
 type RegionTool = RegionPlacementParameters['kind'] | 'slab-opening';
 type RegionPlacementState = {
@@ -142,6 +144,7 @@ const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
   { tool: 'column', icon: '▥', commandId: 'tool.column' },
   { tool: 'beam', icon: '━', commandId: 'tool.beam' },
   { tool: 'railing', icon: '╫', commandId: 'tool.railing' },
+  { tool: 'stair', icon: '⧾', commandId: 'tool.stair' },
   { tool: 'slab', icon: '▱', commandId: 'tool.slab' },
   { tool: 'slab-opening', icon: '▢', commandId: 'tool.slabOpening' },
   { tool: 'zone', icon: '◇', commandId: 'tool.zone' },
@@ -161,9 +164,9 @@ const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
   { tool: 'chamfer', icon: '∠', commandId: 'drafting.chamfer' },
   { tool: 'array', icon: '⊞', commandId: 'drafting.array' },
 ];
-const STRUCTURAL_TOOLS = new Set<Tool>(['column', 'beam', 'railing']);
+const STRUCTURAL_TOOLS = new Set<Tool>(['column', 'beam', 'railing', 'stair']);
 const REGION_TOOLS = new Set<Tool>(['slab', 'slab-opening', 'zone', 'roof', 'site-pad']);
-const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'column', 'beam', 'railing', 'slab', 'slab-opening', 'zone', 'roof', 'site-pad', 'revision-cloud', 'dimension', 'label', 'calibrate', 'split', 'guide-line', 'guide-point', 'offset', 'trim', 'extend', 'fillet', 'chamfer', 'array']);
+const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'column', 'beam', 'railing', 'stair', 'slab', 'slab-opening', 'zone', 'roof', 'site-pad', 'revision-cloud', 'dimension', 'label', 'calibrate', 'split', 'guide-line', 'guide-point', 'offset', 'trim', 'extend', 'fillet', 'chamfer', 'array']);
 const MAX_TYPED_RECTANGLE_DIAGONAL_METRES = Math.SQRT2 * MAX_RECTANGLE_ROOM_SIDE_METRES;
 /**
  * Evidence-based threshold (P0.5) above which the interactive viewport switches
@@ -459,6 +462,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const [structuralPlacement, setStructuralPlacement] = useState<StructuralPlacementSession | null>(null);
   const structuralPlacementRef = useRef<StructuralPlacementSession | null>(null);
   const [structuralDrag, setStructuralDrag] = useState<FurnitureDrag | null>(null);
+  const [stairParameters, setStairParameters] = useState<StairPlacementParameters | null>(null);
   const [revisionCloudPlacement, setRevisionCloudPlacement] = useState<PlacementSession | null>(null);
   const revisionCloudPlacementRef = useRef<PlacementSession | null>(null);
   const [regionPlacement, setRegionPlacement] = useState<RegionPlacementState | null>(null);
@@ -672,7 +676,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   }, [clearRegionPlacement, effectiveProMode, resetDrawingInput, setTool, tool, updateRevisionCloudPlacement, updateStructuralPlacement]);
 
   useEffect(() => {
-    if (drawingText === null || !((tool === 'wall' && draft) || (tool === 'rectangle-room' && rectangleRoomDraft) || (tool === 'item' && furniturePlacement) || (tool === 'column' && structuralPlacement) || ((tool === 'beam' || tool === 'railing') && structuralPlacement) || (tool === 'revision-cloud' && revisionCloudPlacement) || (REGION_TOOLS.has(tool) && regionPlacement?.session))) return;
+    if (drawingText === null || !((tool === 'wall' && draft) || (tool === 'rectangle-room' && rectangleRoomDraft) || (tool === 'item' && furniturePlacement) || (tool === 'column' && structuralPlacement) || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && structuralPlacement) || (tool === 'revision-cloud' && revisionCloudPlacement) || (REGION_TOOLS.has(tool) && regionPlacement?.session))) return;
     drawingInputRef.current?.focus();
   }, [draft, drawingText, furniturePlacement, rectangleRoomDraft, regionPlacement, revisionCloudPlacement, structuralPlacement, tool]);
 
@@ -767,7 +771,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const regionResolution = useMemo(() => regionAnchor && regionPlacement?.session?.preview
     ? resolveDrawingEndpoint(regionAnchor.point, regionPlacement.session.preview.snap, drawingLengthStatus, null, MAX_TYPED_WALL_LENGTH_METRES, cadInputResult)
     : null, [cadInputResult, drawingLengthStatus, regionAnchor, regionPlacement?.session?.preview]);
-  const structuralLineAnchor = (tool === 'beam' || tool === 'railing') ? structuralPlacement?.accepted[0] ?? null : null;
+  const structuralLineAnchor = (tool === 'beam' || tool === 'railing' || tool === 'stair') ? structuralPlacement?.accepted[0] ?? null : null;
   const structuralLineResolution = useMemo(() => structuralLineAnchor && structuralPlacement?.preview
     ? resolveDrawingEndpoint(structuralLineAnchor.point, structuralPlacement.preview.snap, drawingLengthStatus, null, MAX_TYPED_WALL_LENGTH_METRES, cadInputResult)
     : null, [cadInputResult, drawingLengthStatus, structuralLineAnchor, structuralPlacement?.preview]);
@@ -779,7 +783,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     return wallSnap ? { point: wallSnap.point, rotation: wallSnap.rotation } : { point: furniturePlacementCandidate.point, rotation: 0 };
   }, [activeFurnitureWallSegments, document.settings.snap.tolerance, furnitureChoice, furniturePlacement?.rotation, furniturePlacement?.rotationExplicit, furniturePlacementCandidate]);
   const structuralColumnCandidate = tool === 'column' ? structuralPlacement?.accepted[0] ?? structuralPlacement?.preview ?? null : null;
-  const drawingResolution = tool === 'rectangle-room' ? rectangleRoomResolution : tool === 'wall' ? wallResolution : tool === 'revision-cloud' ? revisionCloudResolution : REGION_TOOLS.has(tool) ? regionResolution : (tool === 'beam' || tool === 'railing') ? structuralLineResolution : null;
+  const drawingResolution = tool === 'rectangle-room' ? rectangleRoomResolution : tool === 'wall' ? wallResolution : tool === 'revision-cloud' ? revisionCloudResolution : REGION_TOOLS.has(tool) ? regionResolution : (tool === 'beam' || tool === 'railing' || tool === 'stair') ? structuralLineResolution : null;
   const drawingInputError = drawingText !== null
     ? tool === 'item'
       ? furnitureAngleStatus.status === 'invalid' ? furnitureAngleStatus.message : drawingGestureError
@@ -998,10 +1002,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const commitStructuralLineCompletion = (current: StructuralPlacementSession, completed: StructuralPlacementSession): boolean => {
     if (completed.completion?.mode !== 'two-point-line') return false;
     const ownerTool = completed.owner.tool;
-    if (ownerTool !== 'beam' && ownerTool !== 'railing') return false;
+    if (ownerTool !== 'beam' && ownerTool !== 'railing' && ownerTool !== 'stair') return false;
     if (!structuralOwnerIsLive(ownerTool, completed.owner.layerId)) return false;
-    const parameters = structuralParameters;
-    if (!parameters || parameters.kind !== ownerTool) return false;
     const [startCandidate, endCandidate] = completed.completion.points;
     const lengthError = structuralLineLengthError(distance(startCandidate.point, endCandidate.point));
     if (lengthError) {
@@ -1011,7 +1013,22 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     }
     const id = createId();
     try {
-      if (parameters.kind === 'beam') {
+      if (ownerTool === 'stair') {
+        const sParams = stairParameters;
+        if (!sParams) return false;
+        const stair: Stair = {
+          id, layerId: completed.owner.layerId,
+          stairType: sParams.stairType,
+          startX: startCandidate.point.x, startY: startCandidate.point.y,
+          endX: endCandidate.point.x, endY: endCandidate.point.y,
+          width: sParams.width, totalRise: sParams.totalRise,
+          numRisers: sParams.numRisers, landingFraction: sParams.landingFraction,
+        };
+        store.getState().addStair(stair);
+        finishStructuralSuccess(id, 'Stair');
+      } else if (ownerTool === 'beam') {
+        const parameters = structuralParameters;
+        if (!parameters || parameters.kind !== 'beam') return false;
         const beam: Beam = {
           id,
           layerId: completed.owner.layerId,
@@ -1026,12 +1043,14 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         store.getState().addBeam(beam);
         finishStructuralSuccess(id, 'Beam');
       } else {
+        const rParams = structuralParameters;
+        if (!rParams || rParams.kind !== 'railing') return false;
         const railing: Railing = {
           id,
           layerId: completed.owner.layerId,
           vertices: [startCandidate.point, endCandidate.point],
-          height: parameters.height,
-          offset: parameters.offset,
+          height: rParams.height,
+          offset: rParams.offset,
         };
         store.getState().addRailing(railing);
         finishStructuralSuccess(id, 'Railing');
@@ -1495,7 +1514,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         || (tool === 'rectangle-room' && rectangleRoomDraft !== null)
         || (tool === 'item' && furniturePlacement?.stage === 'placement' && furniturePlacement.preview !== null)
         || (tool === 'column' && structuralParameters?.kind === 'column' && structuralParameters.shape === 'rectangular' && structuralPlacement?.stage === 'placement' && structuralPlacement.preview !== null)
-        || ((tool === 'beam' || tool === 'railing') && structuralPlacement?.stage === 'placement' && structuralPlacement.accepted.length === 1 && structuralPlacement.preview !== null)
+        || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && structuralPlacement?.stage === 'placement' && structuralPlacement.accepted.length === 1 && structuralPlacement.preview !== null)
         || (tool === 'revision-cloud' && revisionCloudPlacement?.stage === 'placement' && revisionCloudPlacement.accepted.length > 0 && revisionCloudPlacement.preview !== null)
         || (REGION_TOOLS.has(tool) && regionPlacement?.session?.stage === 'placement' && regionPlacement.session.accepted.length > 0 && regionPlacement.session.preview !== null);
       if (!ownsDraft || event.target === drawingInputRef.current) return;
@@ -1676,7 +1695,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       event.currentTarget.setPointerCapture(event.pointerId);
       return;
     }
-    if (tool === 'beam' || tool === 'railing') {
+    if (tool === 'beam' || tool === 'railing' || tool === 'stair') {
       const current = structuralPlacementRef.current;
       if (!current || current.stage !== 'placement') return;
       const numericInputActive = drawingText !== null || Boolean(cadText.trim());
@@ -1812,7 +1831,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       updateStructuralPlacement({ type: 'move', candidate: placementCandidate(result) });
       return;
     }
-    if ((tool === 'beam' || tool === 'railing') && structuralPlacement?.stage === 'placement') {
+    if ((tool === 'beam' || tool === 'railing' || tool === 'stair') && structuralPlacement?.stage === 'placement') {
       updateStructuralPlacement({ type: 'move', candidate: placementCandidate(result) });
       return;
     }
@@ -1970,6 +1989,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const selectedRoof = selectedIds.length === 1 ? document.roofs.find((entry) => entry.id === selectedIds[0]) ?? null : null;
   const selectedSitePadId = selectedIds.length === 1 ? sitePadIdFromSelectionKey(selectedIds[0]) : null;
   const selectedSitePad = selectedSitePadId ? document.settings.site.flatPads.find((entry) => entry.id === selectedSitePadId) ?? null : null;
+  const selectedStair = selectedIds.length === 1 ? document.stairs.find((entry) => entry.id === selectedIds[0]) ?? null : null;
   const selectedEditable = selected !== null && regionEntityIsEditable(document, selected);
   const dragDelta = drag ? { x: drag.current.x - drag.start.x, y: drag.current.y - drag.start.y } : { x: 0, y: 0 };
   const gridMinor = document.settings.grid.spacing / document.settings.grid.subdivisions;
@@ -2006,6 +2026,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   };
   const updateRailingSafely = (id: string, changes: Partial<Omit<Railing, 'id'>>) => {
     try { store.getState().updateRailing(id, changes); return true; } catch (error) { reportError(error); return false; }
+  };
+  const updateStairSafely = (id: string, changes: Partial<Omit<Stair, 'id'>>) => {
+    try { store.getState().updateStair(id, changes); return true; } catch (error) { reportError(error); return false; }
   };
   const updateSlabSafely = (id: string, changes: Partial<Omit<Slab, 'id'>>) => {
     try { store.getState().updateSlab(id, changes); return true; } catch (error) { reportError(error); return false; }
@@ -2135,7 +2158,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       acceptRegionPoint(regionResolution.snap, 'numeric');
       return true;
     }
-    if ((tool === 'beam' || tool === 'railing') && structuralLineResolution) {
+    if ((tool === 'beam' || tool === 'railing' || tool === 'stair') && structuralLineResolution) {
       if (structuralLineResolution.error) { setMessage(structuralLineResolution.error); return true; }
       acceptStructuralLine(structuralLineResolution.snap, 'numeric');
       return true;
@@ -2148,7 +2171,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     if (REGION_TOOLS.has(tool)) { finishRegionPlacement(); return; }
     if (tool === 'item') { commitFurniturePlacement(); return; }
     if (tool === 'column') { commitStructuralColumn(); return; }
-    if (tool === 'beam' || tool === 'railing') { finishStructuralLine(); return; }
+    if (tool === 'beam' || tool === 'railing' || tool === 'stair') { finishStructuralLine(); return; }
     if (tool === 'wall') {
       setDraft(null);
       resetDrawingInput();
@@ -2574,8 +2597,10 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     ['selection.nudgeLarge.up', { handler: () => nudgeSelection({ x: 0, y: -.1 }), disabledReason: selectionDisabledReason }],
     ['selection.nudgeLarge.down', { handler: () => nudgeSelection({ x: 0, y: .1 }), disabledReason: selectionDisabledReason }],
     ['drawing.cancel', { handler: cancelDrawing }],
-    ['drawing.finish', { handler: finishDrawing, disabledReason: tool === 'wall' || tool === 'item' || tool === 'column' || ((tool === 'beam' || tool === 'railing') && (structuralPlacement?.accepted.length ?? 0) > 0) || (tool === 'revision-cloud' && (revisionCloudPlacement?.accepted.length ?? 0) >= 3) || (REGION_TOOLS.has(tool) && (regionPlacement?.session?.accepted.length ?? 0) >= 3) || (tool === 'rectangle-room' && rectangleRoomDraft !== null && (drawingText !== null || cadInputResult.kind !== 'empty')) ? null : 'There is no active placement or numeric drawing input to finish.' }],
-    ...TOOL_BUTTONS.filter((entry) => !['tool.revisionCloud', 'tool.column', 'tool.beam', 'tool.railing', 'tool.slab', 'tool.slabOpening', 'tool.zone', 'tool.roof', 'tool.sitePad'].includes(entry.commandId)).map((entry) => [entry.commandId, { handler: () => activateTool(entry.tool), active: tool === entry.tool, disabledReason: activeLayer.locked && LAYER_EDITING_TOOLS.has(entry.tool) ? lockedLayerReason : null }] as const),
+    ['drawing.finish', { handler: finishDrawing, disabledReason: tool === 'wall' || tool === 'item' || tool === 'column' || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && (structuralPlacement?.accepted.length ?? 0) > 0) || (tool === 'revision-cloud' && (revisionCloudPlacement?.accepted.length ?? 0) >= 3) || (REGION_TOOLS.has(tool) && (regionPlacement?.session?.accepted.length ?? 0) >= 3) || (tool === 'rectangle-room' && rectangleRoomDraft !== null && (drawingText !== null || cadInputResult.kind !== 'empty')) ? null : 'There is no active placement or numeric drawing input to finish.' }],
+    ...TOOL_BUTTONS.filter((entry) => !['tool.revisionCloud', 'tool.column', 'tool.beam', 'tool.railing', 'tool.stair', 'tool.slab', 'tool.slabOpening', 'tool.zone', 'tool.roof', 'tool.sitePad'].includes(entry.commandId)).map((entry) => [entry.commandId, { handler: () => activateTool(entry.tool), active: tool === entry.tool, disabledReason: activeLayer.locked && LAYER_EDITING_TOOLS.has(entry.tool) ? lockedLayerReason : null }] as const),
+
+    ['tool.stair', { handler: () => activateTool('stair'), active: tool === 'stair', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['project.importReference', { handler: () => setImportOpen(true), disabledReason: lockedLayerReason }],
     ['background.calibrate', { handler: () => { setTool('calibrate'); setCalibrationPoints([]); setMessage('Calibration: click two known points on the image.'); }, disabledReason: !selectedBackground ? 'Select a reference background first.' : !selectedEditable ? 'Unlock the selected background layer before calibrating.' : null }],
     ['view.fit', { handler: () => setCamera(fitCamera(boundsForDocument(document), viewport)) }],
@@ -2645,7 +2670,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         <CommandButton commandId="project.save" />
       </div>
       {drawingText !== null && (drawingResolution || tool === 'item' || tool === 'column') && <div className="drawing-input" data-tool={tool}>
-        <label htmlFor="drawing-length-input">{tool === 'rectangle-room' ? 'Rectangle diagonal' : tool === 'item' ? 'Furniture angle' : tool === 'column' ? 'Column angle' : tool === 'revision-cloud' || REGION_TOOLS.has(tool) ? 'Edge length' : tool === 'beam' ? 'Beam length' : tool === 'railing' ? 'Railing length' : 'Wall length'}</label>
+        <label htmlFor="drawing-length-input">{tool === 'rectangle-room' ? 'Rectangle diagonal' : tool === 'item' ? 'Furniture angle' : tool === 'column' ? 'Column angle' : tool === 'revision-cloud' || REGION_TOOLS.has(tool) ? 'Edge length' : tool === 'beam' ? 'Beam length' : tool === 'railing' ? 'Railing length' : tool === 'stair' ? 'Stair length' : 'Wall length'}</label>
         <input
           ref={drawingInputRef}
           id="drawing-length-input"
@@ -2677,7 +2702,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
             ? structuralAngleStatus.status === 'valid' ? `Parsed angle ${structuralAngleStatus.degrees}°.` : structuralAngleStatus.status === 'empty' ? 'Enter an angle.' : 'Angle is invalid.'
           : <>{drawingLengthStatus.status === 'valid' ? `Parsed length ${formatLength(drawingLengthStatus.metres, document.settings.displayUnit)}.` : drawingLengthStatus.status === 'empty' ? 'Enter a positive length.' : 'Length is invalid.'} {lockedAngle === null ? 'Angle unlocked.' : `Angle locked at ${formatAngle(lockedAngle)}.`}</>}</span>
       </div>}
-      {effectiveProMode && (draft || rectangleRoomDraft || ((tool === 'beam' || tool === 'railing') && (structuralPlacement?.accepted.length ?? 0) > 0) || (revisionCloudPlacement?.accepted.length ?? 0) > 0 || (regionPlacement?.session?.accepted.length ?? 0) > 0) && <div className="cad-command-line" role="region" aria-label="CAD command line">
+      {effectiveProMode && (draft || rectangleRoomDraft || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && (structuralPlacement?.accepted.length ?? 0) > 0) || (revisionCloudPlacement?.accepted.length ?? 0) > 0 || (regionPlacement?.session?.accepted.length ?? 0) > 0) && <div className="cad-command-line" role="region" aria-label="CAD command line">
         <span className="cad-command-line__prompt" aria-hidden="true">&gt;</span>
         <input
           ref={cadInputRef}
@@ -3133,7 +3158,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           {tool === 'column' && structuralParameters?.kind === 'column' && structuralPlacement?.stage === 'placement' && structuralColumnCandidate && (structuralParameters.shape === 'rectangular'
             ? <PlacementPreview kind="column" shape="rectangular" point={structuralColumnCandidate.point} rotation={structuralPlacement.rotation ?? 0} width={structuralParameters.width} depth={structuralParameters.depth} />
             : <PlacementPreview kind="column" shape="circular" point={structuralColumnCandidate.point} rotation={0} radius={structuralParameters.radius} />)}
-          {(tool === 'beam' || tool === 'railing') && structuralPlacement?.stage === 'placement' && structuralPlacement.accepted[0] && (() => {
+          {(tool === 'beam' || tool === 'railing' || tool === 'stair') && structuralPlacement?.stage === 'placement' && structuralPlacement.accepted[0] && (() => {
             const start = structuralPlacement.accepted[0].point;
             const endpoint = structuralLineResolution && !structuralLineResolution.error ? structuralLineResolution.point : structuralPlacement.preview?.point;
             if (!endpoint || distance(start, endpoint) <= 1e-9) return null;
@@ -3327,6 +3352,30 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           if (!polyline) return null;
           return <div className="property-grid"><strong>Wiring polyline</strong><small>{polyline.points.length} points · {formatLength(polyline.points.slice(0, -1).reduce((sum, p, i) => sum + distance(p, polyline.points[i + 1]), 0), document.settings.displayUnit)}</small><label className="check-row"><input type="checkbox" checked={polyline.routed} onChange={(event) => store.getState().updateWiringPolyline(polyline.id, { routed: event.target.checked })} /> Routed</label></div>;
         })()}
+        {selectedStair && (() => {
+          const run = distance({ x: selectedStair.startX, y: selectedStair.startY }, { x: selectedStair.endX, y: selectedStair.endY });
+          const riserMm = selectedStair.numRisers > 0 ? (selectedStair.totalRise / selectedStair.numRisers) * 1000 : 0;
+          const treadMm = selectedStair.numRisers > 0 ? (run / selectedStair.numRisers) * 1000 : 0;
+          const riserTreadCheck = selectedStair.numRisers > 0 && run > 0 ? checkStairRiserTread(riserMm, treadMm) : null;
+          const stairLayer = document.layers.find((l) => l.id === selectedStair.layerId);
+          const slabLayerElevations = new Map(document.layers.map((l) => [l.id, l.elevation]));
+          const headroomCheck = stairLayer ? checkStairHeadroom(selectedStair, stairLayer.elevation, document.slabs, slabLayerElevations) : null;
+          const fieldProps = { unit: document.settings.displayUnit, disabled: !selectedEditable, onInvalid: setMessage };
+          return <div className="property-grid"><strong>Stair · {selectedStair.stairType}</strong>
+            <label className="property-field"><span>Type</span><select disabled={!selectedEditable} value={selectedStair.stairType} onChange={(event) => updateStairSafely(selectedStair.id, { stairType: event.target.value as import('../domain/model').StairType })}><option value="straight">Straight</option><option value="l-shaped">L-shaped</option><option value="u-shaped">U-shaped</option><option value="winder">Winder</option><option value="spiral">Spiral</option></select></label>
+            <StructuralLengthField {...fieldProps} constraint="positive" label="Width" value={selectedStair.width} onCommit={(value) => updateStairSafely(selectedStair.id, { width: value })} />
+            <StructuralLengthField {...fieldProps} constraint="positive" label="Total rise" value={selectedStair.totalRise} onCommit={(value) => updateStairSafely(selectedStair.id, { totalRise: value })} />
+            <label className="property-field"><span>Number of risers</span><input disabled={!selectedEditable} type="number" min={1} max={200} value={selectedStair.numRisers} onChange={(event) => { const v = parseInt(event.target.value, 10); if (v >= 1 && v <= 200) updateStairSafely(selectedStair.id, { numRisers: v }); else setMessage('Risers must be from 1 to 200.'); }} /></label>
+            <label className="property-field"><span>Landing fraction</span><input disabled={!selectedEditable} type="number" min={0} max={1} step={0.1} value={selectedStair.landingFraction} onChange={(event) => { const v = Number(event.target.value); if (v >= 0 && v <= 1) updateStairSafely(selectedStair.id, { landingFraction: v }); else setMessage('Landing fraction must be between 0 and 1.'); }} /></label>
+            <StructuralLengthField {...fieldProps} label="Start X" value={selectedStair.startX} onCommit={(value) => updateStairSafely(selectedStair.id, { startX: value })} />
+            <StructuralLengthField {...fieldProps} label="Start Y" value={selectedStair.startY} onCommit={(value) => updateStairSafely(selectedStair.id, { startY: value })} />
+            <StructuralLengthField {...fieldProps} label="End X" value={selectedStair.endX} onCommit={(value) => updateStairSafely(selectedStair.id, { endX: value })} />
+            <StructuralLengthField {...fieldProps} label="End Y" value={selectedStair.endY} onCommit={(value) => updateStairSafely(selectedStair.id, { endY: value })} />
+            <p className="property-note">Run: {formatLength(run, document.settings.displayUnit)}</p>
+            {riserTreadCheck && <p className={`property-note ${riserTreadCheck.status === 'pass' ? '' : 'property-note--warn'}`}>{riserTreadCheck.message} · Advisory only — verify against local codes.</p>}
+            {headroomCheck && <p className={`property-note ${headroomCheck.status === 'pass' ? '' : headroomCheck.status === 'warn' ? 'property-note--warn' : ''}`}>{headroomCheck.message} · Advisory only.</p>}
+          </div>;
+        })()}
         {selectedRoof && <div className="property-grid"><strong>Roof · {selectedRoof.roofType}</strong><small>{formatArea(polygonArea(selectedRoof.vertices), document.settings.displayUnit)} footprint</small>
           <label className="property-field"><span>Type</span><select disabled={!selectedEditable} value={selectedRoof.roofType} onChange={(event) => updateRoofSafely(selectedRoof.id, { roofType: event.target.value as import('../domain/model').RoofType })}><option value="flat">Flat</option><option value="shed">Shed</option><option value="gable">Gable</option><option value="hip">Hip</option></select></label>
           <PropertyField disabled={!selectedEditable} label="Pitch" value={selectedRoof.pitch} suffix="°" onCommit={(value) => { if (!Number.isFinite(value) || value < 0 || value > 89) { setMessage('Pitch must be from 0 to 89 degrees.'); return; } updateRoofSafely(selectedRoof.id, { pitch: value }); }} />
@@ -3396,7 +3445,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       }}
       onClose={cancelDrawing}
     />}
-    {structuralDialog && <StructuralPlacementDialog tool={structuralDialog} displayUnit={document.settings.displayUnit} layerHeight={activeLayer.height} onSubmit={(parameters) => {
+    {structuralDialog && structuralDialog !== 'stair' && <StructuralPlacementDialog tool={structuralDialog} displayUnit={document.settings.displayUnit} layerHeight={activeLayer.height} onSubmit={(parameters) => {
       const owner = { tool: parameters.kind, layerId: activeLayerId };
       const placement = parameters.kind === 'column'
         ? transitionPlacement(createPlacementSession<StructuralPlacementParameters>({ mode: 'parametric-dialog-placement', owner }), { type: 'set-parameters', parameters })
@@ -3409,6 +3458,16 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       setMessage(parameters.kind === 'column'
         ? `Move to preview the ${parameters.shape} column, then click or drag to place it.`
         : `Click the ${parameters.kind} start point, then click its end point.`);
+    }} onClose={cancelDrawing} />}
+    {structuralDialog === 'stair' && <StairPlacementDialog displayUnit={document.settings.displayUnit} layerHeight={activeLayer.height} onSubmit={(parameters) => {
+      const owner = { tool: 'stair', layerId: activeLayerId };
+      const placement = createPlacementSession<StructuralPlacementParameters>({ mode: 'two-point-line', owner });
+      structuralPlacementRef.current = placement;
+      setStructuralPlacement(placement);
+      setStairParameters(parameters);
+      setStructuralDialog(null);
+      setTool('stair');
+      setMessage('Click the stair start point, then click its end point.');
     }} onClose={cancelDrawing} />}
     {furnitureOpen && <FurnitureDialog displayUnit={document.settings.displayUnit} onChoose={(item: CatalogItem) => {
       const choice: FurnitureChoice = { category: item.category, catalogItemId: item.id, customItemId: null, width: item.width, depth: item.depth, height: item.height, customDefinition: null };
