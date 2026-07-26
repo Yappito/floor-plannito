@@ -217,9 +217,12 @@ export const dimensionSchema = z.object({
   end: point,
   offset: finite.default(0),
   labelOverride: z.string().max(100).nullable().default(null),
-  vertex: point.nullable().default(null),
-  chainGroupId: z.string().max(80).nullable().default(null),
-  chainType: z.enum(['chain', 'baseline']).nullable().default(null),
+  refStartId: z.string().nullable().default(null),
+  refEndId: z.string().nullable().default(null),
+  refStartKind: z.enum(['wall', 'vertex']).nullable().default(null),
+  refEndKind: z.enum(['wall', 'vertex']).nullable().default(null),
+  refStartParam: finite.nullable().default(null),
+  refEndParam: finite.nullable().default(null),
   styleId: z.string().nullable().default(null),
 }).strict();
 

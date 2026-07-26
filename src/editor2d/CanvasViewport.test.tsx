@@ -56,7 +56,7 @@ function smallProject(wallCount = 6) {
   }
   document.items.push({ id: createId(), layerId, category: 'table', catalogItemId: 'table-dining-4', customItemId: null, transform: { x: 1, y: 1, elevation: 0, rotation: 0 }, width: 0.6, depth: 0.45, height: 0.75, locked: false, color: null, materialTag: null });
   document.labels.push({ id: createId(), layerId, text: 'Room', position: { x: 1, y: 2 }, rotation: 0, fontSize: 0.24 });
-  document.dimensions.push({ id: createId(), layerId, start: { x: 0, y: 0 }, end: { x: 2, y: 0 }, offset: -0.18, labelOverride: null, kind: 'linear', vertex: null, chainGroupId: null, chainType: null, styleId: null });
+  document.dimensions.push({ id: createId(), layerId, start: { x: 0, y: 0 }, end: { x: 2, y: 0 }, offset: -0.18, labelOverride: null, kind: 'linear', refStartId: null, refEndId: null, refStartKind: null, refEndKind: null, refStartParam: null, refEndParam: null, styleId: null });
   return document;
 }
 

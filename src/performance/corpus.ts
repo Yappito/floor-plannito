@@ -237,7 +237,7 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     });
     document.dimensions.push({
       id: nextId(), layerId, start: { x, y }, end: { x: x + ROOM_WIDTH, y }, offset: -.18, labelOverride: null,
-      kind: 'linear', vertex: null, chainGroupId: null, chainType: null, styleId: null,
+      kind: 'linear', refStartId: null, refEndId: null, refStartKind: null, refEndKind: null, refStartParam: null, refEndParam: null, styleId: null,
     });
   }
 

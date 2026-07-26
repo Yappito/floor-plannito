@@ -1439,7 +1439,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       setLabelPoint(point); setLabelText('');
     } else if (tool === 'dimension') {
       if (!draft) setDraft({ start: point, current: point, snap: { point, kind: 'none' } });
-      else { store.getState().addAnnotation({ kind: 'dimension', value: { id: createId(), layerId: activeLayerId, start: draft.start, end: point, offset: 0, labelOverride: null, kind: 'linear', vertex: null, chainGroupId: null, chainType: null, styleId: null } }); setDraft(null); setTool('select'); }
+      else { store.getState().addAnnotation({ kind: 'dimension', value: { id: createId(), layerId: activeLayerId, start: draft.start, end: point, offset: 0, labelOverride: null, kind: 'linear', refStartId: null, refEndId: null, refStartKind: null, refEndKind: null, refStartParam: null, refEndParam: null, styleId: null } }); setDraft(null); setTool('select'); }
     } else if (tool === 'measure') {
       if (measureMode === 'distance') {
         if (!measure || measureFixed) { setMeasure({ start: point, current: point, snap: { point, kind: 'none' } }); setMeasureFixed(false); }
