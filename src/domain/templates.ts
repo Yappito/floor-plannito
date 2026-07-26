@@ -235,5 +235,6 @@ export function createDemoApartmentDocument(displayUnit: 'metric' | 'imperial'):
     designOptionSets: [],
     designOptionEntities: [],
     snapshots: [],
+    constraints: [],
   };
 }

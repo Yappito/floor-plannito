@@ -189,6 +189,7 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     designOptionSets: [],
     designOptionEntities: [],
     snapshots: [],
+    constraints: [],
   };
   const doorOrientations = [
     { hingeSide: 'start' as const, swingSide: 'positive' as const },

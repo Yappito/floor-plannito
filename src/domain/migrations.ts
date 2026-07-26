@@ -60,7 +60,7 @@ export function migrateProjectDocument(input: unknown): ProjectDocument {
     columns: [], beams: [], wiringPolylines: [], slabs: [], stairs: [], railings: [],
     zones: [], dimensionStyles: [], leaders: [], markers: [], revisionClouds: [],
     sheets: [], sectionLines: [], elevations: [], roofs: [],
-    designOptionSets: [], designOptionEntities: [], snapshots: [],
+    designOptionSets: [], designOptionEntities: [], snapshots: [], constraints: [],
   };
   return validateProjectDocument(migrated);
 }

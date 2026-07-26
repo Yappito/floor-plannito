@@ -48,6 +48,7 @@ export const PROJECT_COLLECTION_LIMITS = {
   sectionLines: 50,
   elevations: 50,
   roofs: 200,
+  constraints: 2_000,
 } as const;
 
 export const displayUnitSchema = z.enum(['metric', 'imperial']);
@@ -518,6 +519,28 @@ const sitePadSchema = z.object({
   vertices: z.array(point).min(3).max(200),
 });
 
+const constraintKindSchema = z.enum([
+  'horizontal', 'vertical', 'fixedLength', 'fixedAngle',
+  'parallel', 'perpendicular', 'coincident', 'equalLength',
+  'collinear', 'midpoint',
+]);
+export type ConstraintKind = z.infer<typeof constraintKindSchema>;
+
+const constraintSchema = z.object({
+  id,
+  name: z.string().max(80).default(''),
+  kind: constraintKindSchema,
+  // References to geometric entities
+  entityIdA: z.string(),
+  entityIdB: z.string().nullable().default(null), // null for unary constraints (horizontal, vertical)
+  entityIdC: z.string().nullable().default(null), // optional third reference
+  // Parameters
+  value: finite.nullable().default(null), // length in m, angle in radians, etc.
+  layerId: id.nullable().default(null), // optional layer association
+}).strict();
+
+export type Constraint = z.infer<typeof constraintSchema>;
+
 function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema extends z.ZodType<z.infer<typeof projectOpeningV1Schema>>>(
   schemaVersion: Version,
   projectOpeningSchema: OpeningSchema,
@@ -693,6 +716,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
     designOptionSets: z.array(designOptionSetSchema).max(PROJECT_COLLECTION_LIMITS.designOptionSets).default([]),
     designOptionEntities: z.array(designOptionEntitySchema).max(PROJECT_COLLECTION_LIMITS.designOptionEntities).default([]),
     snapshots: z.array(z.lazy(() => snapshotSchema)).max(PROJECT_COLLECTION_LIMITS.snapshots).default([]),
+    constraints: z.array(constraintSchema).max(PROJECT_COLLECTION_LIMITS.constraints).default([]),
   })
   .strict()
   .superRefine((document, context) => {
@@ -703,7 +727,8 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       + document.levels.length
       + document.dimensionStyles.length + document.leaders.length + document.markers.length + document.revisionClouds.length
       + document.sheets.length + document.sectionLines.length + document.elevations.length + document.roofs.length
-      + document.designOptionSets.length + document.designOptionEntities.length + document.snapshots.length;
+      + document.designOptionSets.length + document.designOptionEntities.length + document.snapshots.length
+      + document.constraints.length;
     if (totalEntities > MAX_PROJECT_ENTITIES) {
       context.addIssue({ code: 'custom', message: `Project exceeds the ${MAX_PROJECT_ENTITIES.toLocaleString('en-US')} total entity limit` });
       return;
@@ -745,6 +770,7 @@ function createProjectDocumentSchema<Version extends 1 | 2 | 3, OpeningSchema ex
       ['roof', document.roofs],
       ['design option set', document.designOptionSets],
       ['snapshot', document.snapshots],
+      ['constraint', document.constraints],
     ] as const;
 
     const idOwners = new Map<string, string>();
@@ -1117,7 +1143,7 @@ export type Elevation = z.infer<typeof elevationSchema>;
 export type DesignOptionSet = z.infer<typeof designOptionSetSchema>;
 export type DesignOption = z.infer<typeof designOptionSchema>;
 export type DesignOptionEntity = z.infer<typeof designOptionEntitySchema>;
-export { sectionLineSchema, elevationSchema, columnShapeSchema, columnSchema, beamSchema, wiringPolylineSchema, slabSchema, stairSchema, stairTypeSchema, railingSchema, roofSchema, roofTypeSchema, zoneSchema, zoneGeometrySchema, sitePadSchema, levelSchema, levelTypeSchema, designOptionSetSchema, designOptionSchema, designOptionEntitySchema };
+export { sectionLineSchema, elevationSchema, columnShapeSchema, columnSchema, beamSchema, wiringPolylineSchema, slabSchema, stairSchema, stairTypeSchema, railingSchema, roofSchema, roofTypeSchema, zoneSchema, zoneGeometrySchema, sitePadSchema, levelSchema, levelTypeSchema, designOptionSetSchema, designOptionSchema, designOptionEntitySchema, constraintKindSchema, constraintSchema };
 
 export function assertProjectCollectionLimits(input: unknown): void {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Project document collections are invalid.');
@@ -1125,7 +1151,7 @@ export function assertProjectCollectionLimits(input: unknown): void {
   // Collections added in schema v3 may be absent in v1/v2 documents before migration.
   // guideLines and guidePoints were added as optional (default []) collections in schema v2.
   // columns, beams, and wiringPolylines were added as optional (default []) collections in schema v2.
-    const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints', 'wallTypes', 'columns', 'beams', 'wiringPolylines', 'slabs', 'stairs', 'railings', 'roofs', 'zones', 'levels', 'dimensionStyles', 'leaders', 'markers', 'revisionClouds', 'sheets', 'sectionLines', 'elevations', 'designOptionSets', 'designOptionEntities', 'snapshots']);
+    const v3Collections = new Set(['rooms', 'guideLines', 'guidePoints', 'wallTypes', 'columns', 'beams', 'wiringPolylines', 'slabs', 'stairs', 'railings', 'roofs', 'zones', 'levels', 'dimensionStyles', 'leaders', 'markers', 'revisionClouds', 'sheets', 'sectionLines', 'elevations', 'designOptionSets', 'designOptionEntities', 'snapshots', 'constraints']);
   let totalEntities = 0;
   for (const [name, limit] of Object.entries(PROJECT_COLLECTION_LIMITS)) {
     const collection = candidate[name];

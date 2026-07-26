@@ -7,12 +7,13 @@ import { applyAutoFurnish } from '../domain/autoFurnish';
 import { areEntitiesEditable, isEntityEditable } from '../domain/entityEditability';
 import { furnitureName } from '../domain/furniture';
 import { indexProjectDocument } from '../domain/documentIndexes';
-import type { Beam, Column, CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Railing, Roof, SitePad, Slab, Snapshot, Stair, Vertex, Wall, WindowOpening, Zone } from '../domain/model';
+import type { Beam, Column, Constraint, CustomFurnitureDefinition, Opening, PlanItem, ProjectDocument, Railing, Roof, SitePad, Slab, Snapshot, Stair, Vertex, Wall, WindowOpening, Zone } from '../domain/model';
 import { doorSubtypeGeometry, doorSwingClearance, doorWalkwayClearance, windowSubtypeGeometry } from '../geometry/doors';
 import { deriveRectangleRoom, MAX_RECTANGLE_ROOM_SIDE_METRES } from '../geometry/rectangleRoom';
 import { roomCentroid } from '../domain/rooms';
 import { paintCalculator, flooringCalculator, wallpaperCalculator } from '../domain/calculators';
 import { buildSpatialIndex } from '../geometry/spatialIndex';
+import { checkConstraint } from '../geometry/constraintSolver';
 import { formatArea, formatLength, parseLength } from '../geometry/units';
 import { closestPointOnSegment, distance, normalize, type Vec2 } from '../geometry/vector';
 import { isCurvedWall, signedArcLength, closestPointOnArc, arcTangentAtT } from '../geometry/arc';
@@ -1431,6 +1432,23 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     return true;
   };
 
+  const computePointAssociation = useCallback((pt: Vec2): { refId: string | null; refKind: 'wall' | 'vertex' | null; refParam: number | null } => {
+    const TOLERANCE = 0.1;
+    const nearestVertex = spatialIndex.queryNearestVertex(pt, TOLERANCE);
+    if (nearestVertex) {
+      return { refId: nearestVertex.id, refKind: 'vertex', refParam: null };
+    }
+    const nearestWall = spatialIndex.queryNearestWall(pt, TOLERANCE);
+    if (nearestWall) {
+      const wallLength = distance(nearestWall.start, nearestWall.end);
+      if (wallLength > 0) {
+        const proj = closestPointOnSegment(pt, nearestWall.start, nearestWall.end);
+        return { refId: nearestWall.id, refKind: 'wall', refParam: proj.t };
+      }
+    }
+    return { refId: null, refKind: null, refParam: null };
+  }, [spatialIndex]);
+
   const addPointTool = (point: Vec2) => {
     if (tool !== 'measure' && tool !== 'section-mark' && tool !== 'elevation-marker' && activeLayer.locked) { reportLockedLayer(); return; }
     if (tool === 'item') {
@@ -1439,7 +1457,11 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       setLabelPoint(point); setLabelText('');
     } else if (tool === 'dimension') {
       if (!draft) setDraft({ start: point, current: point, snap: { point, kind: 'none' } });
-      else { store.getState().addAnnotation({ kind: 'dimension', value: { id: createId(), layerId: activeLayerId, start: draft.start, end: point, offset: 0, labelOverride: null, kind: 'linear', refStartId: null, refEndId: null, refStartKind: null, refEndKind: null, refStartParam: null, refEndParam: null, styleId: null } }); setDraft(null); setTool('select'); }
+      else {
+        const startAssoc = computePointAssociation(draft.start);
+        const endAssoc = computePointAssociation(point);
+        store.getState().addAnnotation({ kind: 'dimension', value: { id: createId(), layerId: activeLayerId, start: draft.start, end: point, offset: 0, labelOverride: null, kind: 'linear', refStartId: startAssoc.refId, refEndId: endAssoc.refId, refStartKind: startAssoc.refKind, refEndKind: endAssoc.refKind, refStartParam: startAssoc.refParam, refEndParam: endAssoc.refParam, styleId: null } }); setDraft(null); setTool('select');
+      }
     } else if (tool === 'measure') {
       if (measureMode === 'distance') {
         if (!measure || measureFixed) { setMeasure({ start: point, current: point, snap: { point, kind: 'none' } }); setMeasureFixed(false); }
@@ -3687,6 +3709,20 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
               </g>;
             })}
           </g>}
+          {effectiveProMode && document.constraints.length > 0 && <g className="constraint-markers" pointerEvents="none" aria-label="Constraint indicators">
+            {document.constraints.map((c) => {
+              const pos = entityPosition(document, c.entityIdA);
+              if (!pos) return null;
+              const satisfied = checkConstraint(document, c);
+              const color = satisfied ? '#2e7d32' : '#d32f2f';
+              const size = 4 / camera.zoom;
+              return <g key={c.id} className={`constraint-marker constraint-${satisfied ? 'satisfied' : 'violated'}`}>
+                <title>{`${c.kind}${c.name ? ` · ${c.name}` : ''} · ${satisfied ? 'Satisfied' : 'Violated'}`}</title>
+                <circle cx={pos.x} cy={pos.y} r={size} fill={color} opacity={0.85}
+                  stroke="#fff" strokeWidth={1 / camera.zoom} />
+              </g>;
+            })}
+          </g>}
         </g>
       </svg>
       <div className="editor-status" role="status"><span>{assets.error ?? drawingResolution?.error ?? rectangleRoomPreviewState.error ?? drawingGestureError ?? (rectangleRoomPreview ? `Rectangle room preview · Diagonal ${formatLength(rectangleRoomResolution?.actualLength ?? 0, document.settings.displayUnit)} · Width ${formatLength(rectangleRoomPreview.width, document.settings.displayUnit)} · Height ${formatLength(rectangleRoomPreview.height, document.settings.displayUnit)} · Centerline area ${formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · Preview only; no room entity is persisted.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'wall' && wallResolution ? `Wall preview · Length ${formatLength(wallResolution.actualLength, document.settings.displayUnit)}.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'revision-cloud' && revisionCloudPlacement ? `Revision cloud preview · ${revisionCloudPlacement.accepted.length} accepted point${revisionCloudPlacement.accepted.length === 1 ? '' : 's'} · no document changes until closed.` : tool === 'wiring' && wiringPlacement ? `Wiring preview · ${wiringPlacement.accepted.length} accepted point${wiringPlacement.accepted.length === 1 ? '' : 's'} · no document changes until closed.` : REGION_TOOLS.has(tool) && regionPlacement?.session ? `Region preview · ${regionPlacement.session.accepted.length} accepted point${regionPlacement.session.accepted.length === 1 ? '' : 's'} · no document changes until closed.` : message)}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${(rectangleRoomResolution?.snap.kind && rectangleRoomResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[rectangleRoomResolution.snap.kind]}` : (tool === 'wall' && wallResolution?.snap.kind && wallResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[wallResolution.snap.kind]}` : (tool === 'revision-cloud' && revisionCloudResolution?.snap.kind && revisionCloudResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[revisionCloudResolution.snap.kind]}` : (tool === 'wiring' && wiringResolution?.snap.kind && wiringResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[wiringResolution.snap.kind]}` : (REGION_TOOLS.has(tool) && regionResolution?.snap.kind && regionResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[regionResolution.snap.kind]}` : (draft?.snap.kind && draft.snap.kind !== 'none') ? ` · ${SNAP_LABEL[draft.snap.kind]}` : ''}` : 'Snap off'}</span></div>
@@ -4008,6 +4044,107 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
             </div>
           ))}
         </div>
+      </section>}
+      {effectiveProMode && <section className="constraints-section"><span className="eyebrow">Pro</span><h2>Constraints</h2>
+        {(() => {
+          const validEntityIds = selectedIds.filter((id) =>
+            document.walls.some((w) => w.id === id) || document.vertices.some((v) => v.id === id));
+          const addConstraintAction = (kind: Constraint['kind'], value?: number | null) => {
+            const entityIdA = validEntityIds[0];
+            const entityIdB = validEntityIds.length > 1 ? validEntityIds[1] : null;
+            if (!entityIdA) { setMessage('Select at least one wall or vertex.'); return; }
+            const name = window.prompt(`Name for ${kind} constraint (optional):`) ?? '';
+            const c: Constraint = {
+              id: createId(),
+              name: name.trim(),
+              kind,
+              entityIdA,
+              entityIdB,
+              entityIdC: null,
+              value: value ?? null,
+              layerId: null,
+            };
+            try { store.getState().addConstraint(c); } catch (error) { reportError(error); }
+          };
+          const unaryKinds: { kind: Constraint['kind']; label: string }[] = [
+            { kind: 'horizontal', label: 'Make horizontal' },
+            { kind: 'vertical', label: 'Make vertical' },
+            { kind: 'fixedLength', label: 'Fix length' },
+          ];
+          const binaryKinds: { kind: Constraint['kind']; label: string }[] = [
+            { kind: 'parallel', label: 'Make parallel to selected' },
+          ];
+          return <div className="constraint-controls">
+            <div className="constraint-actions">
+              {unaryKinds.map(({ kind, label }) => (
+                <button key={kind} disabled={validEntityIds.length < 1}
+                  onClick={() => {
+                    if (kind === 'fixedLength') {
+                      const wall = document.walls.find((w) => w.id === validEntityIds[0]);
+                      if (wall) {
+                        const start = document.vertices.find((v) => v.id === wall.startVertexId);
+                        const end = document.vertices.find((v) => v.id === wall.endVertexId);
+                        if (start && end) {
+                          const currentLen = Math.hypot(end.x - start.x, end.y - start.y);
+                          addConstraintAction(kind, currentLen);
+                          return;
+                        }
+                      }
+                    }
+                    addConstraintAction(kind);
+                  }}>
+                  {label}
+                </button>
+              ))}
+              {binaryKinds.map(({ kind, label }) => (
+                <button key={kind} disabled={validEntityIds.length < 2}
+                  onClick={() => addConstraintAction(kind)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="constraint-list">
+              {document.constraints.length === 0 && <p className="panel-empty">No constraints defined.</p>}
+              {document.constraints.map((c) => {
+                const satisfied = checkConstraint(document, c);
+                return <div key={c.id} className="constraint-item">
+                  <span className={`constraint-status ${satisfied ? 'is-satisfied' : 'is-violated'}`}
+                    title={satisfied ? 'Satisfied' : 'Violated'}>
+                    {satisfied ? '\u25CF' : '\u25CB'}
+                  </span>
+                  <span className="constraint-kind">{c.kind}</span>
+                  {c.name && <span className="constraint-name">{c.name}</span>}
+                  <span className="constraint-entity">{c.entityIdA.substring(0, 8)}</span>
+                  {c.entityIdB && <span className="constraint-entity-sep">&</span>}
+                  {c.entityIdB && <span className="constraint-entity">{c.entityIdB.substring(0, 8)}</span>}
+                  <div className="constraint-item-actions">
+                    {c.kind === 'fixedLength' && <label className="constraint-value-edit">
+                      <input type="number" step={0.01} defaultValue={c.value ?? 0}
+                        onBlur={(e) => {
+                          const v = parseFloat(e.target.value);
+                          if (Number.isFinite(v) && v > 0) {
+                            try { store.getState().updateConstraint(c.id, { value: v }); } catch (error) { reportError(error); }
+                          }
+                        }} />
+                    </label>}
+                    {c.kind === 'fixedAngle' && <label className="constraint-value-edit">
+                      <input type="number" step={0.1} defaultValue={c.value != null ? c.value * 180 / Math.PI : 0}
+                        onBlur={(e) => {
+                          const v = parseFloat(e.target.value);
+                          if (Number.isFinite(v)) {
+                            try { store.getState().updateConstraint(c.id, { value: v * Math.PI / 180 }); } catch (error) { reportError(error); }
+                          }
+                        }} />
+                    </label>}
+                    <button className="danger-link" onClick={() => {
+                      try { store.getState().deleteConstraint(c.id); } catch (error) { reportError(error); }
+                    }}>Remove</button>
+                  </div>
+                </div>;
+              })}
+            </div>
+          </div>;
+        })()}
       </section>}
       {useMemo(() => {
         if (document.vertices.length === 0 && document.walls.length === 0) return null;

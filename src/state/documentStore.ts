@@ -4,6 +4,7 @@ import type {
   Background,
   Beam,
   Column,
+  Constraint,
   DesignOptionEntity,
   DesignOptionSet,
   Dimension,
@@ -38,11 +39,14 @@ import { assertLockedLayerEntitiesUnchanged } from '../domain/entityEditability'
 import { createId } from '../domain/defaults';
 import { reconcileRooms } from '../domain/rooms';
 import { deriveRectangleRoom } from '../geometry/rectangleRoom';
-import type { Vec2 } from '../geometry/vector';
+import { closestPointOnSegment, distance, type Vec2 } from '../geometry/vector';
+import { closestPointOnArc, isCurvedWall } from '../geometry/arc';
 import type { TopologyMutations } from '../editor2d/topologyEditing';
 import { splitWallAt as splitWallComputation, mergeCollinearWalls as mergeWallsComputation, moveWholeWall, moveVertex as moveVertexComputation } from '../editor2d/topologyEditing';
+import { pointAtWallOffset } from '../editor2d/wallGeometry';
 import { offsetWall as offsetWallComputation, trimWall as trimWallComputation, extendWall as extendWallComputation, filletWalls as filletWallsComputation, chamferWalls as chamferWallsComputation, linearArrayWalls as linearArrayComputation, polarArrayWalls as polarArrayComputation } from '../editor2d/draftingVerbs';
 import { validateSimpleNonzeroRing, validateSlabOpening } from '../geometry/regionGeometry';
+import { solveConstraints } from '../geometry/constraintSolver';
 
 enablePatches();
 
@@ -186,6 +190,9 @@ export interface DocumentState {
   addSnapshot: (snapshot: Snapshot) => void;
   deleteSnapshot: (id: string) => void;
   restoreSnapshot: (snapshotId: string) => void;
+  addConstraint: (constraint: Constraint) => void;
+  updateConstraint: (id: string, changes: Partial<Omit<Constraint, 'id'>>) => void;
+  deleteConstraint: (id: string) => void;
 }
 
 const MAX_HISTORY = 100;
@@ -234,6 +241,19 @@ function uniqueSitePad(document: ProjectDocument, id: string): SitePad {
   return matches[0];
 }
 
+/**
+ * Run the constraint solver after entities have been moved.
+ * Applies vertex position adjustments from the solver to the draft.
+ */
+function applyConstraintsAfterMove(draft: Draft<ProjectDocument>, movedEntityIds: ReadonlySet<string>): void {
+  if (draft.constraints.length === 0) return;
+  const mutations = solveConstraints(draft, movedEntityIds);
+  for (const update of mutations.updateVertices) {
+    const vertex = draft.vertices.find((v) => v.id === update.id);
+    if (vertex) { vertex.x = update.x; vertex.y = update.y; }
+  }
+}
+
 export function applyTopologyMutations(draft: Draft<ProjectDocument>, mutations: TopologyMutations): void {
   // Remove old entities
   if (mutations.removeWallIds.length > 0) {
@@ -268,6 +288,62 @@ export function applyTopologyMutations(draft: Draft<ProjectDocument>, mutations:
   // Clean orphaned vertices (vertices no longer referenced by any wall)
   const usedVertices = new Set(draft.walls.flatMap((w) => [w.startVertexId, w.endVertexId]));
   draft.vertices = draft.vertices.filter((v) => usedVertices.has(v.id));
+
+  // === Update dimension associations after topology changes ===
+
+  // Build lookup maps from the updated document state
+  const verticesById = new Map(draft.vertices.map((v) => [v.id, v]));
+  const wallsById = new Map(draft.walls.map((w) => [w.id, w]));
+
+  // Remap 1→1 wall ID replacements (curved wall move, etc.)
+  if (mutations.removeWallIds.length === 1 && mutations.addWalls.length === 1) {
+    const oldId = mutations.removeWallIds[0];
+    const newId = mutations.addWalls[0].id;
+    for (const dim of draft.dimensions) {
+      if (dim.refStartKind === 'wall' && dim.refStartId === oldId) dim.refStartId = newId;
+      if (dim.refEndKind === 'wall' && dim.refEndId === oldId) dim.refEndId = newId;
+    }
+  }
+
+  // Update vertex-referencing dimension endpoints to follow moved vertices
+  for (const dim of draft.dimensions) {
+    if (dim.refStartKind === 'vertex' && dim.refStartId) {
+      const v = verticesById.get(dim.refStartId);
+      if (v) { dim.start.x = v.x; dim.start.y = v.y; }
+    }
+    if (dim.refEndKind === 'vertex' && dim.refEndId) {
+      const v = verticesById.get(dim.refEndId);
+      if (v) { dim.end.x = v.x; dim.end.y = v.y; }
+    }
+  }
+
+  // Recompute wall-referencing dimension endpoints from current wall geometry
+  for (const dim of draft.dimensions) {
+    if (dim.refStartKind === 'wall' && dim.refStartId && dim.refStartParam !== null) {
+      const wall = wallsById.get(dim.refStartId);
+      if (wall) {
+        const s = verticesById.get(wall.startVertexId);
+        const e = verticesById.get(wall.endVertexId);
+        if (s && e) {
+          const wallLength = distance(s, e);
+          const pos = pointAtWallOffset(s, e, dim.refStartParam * wallLength, wall);
+          dim.start.x = pos.x; dim.start.y = pos.y;
+        }
+      }
+    }
+    if (dim.refEndKind === 'wall' && dim.refEndId && dim.refEndParam !== null) {
+      const wall = wallsById.get(dim.refEndId);
+      if (wall) {
+        const s = verticesById.get(wall.startVertexId);
+        const e = verticesById.get(wall.endVertexId);
+        if (s && e) {
+          const wallLength = distance(s, e);
+          const pos = pointAtWallOffset(s, e, dim.refEndParam * wallLength, wall);
+          dim.end.x = pos.x; dim.end.y = pos.y;
+        }
+      }
+    }
+  }
 }
 
 function assertRectangleRoomCapacity(document: ProjectDocument): void {
@@ -374,7 +450,64 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       const mutations = splitWallComputation(current.document, wallId, point);
       current.execute('Split wall', (draft) => {
         applyTopologyMutations(draft, mutations);
+
+        // Remap dimensions referencing the old wall to the appropriate new segment
+        const oldWall = current.document.walls.find((w) => w.id === wallId);
+        const oldStart = oldWall ? current.document.vertices.find((v) => v.id === oldWall.startVertexId) : undefined;
+        const oldEnd = oldWall ? current.document.vertices.find((v) => v.id === oldWall.endVertexId) : undefined;
+        const newWall1 = mutations.addWalls[0];
+        const newWall2 = mutations.addWalls[1];
+        if (oldWall && oldStart && oldEnd && newWall1 && newWall2) {
+          // Compute the normalized split parameter along the original wall
+          let splitT: number;
+          if (isCurvedWall(oldWall)) {
+            const closest = closestPointOnArc(point, oldWall.curve, oldStart, oldEnd);
+            splitT = closest.t;
+          } else {
+            const proj = closestPointOnSegment(point, oldStart, oldEnd);
+            splitT = proj.t;
+          }
+
+          for (const dim of draft.dimensions) {
+            // Remap start reference
+            if (dim.refStartKind === 'wall' && dim.refStartId === wallId) {
+              if (dim.refStartParam !== null) {
+                if (dim.refStartParam <= splitT) {
+                  dim.refStartId = newWall1.id;
+                  dim.refStartParam = splitT > 0 ? dim.refStartParam / splitT : 0;
+                } else {
+                  dim.refStartId = newWall2.id;
+                  dim.refStartParam = (1 - splitT) > 0 ? (dim.refStartParam - splitT) / (1 - splitT) : 0;
+                }
+              } else {
+                // No param — default to first segment
+                dim.refStartId = newWall1.id;
+              }
+            }
+            // Remap end reference
+            if (dim.refEndKind === 'wall' && dim.refEndId === wallId) {
+              if (dim.refEndParam !== null) {
+                if (dim.refEndParam <= splitT) {
+                  dim.refEndId = newWall1.id;
+                  dim.refEndParam = splitT > 0 ? dim.refEndParam / splitT : 0;
+                } else {
+                  dim.refEndId = newWall2.id;
+                  dim.refEndParam = (1 - splitT) > 0 ? (dim.refEndParam - splitT) / (1 - splitT) : 0;
+                }
+              } else {
+                dim.refEndId = newWall1.id;
+              }
+            }
+          }
+        }
+
         draft.rooms = reconcileRooms(draft.rooms, draft);
+
+        // Run constraint solver for the newly created vertex
+        if (mutations.addVertices.length > 0) {
+          const affected = new Set<string>(mutations.addVertices.map((v) => v.id));
+          applyConstraintsAfterMove(draft, affected);
+        }
       });
     },
     mergeWalls: (wallId1, wallId2) => {
@@ -398,7 +531,12 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       const layer = current.document.layers.find((entry) => entry.id === wall.layerId);
       if (layer?.locked) throw new Error('Unlock the layer before editing its entities.');
       const mutations = moveWholeWall(current.document, wallId, delta);
-      current.execute('Move wall', (draft) => { applyTopologyMutations(draft, mutations); });
+      current.execute('Move wall', (draft) => {
+        applyTopologyMutations(draft, mutations);
+        // Include wall and its vertex IDs for constraint solver
+        const affected = new Set<string>([wallId, wall.startVertexId, wall.endVertexId]);
+        applyConstraintsAfterMove(draft, affected);
+      });
     },
     moveVertex: (vertexId, newPosition) => {
       const current = get();
@@ -407,7 +545,14 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       const layer = current.document.layers.find((entry) => entry.id === vertex.layerId);
       if (layer?.locked) throw new Error('Unlock the layer before editing its entities.');
       const mutations = moveVertexComputation(current.document, vertexId, newPosition);
-      current.execute('Move vertex', (draft) => { applyTopologyMutations(draft, mutations); });
+      current.execute('Move vertex', (draft) => {
+        applyTopologyMutations(draft, mutations);
+        // Include walls attached to this vertex so constraints on those walls are triggered
+        const affectedWalls = draft.walls
+          .filter((w) => w.startVertexId === vertexId || w.endVertexId === vertexId)
+          .map((w) => w.id);
+        applyConstraintsAfterMove(draft, new Set([vertexId, ...affectedWalls]));
+      });
     },
     updateWall: (id, changes) => get().execute('Update wall', (draft) => {
       const wall = draft.walls.find((entry) => entry.id === id);
@@ -995,6 +1140,30 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
         draft.metadata = before.metadata;
       });
     },
+    addConstraint: (constraint) => get().execute('Add constraint', (draft) => {
+      // Validate that referenced entities exist
+      const entityExists = (id: string): boolean =>
+        draft.vertices.some((v) => v.id === id) || draft.walls.some((w) => w.id === id);
+      if (!entityExists(constraint.entityIdA)) {
+        throw new Error(`Constraint references nonexistent entity: ${constraint.entityIdA}`);
+      }
+      if (constraint.entityIdB !== null && !entityExists(constraint.entityIdB)) {
+        throw new Error(`Constraint references nonexistent entity: ${constraint.entityIdB}`);
+      }
+      if (constraint.entityIdC !== null && !entityExists(constraint.entityIdC)) {
+        throw new Error(`Constraint references nonexistent entity: ${constraint.entityIdC}`);
+      }
+      draft.constraints.push(constraint);
+    }),
+    updateConstraint: (id, changes) => get().execute('Update constraint', (draft) => {
+      const entry = draft.constraints.find((c) => c.id === id);
+      if (!entry) throw new Error(`Constraint not found: ${id}`);
+      Object.assign(entry, changes);
+    }),
+    deleteConstraint: (id) => get().execute('Delete constraint', (draft) => {
+      if (!draft.constraints.some((c) => c.id === id)) throw new Error(`Constraint not found: ${id}`);
+      draft.constraints = draft.constraints.filter((c) => c.id !== id);
+    }),
     });
   });
 }

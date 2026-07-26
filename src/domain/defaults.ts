@@ -81,5 +81,6 @@ export function createDefaultProject(name = 'Untitled plan', displayUnit: Displa
     designOptionSets: [],
     designOptionEntities: [],
     snapshots: [],
+    constraints: [],
   };
 }
