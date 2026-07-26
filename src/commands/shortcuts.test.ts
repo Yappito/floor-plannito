@@ -22,7 +22,7 @@ describe('command definitions', () => {
     const revisionCloud = COMMANDS.find((command) => command.id === 'tool.revisionCloud');
     expect(revisionCloud?.visibility).toEqual({ palette: true, menu: true });
     expect(revisionCloud?.defaultShortcuts).toEqual([]);
-    for (const id of ['tool.column', 'tool.beam', 'tool.railing', 'tool.stair', 'tool.slab', 'tool.slabOpening', 'tool.zone', 'tool.roof', 'tool.sitePad']) {
+    for (const id of ['tool.column', 'tool.beam', 'tool.railing', 'tool.stair', 'tool.wiring', 'tool.slab', 'tool.slabOpening', 'tool.zone', 'tool.roof', 'tool.sitePad']) {
       const structuralTool = COMMANDS.find((command) => command.id === id);
       expect(structuralTool?.visibility).toEqual({ palette: true, menu: true });
       expect(structuralTool?.defaultShortcuts).toEqual([]);
@@ -91,6 +91,7 @@ describe('command definitions', () => {
       'tool.zone': [],
       'tool.roof': [],
       'tool.sitePad': [],
+      'tool.wiring': [],
       'tool.revisionCloud': [],
       'tool.dimension': [],
       'tool.label': [],

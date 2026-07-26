@@ -151,6 +151,7 @@ const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
   { tool: 'roof', icon: '⌂', commandId: 'tool.roof' },
   { tool: 'site-pad', icon: '⬡', commandId: 'tool.sitePad' },
   { tool: 'revision-cloud', icon: '☁', commandId: 'tool.revisionCloud' },
+  { tool: 'wiring', icon: '⚡', commandId: 'tool.wiring' },
   { tool: 'dimension', icon: '↔', commandId: 'tool.dimension' },
   { tool: 'label', icon: 'T', commandId: 'tool.label' },
   { tool: 'split', icon: '✂', commandId: 'tool.split' },
@@ -166,7 +167,7 @@ const TOOL_BUTTONS: { tool: Tool; icon: string; commandId: CommandId }[] = [
 ];
 const STRUCTURAL_TOOLS = new Set<Tool>(['column', 'beam', 'railing', 'stair']);
 const REGION_TOOLS = new Set<Tool>(['slab', 'slab-opening', 'zone', 'roof', 'site-pad']);
-const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'column', 'beam', 'railing', 'stair', 'slab', 'slab-opening', 'zone', 'roof', 'site-pad', 'revision-cloud', 'dimension', 'label', 'calibrate', 'split', 'guide-line', 'guide-point', 'offset', 'trim', 'extend', 'fillet', 'chamfer', 'array']);
+const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'column', 'beam', 'railing', 'stair', 'slab', 'slab-opening', 'zone', 'roof', 'site-pad', 'wiring', 'revision-cloud', 'dimension', 'label', 'calibrate', 'split', 'guide-line', 'guide-point', 'offset', 'trim', 'extend', 'fillet', 'chamfer', 'array']);
 const MAX_TYPED_RECTANGLE_DIAGONAL_METRES = Math.SQRT2 * MAX_RECTANGLE_ROOM_SIDE_METRES;
 /**
  * Evidence-based threshold (P0.5) above which the interactive viewport switches
@@ -465,6 +466,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const [stairParameters, setStairParameters] = useState<StairPlacementParameters | null>(null);
   const [revisionCloudPlacement, setRevisionCloudPlacement] = useState<PlacementSession | null>(null);
   const revisionCloudPlacementRef = useRef<PlacementSession | null>(null);
+  const [wiringPlacement, setWiringPlacement] = useState<PlacementSession | null>(null);
+  const wiringPlacementRef = useRef<PlacementSession | null>(null);
   const [regionPlacement, setRegionPlacement] = useState<RegionPlacementState | null>(null);
   const regionPlacementRef = useRef<RegionPlacementState | null>(null);
   const [labelPoint, setLabelPoint] = useState<Vec2 | null>(null);
@@ -590,6 +593,19 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     regionPlacementRef.current = null;
     setRegionPlacement(null);
   }, []);
+  const updateWiringPlacement = useCallback((event: PlacementEvent): PlacementSession | null => {
+    const current = wiringPlacementRef.current;
+    if (!current || current.stage !== 'placement') return null;
+    const next = transitionPlacement(current, event);
+    if (next === current) return current;
+    wiringPlacementRef.current = next;
+    setWiringPlacement(next);
+    return next;
+  }, []);
+  const clearWiringPlacement = useCallback(() => {
+    wiringPlacementRef.current = null;
+    setWiringPlacement(null);
+  }, []);
   const rectangleRoomDraftRef = useRef(rectangleRoomDraft);
   useEffect(() => { rectangleRoomDraftRef.current = rectangleRoomDraft; }, [rectangleRoomDraft]);
   useEffect(() => () => {
@@ -607,6 +623,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     setWallDrag(null);
     if (furniturePlacementRef.current) updateFurniturePlacement({ type: 'cancel' });
     if (revisionCloudPlacementRef.current) updateRevisionCloudPlacement({ type: 'cancel' });
+    clearWiringPlacement();
     if (structuralPlacementRef.current) updateStructuralPlacement({ type: 'cancel' });
     clearRegionPlacement();
     furniturePlacementRef.current = null;
@@ -625,7 +642,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       setTool('select');
       setMessage('Structural placement was canceled because the active layer changed.');
     }
-  }, [activeLayerId, clearRectangleRoomDraft, clearRegionPlacement, resetDrawingInput, setTool, updateFurniturePlacement, updateRevisionCloudPlacement, updateStructuralPlacement]);
+  }, [activeLayerId, clearRectangleRoomDraft, clearRegionPlacement, clearWiringPlacement, resetDrawingInput, setTool, updateFurniturePlacement, updateRevisionCloudPlacement, updateStructuralPlacement]);
 
   const previousTool = useRef(tool);
   useEffect(() => {
@@ -646,6 +663,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       revisionCloudPlacementRef.current = null;
       setRevisionCloudPlacement(null);
     }
+    if (tool !== 'wiring' && wiringPlacementRef.current) {
+      clearWiringPlacement();
+    }
     if (!STRUCTURAL_TOOLS.has(tool) && structuralPlacementRef.current) {
       updateStructuralPlacement({ type: 'cancel' });
       structuralPlacementRef.current = null;
@@ -656,11 +676,12 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     }
     if (!REGION_TOOLS.has(tool) && regionPlacementRef.current) clearRegionPlacement();
     resetDrawingInput();
-  }, [clearRectangleRoomDraft, clearRegionPlacement, resetDrawingInput, tool, updateFurniturePlacement, updateRevisionCloudPlacement, updateStructuralPlacement]);
+  }, [clearRectangleRoomDraft, clearRegionPlacement, clearWiringPlacement, resetDrawingInput, tool, updateFurniturePlacement, updateRevisionCloudPlacement, updateStructuralPlacement]);
 
   useEffect(() => {
-    if (effectiveProMode || (tool !== 'revision-cloud' && !STRUCTURAL_TOOLS.has(tool) && !REGION_TOOLS.has(tool))) return;
+    if (effectiveProMode || (tool !== 'revision-cloud' && tool !== 'wiring' && !STRUCTURAL_TOOLS.has(tool) && !REGION_TOOLS.has(tool))) return;
     if (revisionCloudPlacementRef.current) updateRevisionCloudPlacement({ type: 'cancel' });
+    clearWiringPlacement();
     if (structuralPlacementRef.current) updateStructuralPlacement({ type: 'cancel' });
     revisionCloudPlacementRef.current = null;
     structuralPlacementRef.current = null;
@@ -673,12 +694,12 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     resetDrawingInput();
     setTool('select');
     setMessage('Placement was canceled because Pro mode was disabled.');
-  }, [clearRegionPlacement, effectiveProMode, resetDrawingInput, setTool, tool, updateRevisionCloudPlacement, updateStructuralPlacement]);
+  }, [clearRegionPlacement, clearWiringPlacement, effectiveProMode, resetDrawingInput, setTool, tool, updateRevisionCloudPlacement, updateStructuralPlacement]);
 
   useEffect(() => {
-    if (drawingText === null || !((tool === 'wall' && draft) || (tool === 'rectangle-room' && rectangleRoomDraft) || (tool === 'item' && furniturePlacement) || (tool === 'column' && structuralPlacement) || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && structuralPlacement) || (tool === 'revision-cloud' && revisionCloudPlacement) || (REGION_TOOLS.has(tool) && regionPlacement?.session))) return;
+    if (drawingText === null || !((tool === 'wall' && draft) || (tool === 'rectangle-room' && rectangleRoomDraft) || (tool === 'item' && furniturePlacement) || (tool === 'column' && structuralPlacement) || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && structuralPlacement) || (tool === 'revision-cloud' && revisionCloudPlacement) || (tool === 'wiring' && wiringPlacement) || (REGION_TOOLS.has(tool) && regionPlacement?.session))) return;
     drawingInputRef.current?.focus();
-  }, [draft, drawingText, furniturePlacement, rectangleRoomDraft, regionPlacement, revisionCloudPlacement, structuralPlacement, tool]);
+  }, [draft, drawingText, furniturePlacement, rectangleRoomDraft, regionPlacement, revisionCloudPlacement, wiringPlacement, structuralPlacement, tool]);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -747,10 +768,10 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const structuralAngleStatus = useMemo(() => parseDrawingAngle(drawingText ?? ''), [drawingText]);
   const cadInputResult = useMemo(() => {
     if (!effectiveProMode || !cadText.trim()) return { kind: 'empty' as const };
-    const anchor = draft?.start ?? rectangleRoomDraft?.first ?? structuralPlacement?.accepted.at(-1)?.point ?? revisionCloudPlacement?.accepted.at(-1)?.point ?? regionPlacement?.session?.accepted.at(-1)?.point;
+    const anchor = draft?.start ?? rectangleRoomDraft?.first ?? structuralPlacement?.accepted.at(-1)?.point ?? revisionCloudPlacement?.accepted.at(-1)?.point ?? wiringPlacement?.accepted.at(-1)?.point ?? regionPlacement?.session?.accepted.at(-1)?.point;
     if (!anchor) return { kind: 'empty' as const };
     return parseCadInput(cadText, anchor, document.settings.displayUnit, drawingMaxMetres);
-  }, [cadText, document.settings.displayUnit, drawingMaxMetres, draft?.start, rectangleRoomDraft?.first, regionPlacement?.session?.accepted, revisionCloudPlacement?.accepted, structuralPlacement?.accepted, effectiveProMode]);
+  }, [cadText, document.settings.displayUnit, drawingMaxMetres, draft?.start, rectangleRoomDraft?.first, regionPlacement?.session?.accepted, revisionCloudPlacement?.accepted, wiringPlacement?.accepted, structuralPlacement?.accepted, effectiveProMode]);
   const wallResolution = useMemo(() => draft
     ? resolveDrawingEndpoint(draft.start, draft.snap, drawingLengthStatus, lockedAngle, MAX_TYPED_WALL_LENGTH_METRES, cadInputResult)
     : null, [draft, drawingLengthStatus, lockedAngle, cadInputResult]);
@@ -767,6 +788,10 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const revisionCloudResolution = useMemo(() => revisionCloudAnchor && revisionCloudPlacement?.preview
     ? resolveDrawingEndpoint(revisionCloudAnchor.point, revisionCloudPlacement.preview.snap, drawingLengthStatus, null, MAX_TYPED_WALL_LENGTH_METRES, cadInputResult)
     : null, [cadInputResult, drawingLengthStatus, revisionCloudAnchor, revisionCloudPlacement?.preview]);
+  const wiringAnchor = wiringPlacement?.accepted.at(-1) ?? null;
+  const wiringResolution = useMemo(() => wiringAnchor && wiringPlacement?.preview
+    ? resolveDrawingEndpoint(wiringAnchor.point, wiringPlacement.preview.snap, drawingLengthStatus, null, MAX_TYPED_WALL_LENGTH_METRES, cadInputResult)
+    : null, [cadInputResult, drawingLengthStatus, wiringAnchor, wiringPlacement?.preview]);
   const regionAnchor = regionPlacement?.session?.accepted.at(-1) ?? null;
   const regionResolution = useMemo(() => regionAnchor && regionPlacement?.session?.preview
     ? resolveDrawingEndpoint(regionAnchor.point, regionPlacement.session.preview.snap, drawingLengthStatus, null, MAX_TYPED_WALL_LENGTH_METRES, cadInputResult)
@@ -783,7 +808,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     return wallSnap ? { point: wallSnap.point, rotation: wallSnap.rotation } : { point: furniturePlacementCandidate.point, rotation: 0 };
   }, [activeFurnitureWallSegments, document.settings.snap.tolerance, furnitureChoice, furniturePlacement?.rotation, furniturePlacement?.rotationExplicit, furniturePlacementCandidate]);
   const structuralColumnCandidate = tool === 'column' ? structuralPlacement?.accepted[0] ?? structuralPlacement?.preview ?? null : null;
-  const drawingResolution = tool === 'rectangle-room' ? rectangleRoomResolution : tool === 'wall' ? wallResolution : tool === 'revision-cloud' ? revisionCloudResolution : REGION_TOOLS.has(tool) ? regionResolution : (tool === 'beam' || tool === 'railing' || tool === 'stair') ? structuralLineResolution : null;
+  const drawingResolution = tool === 'rectangle-room' ? rectangleRoomResolution : tool === 'wall' ? wallResolution : tool === 'revision-cloud' ? revisionCloudResolution : tool === 'wiring' ? wiringResolution : REGION_TOOLS.has(tool) ? regionResolution : (tool === 'beam' || tool === 'railing' || tool === 'stair') ? structuralLineResolution : null;
   const drawingInputError = drawingText !== null
     ? tool === 'item'
       ? furnitureAngleStatus.status === 'invalid' ? furnitureAngleStatus.message : drawingGestureError
@@ -1111,6 +1136,35 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       resetDrawingInput();
       setTool('select');
       setMessage('Revision cloud added.');
+      return true;
+    } catch (error) { reportError(error); return false; }
+  };
+
+  const finishWiringPolyline = (): boolean => {
+    const current = wiringPlacementRef.current;
+    if (!current || current.stage !== 'placement') return false;
+    const completed = transitionPlacement(current, { type: 'finish' });
+    if (completed?.completion?.mode !== 'polygon' || completed.completion.points.length < 2) return false;
+    const workspace = useWorkspaceStore.getState();
+    if (workspace.tool !== 'wiring' || workspace.activeLayerId !== completed.owner.layerId) return false;
+    if (!effectiveProMode) { setMessage('Wiring placement requires Pro mode.'); return false; }
+    const layer = store.getState().document.layers.find((entry) => entry.id === completed.owner.layerId);
+    if (!layer || layer.locked) { reportLockedLayer(); return false; }
+    try {
+      const id = createId();
+      store.getState().addWiringPolyline({
+        id,
+        layerId: completed.owner.layerId,
+        points: completed.completion.points.map((candidate) => candidate.point),
+        routed: true,
+        counts: 1,
+      });
+      wiringPlacementRef.current = null;
+      setWiringPlacement(null);
+      select([id]);
+      resetDrawingInput();
+      setTool('select');
+      setMessage('Wiring polyline added.');
       return true;
     } catch (error) { reportError(error); return false; }
   };
@@ -1516,6 +1570,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         || (tool === 'column' && structuralParameters?.kind === 'column' && structuralParameters.shape === 'rectangular' && structuralPlacement?.stage === 'placement' && structuralPlacement.preview !== null)
         || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && structuralPlacement?.stage === 'placement' && structuralPlacement.accepted.length === 1 && structuralPlacement.preview !== null)
         || (tool === 'revision-cloud' && revisionCloudPlacement?.stage === 'placement' && revisionCloudPlacement.accepted.length > 0 && revisionCloudPlacement.preview !== null)
+        || (tool === 'wiring' && wiringPlacement?.stage === 'placement' && wiringPlacement.accepted.length > 0 && wiringPlacement.preview !== null)
         || (REGION_TOOLS.has(tool) && regionPlacement?.session?.stage === 'placement' && regionPlacement.session.accepted.length > 0 && regionPlacement.session.preview !== null);
       if (!ownsDraft || event.target === drawingInputRef.current) return;
       const target = event.target as HTMLElement | null;
@@ -1542,7 +1597,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     };
     window.addEventListener('keydown', keydown, true);
     return () => window.removeEventListener('keydown', keydown, true);
-  }, [draft, drawingText, furniturePlacement, rectangleRoomDraft, regionPlacement, revisionCloudPlacement, structuralParameters, structuralPlacement, toggleDrawingAngle, tool, updateFurniturePlacement, updateStructuralPlacement]);
+  }, [draft, drawingText, furniturePlacement, rectangleRoomDraft, regionPlacement, revisionCloudPlacement, wiringPlacement, structuralParameters, structuralPlacement, toggleDrawingAngle, tool, updateFurniturePlacement, updateStructuralPlacement]);
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -1673,8 +1728,9 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         : tool === 'item' ? furniturePlacement?.accepted[0]?.point
           : STRUCTURAL_TOOLS.has(tool) ? structuralPlacement?.accepted.at(-1)?.point
             : tool === 'revision-cloud' ? revisionCloudPlacement?.accepted.at(-1)?.point
-              : REGION_TOOLS.has(tool) ? regionPlacement?.session?.accepted.at(-1)?.point
-                : undefined;
+              : tool === 'wiring' ? wiringPlacement?.accepted.at(-1)?.point
+                : REGION_TOOLS.has(tool) ? regionPlacement?.session?.accepted.at(-1)?.point
+                  : undefined;
     const result = snapped(point, placementAnchor);
     if (tool === 'item') {
       if (!furnitureChoice || !furniturePlacementRef.current) { setFurnitureOpen(true); return; }
@@ -1739,6 +1795,27 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       } else {
         resetDrawingInput();
         setMessage(accepted && accepted.accepted.length >= accepted.maxPoints ? 'Maximum 200 points reached. Press Enter to finish.' : 'Click the next point, click the first point to close, or press Enter to finish.');
+      }
+      return;
+    }
+    if (tool === 'wiring') {
+      const current = wiringPlacementRef.current;
+      if (!current || current.stage !== 'placement') return;
+      const numericInputActive = drawingText !== null || Boolean(cadText.trim());
+      if (numericInputActive && (!wiringResolution || wiringResolution.error)) {
+        const error = wiringResolution?.error ?? 'Move the pointer to set the wiring edge direction.';
+        setDrawingGestureError(error);
+        setMessage(error);
+        return;
+      }
+      const acceptedSnap = numericInputActive ? wiringResolution!.snap : result;
+      const source: PlacementCandidate['source'] = numericInputActive ? 'numeric' : 'pointer';
+      const accepted = updateWiringPlacement({ type: 'accept', candidate: placementCandidate(acceptedSnap, source) });
+      if (accepted === current) {
+        setMessage(current.accepted.length >= current.maxPoints ? `Wiring polylines may have at most ${current.maxPoints} points. Press Enter to finish.` : 'Choose a different point; wiring edges must have nonzero length.');
+      } else {
+        resetDrawingInput();
+        setMessage(accepted && accepted.accepted.length >= accepted.maxPoints ? 'Maximum 200 points reached. Press Enter to finish.' : 'Click the next point, or press Enter to finish.');
       }
       return;
     }
@@ -1819,6 +1896,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       ?? (tool === 'item' ? furniturePlacement?.accepted[0]?.point : undefined)
       ?? (STRUCTURAL_TOOLS.has(tool) ? structuralPlacement?.accepted.at(-1)?.point : undefined)
       ?? (tool === 'revision-cloud' ? revisionCloudPlacement?.accepted.at(-1)?.point : undefined)
+      ?? (tool === 'wiring' ? wiringPlacement?.accepted.at(-1)?.point : undefined)
       ?? (REGION_TOOLS.has(tool) ? regionPlacement?.session?.accepted.at(-1)?.point : undefined);
     const result = snapped(point, snapAnchor);
     if (tool === 'item' && furnitureChoice && furniturePlacement?.stage === 'placement') {
@@ -1837,6 +1915,10 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     }
     if (tool === 'revision-cloud' && revisionCloudPlacement?.stage === 'placement') {
       updateRevisionCloudPlacement({ type: 'move', candidate: placementCandidate(result) });
+      return;
+    }
+    if (tool === 'wiring' && wiringPlacement?.stage === 'placement') {
+      updateWiringPlacement({ type: 'move', candidate: placementCandidate(result) });
       return;
     }
     if (REGION_TOOLS.has(tool) && regionPlacement?.session?.stage === 'placement') {
@@ -2067,6 +2149,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     if (structuralDrag && svgRef.current?.hasPointerCapture(structuralDrag.pointerId)) svgRef.current.releasePointerCapture(structuralDrag.pointerId);
     if (furniturePlacementRef.current) updateFurniturePlacement({ type: 'cancel' });
     if (revisionCloudPlacementRef.current) updateRevisionCloudPlacement({ type: 'cancel' });
+    clearWiringPlacement();
     if (structuralPlacementRef.current) updateStructuralPlacement({ type: 'cancel' });
     clearRegionPlacement();
     furniturePlacementRef.current = null;
@@ -2153,6 +2236,19 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       }
       return true;
     }
+    if (tool === 'wiring' && wiringResolution) {
+      if (wiringResolution.error) { setMessage(wiringResolution.error); return true; }
+      const current = wiringPlacementRef.current;
+      if (!current) return false;
+      const accepted = updateWiringPlacement({ type: 'accept', candidate: placementCandidate(wiringResolution.snap, 'numeric') });
+      if (accepted === current) {
+        setMessage(current.accepted.length >= current.maxPoints ? `Wiring polylines may have at most ${current.maxPoints} points. Press Enter to finish.` : 'Choose a different edge length; wiring edges must have nonzero length.');
+      } else {
+        resetDrawingInput();
+        setMessage('Numeric wiring edge accepted. Click the next point or press Enter to finish.');
+      }
+      return true;
+    }
     if (REGION_TOOLS.has(tool) && regionResolution) {
       if (regionResolution.error) { setMessage(regionResolution.error); return true; }
       acceptRegionPoint(regionResolution.snap, 'numeric');
@@ -2168,6 +2264,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const finishDrawing = () => {
     if (acceptDrawingInput()) return;
     if (tool === 'revision-cloud') { finishRevisionCloud(); return; }
+    if (tool === 'wiring') { finishWiringPolyline(); return; }
     if (REGION_TOOLS.has(tool)) { finishRegionPlacement(); return; }
     if (tool === 'item') { commitFurniturePlacement(); return; }
     if (tool === 'column') { commitStructuralColumn(); return; }
@@ -2541,6 +2638,11 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       revisionCloudPlacementRef.current = placement;
       setRevisionCloudPlacement(placement);
     }
+    if (nextTool === 'wiring') {
+      const placement = createPlacementSession({ mode: 'polygon', owner: { tool: 'wiring', layerId: activeLayerId }, minPoints: 2, maxPoints: 200 });
+      wiringPlacementRef.current = placement;
+      setWiringPlacement(placement);
+    }
     if (STRUCTURAL_TOOLS.has(nextTool)) setStructuralDialog(nextTool as StructuralTool);
     setDraft(null); setWallDrag(null); setMeasure(null); setMeasureFixed(false); setCalibrationPoints([]);
     setGuideDraft(null);
@@ -2558,6 +2660,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     else if (nextTool === 'beam') setMessage('Choose beam dimensions before drawing it.');
     else if (nextTool === 'railing') setMessage('Choose railing properties before drawing it.');
     else if (nextTool === 'revision-cloud') setMessage('Click snapped points to draw a revision cloud. Enter or click the first point closes it after three points.');
+    else if (nextTool === 'wiring') setMessage('Click snapped points to draw a wiring polyline. Press Enter to finish after at least two points.');
   };
   const activateRegionTool = (nextTool: RegionTool, targetSlabId: string | null = null) => {
     activateTool(nextTool);
@@ -2597,8 +2700,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     ['selection.nudgeLarge.up', { handler: () => nudgeSelection({ x: 0, y: -.1 }), disabledReason: selectionDisabledReason }],
     ['selection.nudgeLarge.down', { handler: () => nudgeSelection({ x: 0, y: .1 }), disabledReason: selectionDisabledReason }],
     ['drawing.cancel', { handler: cancelDrawing }],
-    ['drawing.finish', { handler: finishDrawing, disabledReason: tool === 'wall' || tool === 'item' || tool === 'column' || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && (structuralPlacement?.accepted.length ?? 0) > 0) || (tool === 'revision-cloud' && (revisionCloudPlacement?.accepted.length ?? 0) >= 3) || (REGION_TOOLS.has(tool) && (regionPlacement?.session?.accepted.length ?? 0) >= 3) || (tool === 'rectangle-room' && rectangleRoomDraft !== null && (drawingText !== null || cadInputResult.kind !== 'empty')) ? null : 'There is no active placement or numeric drawing input to finish.' }],
-    ...TOOL_BUTTONS.filter((entry) => !['tool.revisionCloud', 'tool.column', 'tool.beam', 'tool.railing', 'tool.stair', 'tool.slab', 'tool.slabOpening', 'tool.zone', 'tool.roof', 'tool.sitePad'].includes(entry.commandId)).map((entry) => [entry.commandId, { handler: () => activateTool(entry.tool), active: tool === entry.tool, disabledReason: activeLayer.locked && LAYER_EDITING_TOOLS.has(entry.tool) ? lockedLayerReason : null }] as const),
+    ['drawing.finish', { handler: finishDrawing, disabledReason: tool === 'wall' || tool === 'item' || tool === 'column' || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && (structuralPlacement?.accepted.length ?? 0) > 0) || (tool === 'revision-cloud' && (revisionCloudPlacement?.accepted.length ?? 0) >= 3) || (tool === 'wiring' && (wiringPlacement?.accepted.length ?? 0) >= 2) || (REGION_TOOLS.has(tool) && (regionPlacement?.session?.accepted.length ?? 0) >= 3) || (tool === 'rectangle-room' && rectangleRoomDraft !== null && (drawingText !== null || cadInputResult.kind !== 'empty')) ? null : 'There is no active placement or numeric drawing input to finish.' }],
+    ...TOOL_BUTTONS.filter((entry) => !['tool.revisionCloud', 'tool.wiring', 'tool.column', 'tool.beam', 'tool.railing', 'tool.stair', 'tool.slab', 'tool.slabOpening', 'tool.zone', 'tool.roof', 'tool.sitePad'].includes(entry.commandId)).map((entry) => [entry.commandId, { handler: () => activateTool(entry.tool), active: tool === entry.tool, disabledReason: activeLayer.locked && LAYER_EDITING_TOOLS.has(entry.tool) ? lockedLayerReason : null }] as const),
 
     ['tool.stair', { handler: () => activateTool('stair'), active: tool === 'stair', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['project.importReference', { handler: () => setImportOpen(true), disabledReason: lockedLayerReason }],
@@ -2624,6 +2727,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     ['tool.guideLine', { handler: () => activateTool('guide-line'), active: tool === 'guide-line', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['tool.guidePoint', { handler: () => activateTool('guide-point'), active: tool === 'guide-point', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['tool.revisionCloud', { handler: () => activateTool('revision-cloud'), active: tool === 'revision-cloud', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
+    ['tool.wiring', { handler: () => activateTool('wiring'), active: tool === 'wiring', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['tool.column', { handler: () => activateTool('column'), active: tool === 'column', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['tool.beam', { handler: () => activateTool('beam'), active: tool === 'beam', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
     ['tool.railing', { handler: () => activateTool('railing'), active: tool === 'railing', disabledReason: !effectiveProMode ? 'Pro mode only' : (activeLayer.locked ? lockedLayerReason : null) }],
@@ -2670,7 +2774,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         <CommandButton commandId="project.save" />
       </div>
       {drawingText !== null && (drawingResolution || tool === 'item' || tool === 'column') && <div className="drawing-input" data-tool={tool}>
-        <label htmlFor="drawing-length-input">{tool === 'rectangle-room' ? 'Rectangle diagonal' : tool === 'item' ? 'Furniture angle' : tool === 'column' ? 'Column angle' : tool === 'revision-cloud' || REGION_TOOLS.has(tool) ? 'Edge length' : tool === 'beam' ? 'Beam length' : tool === 'railing' ? 'Railing length' : tool === 'stair' ? 'Stair length' : 'Wall length'}</label>
+        <label htmlFor="drawing-length-input">{tool === 'rectangle-room' ? 'Rectangle diagonal' : tool === 'item' ? 'Furniture angle' : tool === 'column' ? 'Column angle' : tool === 'revision-cloud' || tool === 'wiring' || REGION_TOOLS.has(tool) ? 'Edge length' : tool === 'beam' ? 'Beam length' : tool === 'railing' ? 'Railing length' : tool === 'stair' ? 'Stair length' : 'Wall length'}</label>
         <input
           ref={drawingInputRef}
           id="drawing-length-input"
@@ -2702,7 +2806,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
             ? structuralAngleStatus.status === 'valid' ? `Parsed angle ${structuralAngleStatus.degrees}°.` : structuralAngleStatus.status === 'empty' ? 'Enter an angle.' : 'Angle is invalid.'
           : <>{drawingLengthStatus.status === 'valid' ? `Parsed length ${formatLength(drawingLengthStatus.metres, document.settings.displayUnit)}.` : drawingLengthStatus.status === 'empty' ? 'Enter a positive length.' : 'Length is invalid.'} {lockedAngle === null ? 'Angle unlocked.' : `Angle locked at ${formatAngle(lockedAngle)}.`}</>}</span>
       </div>}
-      {effectiveProMode && (draft || rectangleRoomDraft || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && (structuralPlacement?.accepted.length ?? 0) > 0) || (revisionCloudPlacement?.accepted.length ?? 0) > 0 || (regionPlacement?.session?.accepted.length ?? 0) > 0) && <div className="cad-command-line" role="region" aria-label="CAD command line">
+      {effectiveProMode && (draft || rectangleRoomDraft || ((tool === 'beam' || tool === 'railing' || tool === 'stair') && (structuralPlacement?.accepted.length ?? 0) > 0) || (revisionCloudPlacement?.accepted.length ?? 0) > 0 || (wiringPlacement?.accepted.length ?? 0) > 0 || (regionPlacement?.session?.accepted.length ?? 0) > 0) && <div className="cad-command-line" role="region" aria-label="CAD command line">
         <span className="cad-command-line__prompt" aria-hidden="true">&gt;</span>
         <input
           ref={cadInputRef}
@@ -3174,6 +3278,12 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
             const points = endpoint && (!acceptedPoints.length || distance(acceptedPoints.at(-1)!, endpoint) > 1e-9) ? [...acceptedPoints, endpoint] : acceptedPoints;
             return <PlacementPreview kind="polygon" points={points} vertexRadius={4 / camera.zoom} />;
           })()}
+          {tool === 'wiring' && wiringPlacement?.stage === 'placement' && (() => {
+            const acceptedPoints = wiringPlacement.accepted.map((candidate) => candidate.point);
+            const endpoint = wiringResolution && !wiringResolution.error ? wiringResolution.point : wiringPlacement.preview?.point;
+            const points = endpoint && (!acceptedPoints.length || distance(acceptedPoints.at(-1)!, endpoint) > 1e-9) ? [...acceptedPoints, endpoint] : acceptedPoints;
+            return <PlacementPreview kind="polygon" points={points} vertexRadius={4 / camera.zoom} />;
+          })()}
           {REGION_TOOLS.has(tool) && regionPlacement?.session?.stage === 'placement' && (() => {
             const acceptedPoints = regionPlacement.session.accepted.map((candidate) => candidate.point);
             const endpoint = regionResolution && !regionResolution.error ? regionResolution.point : regionPlacement.session.preview?.point;
@@ -3194,7 +3304,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           {calibrationPoints.length > 0 && <g className="calibration-line"><circle cx={calibrationPoints[0].x} cy={calibrationPoints[0].y} r={6 / camera.zoom} />{calibrationPoints[1] && <><line x1={calibrationPoints[0].x} y1={calibrationPoints[0].y} x2={calibrationPoints[1].x} y2={calibrationPoints[1].y} /><circle cx={calibrationPoints[1].x} cy={calibrationPoints[1].y} r={6 / camera.zoom} /></>}</g>}
         </g>
       </svg>
-      <div className="editor-status" role="status"><span>{assets.error ?? drawingResolution?.error ?? rectangleRoomPreviewState.error ?? drawingGestureError ?? (rectangleRoomPreview ? `Rectangle room preview · Diagonal ${formatLength(rectangleRoomResolution?.actualLength ?? 0, document.settings.displayUnit)} · Width ${formatLength(rectangleRoomPreview.width, document.settings.displayUnit)} · Height ${formatLength(rectangleRoomPreview.height, document.settings.displayUnit)} · Centerline area ${formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · Preview only; no room entity is persisted.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'wall' && wallResolution ? `Wall preview · Length ${formatLength(wallResolution.actualLength, document.settings.displayUnit)}.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'revision-cloud' && revisionCloudPlacement ? `Revision cloud preview · ${revisionCloudPlacement.accepted.length} accepted point${revisionCloudPlacement.accepted.length === 1 ? '' : 's'} · no document changes until closed.` : REGION_TOOLS.has(tool) && regionPlacement?.session ? `Region preview · ${regionPlacement.session.accepted.length} accepted point${regionPlacement.session.accepted.length === 1 ? '' : 's'} · no document changes until closed.` : message)}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${(rectangleRoomResolution?.snap.kind && rectangleRoomResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[rectangleRoomResolution.snap.kind]}` : (tool === 'wall' && wallResolution?.snap.kind && wallResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[wallResolution.snap.kind]}` : (tool === 'revision-cloud' && revisionCloudResolution?.snap.kind && revisionCloudResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[revisionCloudResolution.snap.kind]}` : (REGION_TOOLS.has(tool) && regionResolution?.snap.kind && regionResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[regionResolution.snap.kind]}` : (draft?.snap.kind && draft.snap.kind !== 'none') ? ` · ${SNAP_LABEL[draft.snap.kind]}` : ''}` : 'Snap off'}</span></div>
+      <div className="editor-status" role="status"><span>{assets.error ?? drawingResolution?.error ?? rectangleRoomPreviewState.error ?? drawingGestureError ?? (rectangleRoomPreview ? `Rectangle room preview · Diagonal ${formatLength(rectangleRoomResolution?.actualLength ?? 0, document.settings.displayUnit)} · Width ${formatLength(rectangleRoomPreview.width, document.settings.displayUnit)} · Height ${formatLength(rectangleRoomPreview.height, document.settings.displayUnit)} · Centerline area ${formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · Preview only; no room entity is persisted.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'wall' && wallResolution ? `Wall preview · Length ${formatLength(wallResolution.actualLength, document.settings.displayUnit)}.${lockedAngle === null ? '' : ` Angle locked at ${formatAngle(lockedAngle)}.`}` : tool === 'revision-cloud' && revisionCloudPlacement ? `Revision cloud preview · ${revisionCloudPlacement.accepted.length} accepted point${revisionCloudPlacement.accepted.length === 1 ? '' : 's'} · no document changes until closed.` : tool === 'wiring' && wiringPlacement ? `Wiring preview · ${wiringPlacement.accepted.length} accepted point${wiringPlacement.accepted.length === 1 ? '' : 's'} · no document changes until closed.` : REGION_TOOLS.has(tool) && regionPlacement?.session ? `Region preview · ${regionPlacement.session.accepted.length} accepted point${regionPlacement.session.accepted.length === 1 ? '' : 's'} · no document changes until closed.` : message)}</span><span>{Math.round(camera.zoom)} px/m · {document.settings.snap.enabled ? `Snap on${(rectangleRoomResolution?.snap.kind && rectangleRoomResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[rectangleRoomResolution.snap.kind]}` : (tool === 'wall' && wallResolution?.snap.kind && wallResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[wallResolution.snap.kind]}` : (tool === 'revision-cloud' && revisionCloudResolution?.snap.kind && revisionCloudResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[revisionCloudResolution.snap.kind]}` : (tool === 'wiring' && wiringResolution?.snap.kind && wiringResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[wiringResolution.snap.kind]}` : (REGION_TOOLS.has(tool) && regionResolution?.snap.kind && regionResolution.snap.kind !== 'none') ? ` · ${SNAP_LABEL[regionResolution.snap.kind]}` : (draft?.snap.kind && draft.snap.kind !== 'none') ? ` · ${SNAP_LABEL[draft.snap.kind]}` : ''}` : 'Snap off'}</span></div>
       <Minimap document={document} camera={camera} viewport={viewport} selectedIds={selectedIds} />
       {contextMenu && <ContextMenu x={contextMenu.x} y={contextMenu.y} items={contextMenuItems} onSelect={handleContextMenuAction} onClose={() => setContextMenu(null)} />}
     </section>
@@ -3350,7 +3460,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
         {(() => {
           const polyline = document.wiringPolylines.find((p) => p.id === selected);
           if (!polyline) return null;
-          return <div className="property-grid"><strong>Wiring polyline</strong><small>{polyline.points.length} points · {formatLength(polyline.points.slice(0, -1).reduce((sum, p, i) => sum + distance(p, polyline.points[i + 1]), 0), document.settings.displayUnit)}</small><label className="check-row"><input type="checkbox" checked={polyline.routed} onChange={(event) => store.getState().updateWiringPolyline(polyline.id, { routed: event.target.checked })} /> Routed</label></div>;
+          return <div className="property-grid"><strong>Wiring polyline</strong><small>{polyline.points.length} points · {formatLength(polyline.points.slice(0, -1).reduce((sum, p, i) => sum + distance(p, polyline.points[i + 1]), 0), document.settings.displayUnit)}</small><label className="check-row"><input type="checkbox" checked={polyline.routed} onChange={(event) => store.getState().updateWiringPolyline(polyline.id, { routed: event.target.checked })} /> Routed</label><label className="property-field"><span>Counts</span><input type="number" min={1} value={polyline.counts} disabled={!selectedEditable} onChange={(event) => { const v = parseInt(event.target.value, 10); if (v >= 1) store.getState().updateWiringPolyline(polyline.id, { counts: v }); }} /></label></div>;
         })()}
         {selectedStair && (() => {
           const run = distance({ x: selectedStair.startX, y: selectedStair.startY }, { x: selectedStair.endX, y: selectedStair.endY });

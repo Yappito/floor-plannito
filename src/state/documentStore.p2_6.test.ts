@@ -88,6 +88,7 @@ describe('P2.6 document store — wiring polyline methods', () => {
       id: createId(), layerId,
       points: [{ x: 0, y: 0 }, { x: 1, y: 0.5 }, { x: 2, y: 0 }],
       routed: true,
+      counts: 1,
     };
     store.getState().addWiringPolyline(polyline);
     expect(store.getState().document.wiringPolylines).toHaveLength(1);
@@ -104,7 +105,7 @@ describe('P2.6 document store — layer deletion cleans up new entity types', ()
     store.getState().addLayer({ id: createId(), levelId: createId(), name: 'Layer 2', elevation: 2.7, height: 2.7, visible: true, locked: false });
     store.getState().addColumn({ id: createId(), layerId: layerId1, shape: 'rectangular' as const, x: 1, y: 1, rotation: 0, width: 0.3, depth: 0.3, height: 3.0 });
     store.getState().addBeam({ id: createId(), layerId: layerId1, startX: 0, startY: 0, endX: 2, endY: 0, width: 0.2, depth: 0.3, elevation: 2.5 });
-    store.getState().addWiringPolyline({ id: createId(), layerId: layerId1, points: [{ x: 0, y: 0 }, { x: 1, y: 1 }], routed: true });
+    store.getState().addWiringPolyline({ id: createId(), layerId: layerId1, points: [{ x: 0, y: 0 }, { x: 1, y: 1 }], routed: true, counts: 1 });
     expect(store.getState().document.columns).toHaveLength(1);
     expect(store.getState().document.beams).toHaveLength(1);
     expect(store.getState().document.wiringPolylines).toHaveLength(1);

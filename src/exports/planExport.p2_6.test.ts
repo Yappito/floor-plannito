@@ -53,6 +53,7 @@ describe('P2.6 SVG export includes new entity types', () => {
       id: createId(), layerId,
       points: [{ x: 0, y: 0 }, { x: 1, y: 0.5 }, { x: 2, y: 0 }],
       routed: true,
+      counts: 1,
     });
     const result = await generatePlanSvg(doc, { layerMode: 'active', activeLayerId: layerId, includeBackground: false });
     expect(result.svg).toContain('class="wiring"');

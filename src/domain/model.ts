@@ -347,6 +347,7 @@ const wiringPolylineSchema = z.object({
   layerId: id,
   points: z.array(z.object({ x: finite, y: finite }).strict()).min(2).max(200),
   routed: z.boolean().default(true),
+  counts: z.number().int().nonnegative().default(1),
 }).strict();
 
 const polygonRingSchema = z.array(point).min(3).max(200);

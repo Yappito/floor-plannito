@@ -8,7 +8,6 @@ type AddOrUpdateMethod = Extract<keyof DocumentState, `add${string}` | `update${
 
 const UNREACHABLE_METHOD_REASONS = {
   addBackground: 'Background import writes through execute atomically instead of calling addBackground.',
-  addWiringPolyline: 'P5.5 is the planned UI workflow for creating wiring polylines.',
   addSectionLine: 'P5.6 is the planned UI workflow for creating section lines.',
   addElevation: 'P5.6 is the planned UI workflow for creating elevations.',
   addSnapshot: 'P5.8 is the planned UI workflow for creating snapshots.',

@@ -146,6 +146,7 @@ describe('P2.6 wiring polyline schema', () => {
         { x: 2, y: 0 },
       ],
       routed: true,
+      counts: 1,
     };
     expect(wiringPolylineSchema.parse(polyline)).toEqual(polyline);
   });
