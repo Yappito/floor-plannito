@@ -4015,6 +4015,11 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
           {document.designOptionSets.map((set) => (
             <div key={set.id} className="design-option-set">
               <strong>{set.name}</strong>
+              <button onClick={() => {
+                const name = window.prompt('Option set name:', set.name);
+                if (name === null || !name.trim()) return;
+                try { store.getState().updateDesignOptionSet(set.id, { name: name.trim() }); } catch (error) { reportError(error); }
+              }}>Rename</button>
               <button className="danger-link" onClick={() => {
                 try { store.getState().deleteDesignOptionSet(set.id); } catch (error) { reportError(error); }
               }}>Remove</button>
@@ -4030,9 +4035,35 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
                       }}
                     />
                     {option.name}
+                    <button className="option-rename" onClick={() => {
+                      const name = window.prompt('Option name:', option.name);
+                      if (name === null || !name.trim()) return;
+                      try {
+                        store.getState().updateDesignOptionSet(set.id, {
+                          options: set.options.map((o) => o.id === option.id ? { ...o, name: name.trim() } : o),
+                        });
+                      } catch (error) { reportError(error); }
+                    }}>Rename</button>
+                    {set.options.length > 1 && <button className="danger-link option-remove" onClick={() => {
+                      try {
+                        const remaining = set.options.filter((o) => o.id !== option.id);
+                        const wasActive = option.isActive;
+                        store.getState().updateDesignOptionSet(set.id, {
+                          options: wasActive ? remaining.map((o, i) => ({ ...o, isActive: i === 0 })) : remaining,
+                        });
+                        store.getState().removeDesignOptionEntity(option.id);
+                      } catch (error) { reportError(error); }
+                    }}>Remove</button>}
                   </label>
                 ))}
               </div>
+              <button onClick={() => {
+                try {
+                  store.getState().updateDesignOptionSet(set.id, {
+                    options: [...set.options, { id: createId(), name: `Option ${set.options.length + 1}`, isActive: false }],
+                  });
+                } catch (error) { reportError(error); }
+              }}>+ Add option</button>
               {selectedIds.length > 0 && <button onClick={() => {
                 const activeOption = set.options.find((o) => o.isActive);
                 if (!activeOption) return;

@@ -17,7 +17,6 @@ const UNREACHABLE_METHOD_REASONS = {
   updateSheet: 'The sheet property editor does not yet call updateSheet.',
   updateDimensionStyle: 'P2.10/P14 de-scopes the dimension-style editing workflow.',
   updateLeader: 'P2.10/P14 de-scopes the leader editing workflow.',
-  updateDesignOptionSet: 'P5.8 has not yet shipped the design-option-set editing workflow. M2 (2026-07-27) reviewed this: updateDesignOptionSet has zero TSX references (grep confirms), and wiring a property-editor workflow is out of scope for the W14 repair wave. Kept as an explicit engine-only exception; reopen P5.8 or a follow-up to ship the editor.',
 } satisfies Partial<Record<AddOrUpdateMethod, string>>;
 
 const productionComponentFiles = Object.keys(import.meta.glob([
