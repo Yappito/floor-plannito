@@ -8,6 +8,7 @@ p5_audit_source: AUDIT_2026-07-25.md
 p14_commit: 252d2d8
 m1_commit: e88e16c
 m2_commit: d5a7d90
+p5_12_commit: 486a964
 p6_1_commit: cdf602a
 p6_2_commit: 7dce758
 audit_fix_commits: [8d35b0f, 65a04d1, 91f5867]
