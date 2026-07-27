@@ -1,7 +1,13 @@
 import { crc32 } from '../checksum';
 import type { ProjectDocument } from '../domain/model';
 
-export const PERFORMANCE_CORPUS_VERSION = 'p0.2-corpus-v3';
+// v4 (2026-07-26, M1): rebaselined for P6's dimension association fields
+// (cdf602a: removed vertex/chainGroupId/chainType; added refStartId/refEndId/
+// refStartKind/refEndKind/refStartParam/refEndParam) and the constraints collection
+// (7dce758: added constraints: []). Precedent: P3.1 bumped v2→v3 for sheets: [].
+// The delta was proven to be explained entirely by those two changes — see
+// tests/performance/corpus.m1.test.ts and the M1 verification-log entry.
+export const PERFORMANCE_CORPUS_VERSION = 'p0.2-corpus-v4';
 export const PERFORMANCE_FIXTURE_NAMES = ['small', 'large', 'pro'] as const;
 export type PerformanceFixtureName = (typeof PERFORMANCE_FIXTURE_NAMES)[number];
 

@@ -22,10 +22,17 @@ const EXPECTED_COUNTS = {
   pro: { layers: 1, vertices: 8_016, walls: 8_016, openings: 4_008, doors: 2_004, windows: 2_004, items: 2_004, customFurnitureDefinitions: 0, labels: 2_004, dimensions: 2_004, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, columns: 0, beams: 0, wiringPolylines: 0, slabs: 0, stairs: 0, railings: 0, roofs: 0, zones: 0, dimensionStyles: 0, leaders: 0, markers: 0, revisionClouds: 0, sheets: 0, levels: 0, designOptionSets: 0, designOptionEntities: 0, snapshots: 0, totalEntities: 26_053 },
 } as const;
 
+// M1 (2026-07-26) rebaselined these for P6's dimension association fields
+// (cdf602a) and the constraints collection (7dce758). The delta was proven
+// to be explained entirely by those two schema changes — see
+// tests/performance/corpus.m1.test.ts. Old → new:
+//   small: 33_540 / '1e4a70bd' → 34_289 / '205c44e5'
+//   large: 2_696_027 / '81f2f7da' → 2_757_044 / '7c02c5bc'
+//   pro:   5_398_418 / '6a6b101c' → 5_520_679 / 'e271179a'
 const EXPECTED_JSON = {
-  small: { bytes: 33_540, crc32: '1e4a70bd' },
-  large: { bytes: 2_696_027, crc32: '81f2f7da' },
-  pro: { bytes: 5_398_418, crc32: '6a6b101c' },
+  small: { bytes: 34_289, crc32: '205c44e5' },
+  large: { bytes: 2_757_044, crc32: '7c02c5bc' },
+  pro: { bytes: 5_520_679, crc32: 'e271179a' },
 } as const;
 
 const fixtures = new Map<PerformanceFixtureName, PerformanceFixture>();
