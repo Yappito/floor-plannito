@@ -256,6 +256,60 @@ describe('constraintSolver', () => {
     expect(result.removeWallIds).toHaveLength(0);
     expect(result.removeVertexIds).toHaveLength(0);
   });
+
+  describe('coincident', () => {
+    it('moves vertex A to vertex B position when not coincident', () => {
+      const doc = makeDocument((d, layerId) => {
+        const v0 = addVertex(d, layerId, 0, 0);
+        const v1 = addVertex(d, layerId, 3, 4);
+        addConstraint(d, { id: createId(), name: '', kind: 'coincident', entityIdA: v0.id, entityIdB: v1.id, entityIdC: null, value: null, layerId: null });
+      });
+      const result = solveConstraints(doc, new Set([doc.vertices[0].id]));
+      expect(result.updateVertices).toHaveLength(1);
+      expect(result.updateVertices[0].id).toBe(doc.vertices[0].id);
+      expect(result.updateVertices[0].x).toBeCloseTo(3);
+      expect(result.updateVertices[0].y).toBeCloseTo(4);
+    });
+
+    it('is satisfied when vertices are already at the same position', () => {
+      const doc = makeDocument((d, layerId) => {
+        const v0 = addVertex(d, layerId, 2, 2);
+        const v1 = addVertex(d, layerId, 2, 2);
+        addConstraint(d, { id: createId(), name: '', kind: 'coincident', entityIdA: v0.id, entityIdB: v1.id, entityIdC: null, value: null, layerId: null });
+      });
+      const result = solveConstraints(doc, new Set([doc.vertices[0].id]));
+      expect(result.updateVertices).toHaveLength(0);
+    });
+  });
+
+  describe('midpoint', () => {
+    it('moves vertex A to the midpoint of segment B', () => {
+      const doc = makeDocument((d, layerId) => {
+        const v0 = addVertex(d, layerId, 0, 0);
+        const v1 = addVertex(d, layerId, 4, 0);
+        const v2 = addVertex(d, layerId, 0, 6);
+        addWall(d, layerId, 'wall-0', v1, v2);
+        addConstraint(d, { id: createId(), name: '', kind: 'midpoint', entityIdA: v0.id, entityIdB: 'wall-0', entityIdC: null, value: null, layerId: null });
+      });
+      const result = solveConstraints(doc, new Set([doc.vertices[0].id]));
+      expect(result.updateVertices).toHaveLength(1);
+      expect(result.updateVertices[0].id).toBe(doc.vertices[0].id);
+      expect(result.updateVertices[0].x).toBeCloseTo(2);
+      expect(result.updateVertices[0].y).toBeCloseTo(3);
+    });
+
+    it('is satisfied when the vertex is already at the midpoint', () => {
+      const doc = makeDocument((d, layerId) => {
+        const v1 = addVertex(d, layerId, 4, 0);
+        const v2 = addVertex(d, layerId, 0, 6);
+        const v0 = addVertex(d, layerId, 2, 3);
+        addWall(d, layerId, 'wall-0', v1, v2);
+        addConstraint(d, { id: createId(), name: '', kind: 'midpoint', entityIdA: v0.id, entityIdB: 'wall-0', entityIdC: null, value: null, layerId: null });
+      });
+      const result = solveConstraints(doc, new Set([doc.vertices[0].id]));
+      expect(result.updateVertices).toHaveLength(0);
+    });
+  });
 });
 
 function normalizeAngle(a: number): number {

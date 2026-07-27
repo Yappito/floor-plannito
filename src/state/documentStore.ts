@@ -522,6 +522,8 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       current.execute('Merge walls', (draft) => {
         applyTopologyMutations(draft, mutations);
         draft.rooms = reconcileRooms(draft.rooms, draft);
+        const affected = new Set<string>([...mutations.addWalls.map((w) => w.id), ...mutations.addVertices.map((v) => v.id), ...mutations.updateVertices.map((v) => v.id)]);
+        applyConstraintsAfterMove(draft, affected);
       });
     },
     moveWholeWall: (wallId, delta) => {
@@ -957,6 +959,8 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       current.execute('Offset wall', (draft) => {
         applyTopologyMutations(draft, mutations);
         draft.rooms = reconcileRooms(draft.rooms, draft);
+        const affected = new Set<string>([wallId, wall.startVertexId, wall.endVertexId, ...mutations.updateVertices.map((v) => v.id)]);
+        applyConstraintsAfterMove(draft, affected);
       });
     },
     trimWall: (wallToTrimId, cuttingWallId, trimEnd) => {
@@ -969,6 +973,8 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       current.execute('Trim wall', (draft) => {
         applyTopologyMutations(draft, mutations);
         draft.rooms = reconcileRooms(draft.rooms, draft);
+        const affected = new Set<string>([wallToTrimId, cuttingWallId, ...mutations.updateVertices.map((v) => v.id), ...mutations.addVertices.map((v) => v.id)]);
+        applyConstraintsAfterMove(draft, affected);
       });
     },
     extendWall: (wallToExtendId, targetWallId, extendEnd) => {
@@ -981,6 +987,8 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       current.execute('Extend wall', (draft) => {
         applyTopologyMutations(draft, mutations);
         draft.rooms = reconcileRooms(draft.rooms, draft);
+        const affected = new Set<string>([wallToExtendId, targetWallId, ...mutations.updateVertices.map((v) => v.id)]);
+        applyConstraintsAfterMove(draft, affected);
       });
     },
     filletWalls: (wallId1, wallId2, radius) => {
@@ -995,6 +1003,8 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       current.execute('Fillet walls', (draft) => {
         applyTopologyMutations(draft, mutations);
         draft.rooms = reconcileRooms(draft.rooms, draft);
+        const affected = new Set<string>([wallId1, wallId2, ...mutations.updateVertices.map((v) => v.id), ...mutations.addVertices.map((v) => v.id)]);
+        applyConstraintsAfterMove(draft, affected);
       });
     },
     chamferWalls: (wallId1, wallId2, distance1, distance2) => {
@@ -1009,6 +1019,8 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       current.execute('Chamfer walls', (draft) => {
         applyTopologyMutations(draft, mutations);
         draft.rooms = reconcileRooms(draft.rooms, draft);
+        const affected = new Set<string>([wallId1, wallId2, ...mutations.updateVertices.map((v) => v.id), ...mutations.addVertices.map((v) => v.id)]);
+        applyConstraintsAfterMove(draft, affected);
       });
     },
     linearArrayWalls: (wallIds, direction, spacing, count) => {
@@ -1023,6 +1035,8 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       current.execute('Linear array', (draft) => {
         applyTopologyMutations(draft, mutations);
         draft.rooms = reconcileRooms(draft.rooms, draft);
+        const affected = new Set<string>([...wallIds, ...mutations.addWalls.map((w) => w.id), ...mutations.addVertices.map((v) => v.id)]);
+        applyConstraintsAfterMove(draft, affected);
       });
     },
     polarArrayWalls: (wallIds, center, angleStepDeg, count) => {
@@ -1037,6 +1051,8 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       current.execute('Polar array', (draft) => {
         applyTopologyMutations(draft, mutations);
         draft.rooms = reconcileRooms(draft.rooms, draft);
+        const affected = new Set<string>([...wallIds, ...mutations.addWalls.map((w) => w.id), ...mutations.addVertices.map((v) => v.id)]);
+        applyConstraintsAfterMove(draft, affected);
       });
     },
     addSheet: (sheet) => get().execute('Add sheet', (draft) => { draft.sheets.push(sheet); }),

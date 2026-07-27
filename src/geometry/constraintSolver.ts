@@ -272,14 +272,50 @@ function checkCollinear(segA: SegmentEntity, segB: SegmentEntity): CheckResult {
   return { satisfied: false, adjustments: adj };
 }
 
+/**
+ * Coincident: entityIdA (a vertex) should be at the same position as entityIdB
+ * (a vertex). Moves entityIdA to entityIdB's position.
+ */
+function checkCoincident(segA: SegmentEntity, segB: SegmentEntity): CheckResult {
+  if (segA.vertexIds[0] !== segA.vertexIds[1]) {
+    // If entityA is a wall/segment, this constraint is for vertices only — treat as satisfied.
+    return { satisfied: true, adjustments: new Map() };
+  }
+  const target = segB.positions[0]; // entityIdB's first position (for a vertex, p1 == p2)
+  const current = segA.positions[0];
+  if (Math.abs(current.x - target.x) < 1e-9 && Math.abs(current.y - target.y) < 1e-9) {
+    return { satisfied: true, adjustments: new Map() };
+  }
+  const adj = new Map<string, Vec2>();
+  adj.set(segA.vertexIds[0], { x: target.x, y: target.y });
+  return { satisfied: false, adjustments: adj };
+}
+
+/**
+ * Midpoint: entityIdA (a vertex) should be at the midpoint of entityIdB (a segment).
+ * Moves entityIdA to the midpoint of entityIdB's two endpoints.
+ */
+function checkMidpoint(segA: SegmentEntity, segB: SegmentEntity): CheckResult {
+  if (segA.vertexIds[0] !== segA.vertexIds[1]) {
+    return { satisfied: true, adjustments: new Map() };
+  }
+  if (segB.vertexIds[0] === segB.vertexIds[1]) {
+    return { satisfied: true, adjustments: new Map() };
+  }
+  const [b1, b2] = segB.positions;
+  const mid: Vec2 = { x: (b1.x + b2.x) / 2, y: (b1.y + b2.y) / 2 };
+  const current = segA.positions[0];
+  if (Math.abs(current.x - mid.x) < 1e-9 && Math.abs(current.y - mid.y) < 1e-9) {
+    return { satisfied: true, adjustments: new Map() };
+  }
+  const adj = new Map<string, Vec2>();
+  adj.set(segA.vertexIds[0], { x: mid.x, y: mid.y });
+  return { satisfied: false, adjustments: adj };
+}
+
 // ---------------------------------------------------------------------------
 // Main solver
 // ---------------------------------------------------------------------------
-
-/**
- * Constraints that involve `coincident` and `midpoint` are not yet implemented
- * in the solver. They are defined in the schema for forward compatibility.
- */
 
 /**
  * Solve constraints after one or more entities have been moved.
@@ -373,6 +409,12 @@ export function solveConstraints(
       } else if (kind === 'collinear' && entityIdB !== null) {
         const segB = resolveEntity(workingDocument, entityIdB);
         if (segB) result = checkCollinear(segA, segB);
+      } else if (kind === 'coincident' && entityIdB !== null) {
+        const segB = resolveEntity(workingDocument, entityIdB);
+        if (segB) result = checkCoincident(segA, segB);
+      } else if (kind === 'midpoint' && entityIdB !== null) {
+        const segB = resolveEntity(workingDocument, entityIdB);
+        if (segB) result = checkMidpoint(segA, segB);
       }
 
       if (result && !result.satisfied) {
@@ -432,7 +474,7 @@ export function checkConstraint(
     result = checkFixedLength(segA, constraint.value);
   } else if (constraint.kind === 'fixedAngle' && constraint.value !== null) {
     result = checkFixedAngle(segA, constraint.value);
-  } else if ((constraint.kind === 'parallel' || constraint.kind === 'perpendicular' || constraint.kind === 'equalLength' || constraint.kind === 'collinear') && constraint.entityIdB !== null) {
+  } else if ((constraint.kind === 'parallel' || constraint.kind === 'perpendicular' || constraint.kind === 'equalLength' || constraint.kind === 'collinear' || constraint.kind === 'coincident' || constraint.kind === 'midpoint') && constraint.entityIdB !== null) {
     const segB = resolveEntity(workingDocument, constraint.entityIdB);
     if (!segB) return true;
     if (constraint.kind === 'parallel') {
@@ -443,6 +485,10 @@ export function checkConstraint(
       result = checkEqualLength(segA, segB);
     } else if (constraint.kind === 'collinear') {
       result = checkCollinear(segA, segB);
+    } else if (constraint.kind === 'coincident') {
+      result = checkCoincident(segA, segB);
+    } else if (constraint.kind === 'midpoint') {
+      result = checkMidpoint(segA, segB);
     }
   }
 
