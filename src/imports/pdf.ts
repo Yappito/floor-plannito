@@ -1,4 +1,5 @@
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type { Background } from '../domain/model';
 import { MAX_DECODED_PIXELS, assertPdfPageLimit, assertPixelLimit } from './fileValidation';
 
 export interface RenderedPdfPage {
@@ -6,6 +7,19 @@ export interface RenderedPdfPage {
   width: number;
   height: number;
   pageNumber: number;
+}
+
+/**
+ * Count imported PDF-page backgrounds that are not yet calibrated.
+ *
+ * Used by the persistent "N uncalibrated" indicator in the editor status bar so
+ * that deferring calibration after a multi-page import is visible rather than
+ * silent. Image backgrounds are excluded (they are not multi-page PDF pages and
+ * have their own calibration path). A background with `calibrated` undefined
+ * (legacy data) counts as uncalibrated, which is correct — it *is* uncalibrated.
+ */
+export function countUncalibratedPdfPages(backgrounds: ReadonlyArray<Pick<Background, 'kind' | 'calibrated'>>): number {
+  return backgrounds.filter((background) => background.kind === 'pdf-page' && !background.calibrated).length;
 }
 
 export const MAX_PDF_TOTAL_RENDER_PIXELS = 200_000_000;
