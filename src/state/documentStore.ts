@@ -46,6 +46,7 @@ import { splitWallAt as splitWallComputation, mergeCollinearWalls as mergeWallsC
 import { pointAtWallOffset } from '../editor2d/wallGeometry';
 import { offsetWall as offsetWallComputation, trimWall as trimWallComputation, extendWall as extendWallComputation, filletWalls as filletWallsComputation, chamferWalls as chamferWallsComputation, linearArrayWalls as linearArrayComputation, polarArrayWalls as polarArrayComputation } from '../editor2d/draftingVerbs';
 import { validateSimpleNonzeroRing, validateSlabOpening } from '../geometry/regionGeometry';
+import { computeDimensionGeometryEdit } from '../geometry/dimensionEdit';
 import { solveConstraints } from '../geometry/constraintSolver';
 
 enablePatches();
@@ -193,6 +194,7 @@ export interface DocumentState {
   addConstraint: (constraint: Constraint) => void;
   updateConstraint: (id: string, changes: Partial<Omit<Constraint, 'id'>>) => void;
   deleteConstraint: (id: string) => void;
+  setDimensionLength: (dimensionId: string, targetLength: number) => void;
 }
 
 const MAX_HISTORY = 100;
@@ -1180,6 +1182,43 @@ export function createDocumentStore(document: ProjectDocument, persistedRevision
       if (!draft.constraints.some((c) => c.id === id)) throw new Error(`Constraint not found: ${id}`);
       draft.constraints = draft.constraints.filter((c) => c.id !== id);
     }),
+    setDimensionLength: (dimensionId, targetLength) => {
+      const current = get();
+      const dimension = current.document.dimensions.find((d) => d.id === dimensionId);
+      if (!dimension) throw new Error(`Dimension not found: ${dimensionId}`);
+      const moves = computeDimensionGeometryEdit(current.document, dimension, targetLength);
+      if (!moves) throw new Error('This dimension has no geometry references to edit.');
+      current.execute('Set dimension length', (draft) => {
+        const moveMap = new Map(moves.map((m) => [m.id, m]));
+        for (const vertex of draft.vertices) {
+          const move = moveMap.get(vertex.id);
+          if (move) { vertex.x = move.x; vertex.y = move.y; }
+        }
+        // Update the dimension's end point to match the new geometry.
+        const updatedDimension = draft.dimensions.find((d) => d.id === dimensionId);
+        if (updatedDimension) {
+          if (updatedDimension.refEndKind === 'vertex' && updatedDimension.refEndId) {
+            const v = draft.vertices.find((vertex) => vertex.id === updatedDimension.refEndId);
+            if (v) { updatedDimension.end.x = v.x; updatedDimension.end.y = v.y; }
+          } else if (updatedDimension.refEndKind === 'wall' && updatedDimension.refEndId && updatedDimension.refEndParam !== null) {
+            const wall = draft.walls.find((w) => w.id === updatedDimension.refEndId);
+            if (wall) {
+              const s = draft.vertices.find((vertex) => vertex.id === wall.startVertexId);
+              const e = draft.vertices.find((vertex) => vertex.id === wall.endVertexId);
+              if (s && e) {
+                const wallLength = distance(s, e);
+                const pos = pointAtWallOffset(s, e, updatedDimension.refEndParam * wallLength, wall);
+                updatedDimension.end.x = pos.x; updatedDimension.end.y = pos.y;
+              }
+            }
+          }
+        }
+        draft.rooms = reconcileRooms(draft.rooms, draft);
+        // Re-solve constraints after the geometry move.
+        const affected = new Set<string>(moves.map((m) => m.id));
+        applyConstraintsAfterMove(draft, affected);
+      });
+    },
     });
   });
 }
