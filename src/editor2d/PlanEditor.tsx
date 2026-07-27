@@ -32,6 +32,7 @@ import { constrainOrthogonal, snapPoint, type SnapResult } from './snapping';
 import { snapToWall, findItemOverlaps } from './placementAids';
 import { cameraViewBox, clientToWorld, fitCamera, zoomAroundClient, type ViewportCamera } from './viewport';
 import { pointAtWallOffset, wallPlanSegments } from './wallGeometry';
+import { wallJoinColor, wallJoinPatches, type WallJoinPatch } from './wallJoins';
 import { FurnitureDialog } from './FurnitureDialog';
 import { FurnitureSymbol } from './FurnitureSymbol';
 import { boundsForDocument } from './documentBounds';
@@ -74,6 +75,8 @@ import {
 type Tool = ReturnType<typeof useWorkspaceStore.getState>['tool'];
 type WallDragMode = { wallId: string; mode: 'whole' | 'vertex'; vertexId?: string; startPos: Vec2; currentPos: Vec2 };
 type DraftLine = { start: Vec2; startVertexId?: string; current: Vec2; snap: SnapResult; layerId?: string; placement?: PlacementSession };
+/** First click of a door/window placement: the wall it landed on and the offset along it. */
+type OpeningDraft = { wallId: string; kind: Opening['kind']; startOffset: number; currentOffset: number };
 type MeasureMode = 'distance' | 'area' | 'angle' | 'path';
 type RectangleRoomDraft = { first: Vec2; pointerId: number; layerId: string; snap: SnapResult };
 type DragState = { start: Vec2; current: Vec2; ids: string[] };
@@ -174,6 +177,8 @@ const STRUCTURAL_TOOLS = new Set<Tool>(['column', 'beam', 'railing', 'stair']);
 const REGION_TOOLS = new Set<Tool>(['slab', 'slab-opening', 'zone', 'roof', 'site-pad']);
 const LAYER_EDITING_TOOLS = new Set<Tool>(['wall', 'rectangle-room', 'door', 'window', 'item', 'column', 'beam', 'railing', 'stair', 'slab', 'slab-opening', 'zone', 'roof', 'site-pad', 'wiring', 'revision-cloud', 'dimension', 'label', 'calibrate', 'split', 'guide-line', 'guide-point', 'offset', 'trim', 'extend', 'fillet', 'chamfer', 'array']);
 const MAX_TYPED_RECTANGLE_DIAGONAL_METRES = Math.SQRT2 * MAX_RECTANGLE_ROOM_SIDE_METRES;
+/** Narrowest door/window the two-click placement will commit, so a stray double click is not an opening. */
+const MIN_OPENING_WIDTH_METRES = 0.05;
 /**
  * Evidence-based threshold (P0.5) above which the interactive viewport switches
  * its visual rendering from SVG DOM to a Canvas 2D underlay. The P0.2 baseline
@@ -520,6 +525,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   }, [camera, onCameraChange]);
   const [viewport, setViewport] = useState({ width: 800, height: 600 });
   const [draft, setDraft] = useState<DraftLine | null>(null);
+  const [openingDraft, setOpeningDraft] = useState<OpeningDraft | null>(null);
   const [rectangleRoomDraft, setRectangleRoomDraft] = useState<RectangleRoomDraft | null>(null);
   const [drawingText, setDrawingText] = useState<string | null>(null);
   const [cadText, setCadText] = useState<string>('');
@@ -580,6 +586,19 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   const assets = useAssetUrls(db, document);
   const urls = assets.urls;
   const indexes = useMemo(() => indexProjectDocument(document), [document]);
+
+  // Mitred corner patches, per layer, filling the notches left by butt-capped wall ends.
+  const wallJoinsByLayer = useMemo(() => {
+    const byLayer = new Map<string, WallJoinPatch[]>();
+    for (const layer of document.layers) {
+      if (!layer.visible) continue;
+      const layerWalls = document.walls.filter((wall) => wall.layerId === layer.id && isPhaseVisible(wall.phase, document.settings.phaseFilter));
+      if (layerWalls.length < 2) continue;
+      const patches = wallJoinPatches(layerWalls, indexes.verticesById);
+      if (patches.length > 0) byLayer.set(layer.id, patches);
+    }
+    return byLayer;
+  }, [document.layers, document.walls, document.settings.phaseFilter, indexes.verticesById]);
 
   // Compute room geometry (points, area, perimeter) from persisted room wallIds.
   const roomGeometries = useMemo(() => {
@@ -745,6 +764,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
   useEffect(() => {
     clearRectangleRoomDraft();
     setDraft(null);
+    setOpeningDraft(null);
     setWallDrag(null);
     if (furniturePlacementRef.current) updateFurniturePlacement({ type: 'cancel' });
     if (revisionCloudPlacementRef.current) updateRevisionCloudPlacement({ type: 'cancel' });
@@ -777,6 +797,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     previousTool.current = tool;
     clearRectangleRoomDraft();
     setDraft(null);
+    setOpeningDraft(null);
     setWallDrag(null);
     if (tool !== 'item' && furniturePlacementRef.current) {
       updateFurniturePlacement({ type: 'cancel' });
@@ -1020,29 +1041,58 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     } catch (error) { reportError(error); return false; }
   };
 
-  const placeOpening = (wall: Wall, point: Vec2, kind: Opening['kind']) => {
+  /** Wall centreline length, arc length for curved walls. */
+  const wallCentrelineLength = (wall: Wall, start: Vertex, end: Vertex): number =>
+    isCurvedWall(wall) ? signedArcLength(wall.curve, start, end) : distance(start, end);
+
+  /** Distance from the wall start to the point on the wall nearest `point`. */
+  const wallOffsetAt = (wall: Wall, start: Vertex, end: Vertex, point: Vec2): number => {
+    const wallLength = wallCentrelineLength(wall, start, end);
+    const t = isCurvedWall(wall)
+      ? closestPointOnArc(point, wall.curve, start, end).t
+      : closestPointOnSegment(point, start, end).t;
+    return Math.max(0, Math.min(wallLength, t * wallLength));
+  };
+
+  const clearOpeningDraft = () => setOpeningDraft(null);
+
+  /**
+   * Doors and windows are placed by two clicks on the same wall: the first sets one
+   * jamb, the second the other, so the opening is exactly as wide as it was drawn.
+   */
+  const openingPointerDown = (wall: Wall, point: Vec2, kind: Opening['kind']) => {
     if (!canEditEntities([wall.id])) return;
     const start = indexes.verticesById.get(wall.startVertexId);
     const end = indexes.verticesById.get(wall.endVertexId);
     if (!start || !end) return;
-    const wallIsCurved = isCurvedWall(wall);
-    let offset: number;
-    let wallLength: number;
-    if (wallIsCurved) {
-      const arcLen = signedArcLength(wall.curve!, start, end);
-      wallLength = arcLen;
-      // Find the closest point on the arc to determine the offset.
-      const closest = closestPointOnArc(point, wall.curve!, start, end);
-      offset = closest.t * arcLen - (kind === 'door' ? 0.9 : 1.2) / 2;
-    } else {
-      const projection = closestPointOnSegment(point, start, end);
-      wallLength = distance(start, end);
-      offset = projection.t * wallLength - (kind === 'door' ? 0.9 : 1.2) / 2;
+    const offset = wallOffsetAt(wall, start, end, point);
+    const label = kind === 'door' ? 'Door' : 'Window';
+    if (!openingDraft || openingDraft.wallId !== wall.id || openingDraft.kind !== kind) {
+      setOpeningDraft({ wallId: wall.id, kind, startOffset: offset, currentOffset: offset });
+      setMessage(`${label} start set — click the other end on the same wall. Esc cancels.`);
+      return;
     }
-    const width = kind === 'door' ? 0.9 : 1.2;
+    commitOpening(wall, offset);
+  };
+
+  const commitOpening = (wall: Wall, endOffset: number) => {
+    const currentDraft = openingDraft;
+    if (!currentDraft || currentDraft.wallId !== wall.id) return;
+    const start = indexes.verticesById.get(wall.startVertexId);
+    const end = indexes.verticesById.get(wall.endVertexId);
+    if (!start || !end) return;
+    const kind = currentDraft.kind;
+    const label = kind === 'door' ? 'Door' : 'Window';
+    const wallLength = wallCentrelineLength(wall, start, end);
+    const offset = Math.min(currentDraft.startOffset, endOffset);
+    const width = Math.abs(endOffset - currentDraft.startOffset);
+    if (width < MIN_OPENING_WIDTH_METRES) {
+      setMessage(`${label} must be at least ${formatLength(MIN_OPENING_WIDTH_METRES, document.settings.displayUnit)} wide — click further along the wall.`);
+      return;
+    }
     const openingBase = {
       id: createId(), layerId: wall.layerId, wallId: wall.id,
-      offset: Math.max(0, Math.min(wallLength - width, offset)), width,
+      offset, width,
       sillHeight: kind === 'door' ? 0 : 0.9, height: kind === 'door' ? 2.1 : 1.2,
     };
     const opening: Opening = kind === 'door'
@@ -1050,7 +1100,13 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
       : { ...openingBase, kind: 'window', subtype: 'fixed' };
     const validation = validateOpeningIntervals([...(indexes.openingsByWallId.get(wall.id) ?? []), opening], wallLength, wall.height);
     if (!validation.valid) { setMessage(validation.errors.join(' · ')); return; }
-    try { store.getState().addOpening(opening); select([opening.id]); setTool('select'); setMessage(`${kind === 'door' ? 'Door' : 'Window'} added.`); } catch (error) { reportError(error); }
+    clearOpeningDraft();
+    try {
+      store.getState().addOpening(opening);
+      select([opening.id]);
+      setTool('select');
+      setMessage(`${label} added · ${formatLength(width, document.settings.displayUnit)} wide.`);
+    } catch (error) { reportError(error); }
   };
 
   const commitFurniturePlacement = (): boolean => {
@@ -1920,6 +1976,18 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     }
     if (tool === 'select') { select([]); return; }
     if (tool === 'split') { return; }
+    // Second click of a door/window: the wall's own hit line already handled clicks
+    // landing on it, so anything reaching here is projected onto the drafted wall.
+    if (openingDraft && (tool === 'door' || tool === 'window')) {
+      const draftWall = indexes.wallsById.get(openingDraft.wallId);
+      const draftStart = draftWall ? indexes.verticesById.get(draftWall.startVertexId) : undefined;
+      const draftEnd = draftWall ? indexes.verticesById.get(draftWall.endVertexId) : undefined;
+      if (draftWall && draftStart && draftEnd) {
+        commitOpening(draftWall, wallOffsetAt(draftWall, draftStart, draftEnd, point));
+        return;
+      }
+      clearOpeningDraft();
+    }
     if (tool !== 'measure' && tool !== 'site-pad' && tool !== 'section-mark' && tool !== 'elevation-marker' && activeLayer.locked) { reportLockedLayer(); return; }
     // Pro drafting tools
     if (tool === 'guide-line') {
@@ -2147,6 +2215,16 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     const point = worldPoint(event.clientX, event.clientY);
     if (wallDrag) { setWallDrag({ ...wallDrag, currentPos: point }); return; }
     if (drag) { setDrag({ ...drag, current: point }); return; }
+    if (openingDraft) {
+      const draftWall = indexes.wallsById.get(openingDraft.wallId);
+      const draftStart = draftWall ? indexes.verticesById.get(draftWall.startVertexId) : undefined;
+      const draftEnd = draftWall ? indexes.verticesById.get(draftWall.endVertexId) : undefined;
+      if (draftWall && draftStart && draftEnd) {
+        const currentOffset = wallOffsetAt(draftWall, draftStart, draftEnd, point);
+        if (currentOffset !== openingDraft.currentOffset) setOpeningDraft({ ...openingDraft, currentOffset });
+      }
+      return;
+    }
     const snapAnchor = (tool === 'wall' ? draft?.start : undefined)
       ?? (tool === 'item' ? furniturePlacement?.accepted[0]?.point : undefined)
       ?? (STRUCTURAL_TOOLS.has(tool) ? structuralPlacement?.accepted.at(-1)?.point : undefined)
@@ -2430,6 +2508,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     setStructuralDrag(null);
     clearRectangleRoomDraft();
     setDraft(null);
+    setOpeningDraft(null);
     setWallDrag(null);
     setFurnitureOpen(false);
     setFurnitureChoice(null);
@@ -2972,6 +3051,7 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
     else if (nextTool === 'wiring') setMessage('Click snapped points to draw a wiring polyline. Press Enter to finish after at least two points.');
     else if (nextTool === 'section-mark') setMessage('Click two points to define the section cut line.');
     else if (nextTool === 'elevation-marker') setMessage('Click to place the elevation marker viewpoint.');
+    else if (nextTool === 'door' || nextTool === 'window') setMessage(`Click one edge of the ${nextTool} on a wall, then click the other edge to set its width.`);
   };
   const activateRegionTool = (nextTool: RegionTool, targetSlabId: string | null = null) => {
     activateTool(nextTool);
@@ -3273,6 +3353,15 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
               const fillColor = room.fill ?? 'rgba(80, 112, 100, 0.06)';
               return <polygon key={room.id} data-eid={room.id} className={`room-fill ${selectedIds.includes(room.id) ? 'is-selected' : ''}`} points={geometry.points.map((p) => `${p.x},${p.y}`).join(' ')} fill={fillColor} stroke={selectedIds.includes(room.id) ? '#c15e3e' : 'none'} strokeWidth={selectedIds.includes(room.id) ? 2 / camera.zoom : 0} onPointerDown={(event) => entityPointerDown(room.id, event)} />;
             })}
+            {!useCanvasViewport && (wallJoinsByLayer.get(layer.id) ?? []).map((patch, index) => {
+              const joined = patch.wallIds.map((id) => indexes.wallsById.get(id));
+              const color = wallJoinColor({
+                selected: patch.wallIds.every((id) => selectedIds.includes(id)),
+                phase: joined[0]?.phase === joined[1]?.phase ? joined[0]?.phase : undefined,
+                plotPreview: document.settings.plotPreview,
+              });
+              return <polygon key={`${patch.vertexId}-${index}`} className="wall-join" style={{ fill: color, stroke: color }} points={patch.points.map((p) => `${p.x},${p.y}`).join(' ')} />;
+            })}
             {document.walls.filter((wall) => wall.layerId === layer.id && isPhaseVisible(wall.phase, document.settings.phaseFilter)).map((wall) => {
               const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId); if (!start || !end) return null;
               const openings = indexes.openingsByWallId.get(wall.id) ?? []; const isSelected = selectedIds.includes(wall.id);
@@ -3304,8 +3393,8 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
                   </g>;
                 })}
                 {wallIsCurved
-                  ? <path className="entity-hit" d={wallPlanSegments(wall, start, end, []).map((s) => `M ${s.start.x} ${s.start.y} L ${s.end.x} ${s.end.y}`).join(' ')} fill="none" onPointerDown={(event) => { if (tool === 'door' || tool === 'window') { event.stopPropagation(); placeOpening(wall, worldPoint(event.clientX, event.clientY), tool); } else entityPointerDown(wall.id, event); }} />
-                  : <line className="entity-hit" x1={start.x} y1={start.y} x2={end.x} y2={end.y} onPointerDown={(event) => { if (tool === 'door' || tool === 'window') { event.stopPropagation(); placeOpening(wall, worldPoint(event.clientX, event.clientY), tool); } else entityPointerDown(wall.id, event); }} />}
+                  ? <path className="entity-hit" d={wallPlanSegments(wall, start, end, []).map((s) => `M ${s.start.x} ${s.start.y} L ${s.end.x} ${s.end.y}`).join(' ')} fill="none" onPointerDown={(event) => { if (tool === 'door' || tool === 'window') { event.stopPropagation(); openingPointerDown(wall, worldPoint(event.clientX, event.clientY), tool); } else entityPointerDown(wall.id, event); }} />
+                  : <line className="entity-hit" x1={start.x} y1={start.y} x2={end.x} y2={end.y} onPointerDown={(event) => { if (tool === 'door' || tool === 'window') { event.stopPropagation(); openingPointerDown(wall, worldPoint(event.clientX, event.clientY), tool); } else entityPointerDown(wall.id, event); }} />}
                 {isSelected && <><circle className="entity-handle" cx={start.x} cy={start.y} r={6 / camera.zoom} onPointerDown={(event) => vertexPointerDown(wall.startVertexId, wall.id, event)} /><circle className="entity-handle" cx={end.x} cy={end.y} r={6 / camera.zoom} onPointerDown={(event) => vertexPointerDown(wall.endVertexId, wall.id, event)} /></>}
                 {!useCanvasViewport && openings.map((opening) => <OpeningSymbol key={opening.id} opening={opening} wall={wall} start={start} end={end} selected={selectedIds.includes(opening.id)} onPointerDown={(event) => entityPointerDown(opening.id, event)} />)}
                 {useCanvasViewport && openings.map((opening) => { const begin = pointAtWallOffset(start, end, opening.offset, wall); const finish = pointAtWallOffset(start, end, opening.offset + opening.width, wall); return <line key={opening.id} data-eid={opening.id} className="entity-hit" x1={begin.x} y1={begin.y} x2={finish.x} y2={finish.y} onPointerDown={(event) => entityPointerDown(opening.id, event)} />; })}
@@ -3675,6 +3764,21 @@ export function PlanEditor({ db, store, initialCamera, onCameraChange }: PlanEdi
             <text className="rectangle-room-preview__height" x={rectangleRoomPreview.corners[1].x + 10 / camera.zoom} y={(rectangleRoomPreview.corners[1].y + rectangleRoomPreview.corners[2].y) / 2} fontSize={12 / camera.zoom}>Height {formatLength(rectangleRoomPreview.height, document.settings.displayUnit)}</text>
             <text x={(rectangleRoomPreview.corners[0].x + rectangleRoomPreview.corners[2].x) / 2} y={(rectangleRoomPreview.corners[0].y + rectangleRoomPreview.corners[2].y) / 2} fontSize={12 / camera.zoom}>Area {formatArea(rectangleRoomPreview.area, document.settings.displayUnit)} · preview</text>
           </g>}
+          {openingDraft && (() => {
+            const previewWall = indexes.wallsById.get(openingDraft.wallId);
+            const previewStart = previewWall ? indexes.verticesById.get(previewWall.startVertexId) : undefined;
+            const previewEnd = previewWall ? indexes.verticesById.get(previewWall.endVertexId) : undefined;
+            if (!previewWall || !previewStart || !previewEnd) return null;
+            const from = pointAtWallOffset(previewStart, previewEnd, openingDraft.startOffset, previewWall);
+            const to = pointAtWallOffset(previewStart, previewEnd, openingDraft.currentOffset, previewWall);
+            const width = Math.abs(openingDraft.currentOffset - openingDraft.startOffset);
+            return <g className="opening-placement-preview">
+              <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} strokeWidth={previewWall.thickness} />
+              <circle cx={from.x} cy={from.y} r={4 / camera.zoom} />
+              <circle cx={to.x} cy={to.y} r={4 / camera.zoom} />
+              <text className="placement-preview-label" x={(from.x + to.x) / 2} y={(from.y + to.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(width, document.settings.displayUnit)}</text>
+            </g>;
+          })()}
           {draft && (() => { const endpoint = tool === 'wall' && wallResolution ? wallResolution.point : draft.current; return <><PlacementPreview kind="two-point-line" points={[draft.start, endpoint]} endpointRadius={5 / camera.zoom} /><text className="placement-preview-label" x={(draft.start.x + endpoint.x) / 2} y={(draft.start.y + endpoint.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(draft.start, endpoint), document.settings.displayUnit)}</text></>; })()}
           {!useCanvasViewport && measure && <g className="measure-line"><line x1={measure.start.x} y1={measure.start.y} x2={measure.current.x} y2={measure.current.y} /><text x={(measure.start.x + measure.current.x) / 2} y={(measure.start.y + measure.current.y) / 2 - 10 / camera.zoom} fontSize={12 / camera.zoom}>{formatLength(distance(measure.start, measure.current), document.settings.displayUnit)}</text></g>}
           {!useCanvasViewport && measureMode === 'area' && measurePoints.length >= 3 && <g className="measure-area" pointerEvents="none" aria-hidden="true"><polygon points={measurePoints.map((p) => `${p.x},${p.y}`).join(' ')} fill="rgba(193,94,62,0.08)" stroke="#c15e3e" strokeWidth={1 / camera.zoom} strokeDasharray={`${3 / camera.zoom} ${3 / camera.zoom}`} /><text x={measurePoints.reduce((s, p) => s + p.x, 0) / measurePoints.length} y={measurePoints.reduce((s, p) => s + p.y, 0) / measurePoints.length} fontSize={12 / camera.zoom} textAnchor="middle">Area {formatArea(polygonArea(measurePoints), document.settings.displayUnit)}</text></g>}

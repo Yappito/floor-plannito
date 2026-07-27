@@ -4,6 +4,7 @@ import { formatLength } from '../geometry/units';
 import { normalize, perpendicular } from '../geometry/vector';
 import { sourceToPlan } from '../geometry/transforms';
 import { pointAtWallOffset, wallPlanSegments } from '../editor2d/wallGeometry';
+import { wallJoinPatches } from '../editor2d/wallJoins';
 import { isCurvedWall, signedArcLength, arcTangentAtT } from '../geometry/arc';
 import { conservativeTextCorners } from '../editor2d/textBounds';
 import { indexProjectDocument } from '../domain/documentIndexes';
@@ -86,7 +87,12 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
       layerMarkup.push(`<path class="zone" data-zone="${escapeXml(zone.id)}" d="${closedPath(zone.geometry!.vertices)}" fill="${zone.color}"/>`);
       points.push(...zone.geometry!.vertices);
     }
-    for (const wall of document.walls.filter((entry) => entry.layerId === layer.id)) {
+    const layerWalls = document.walls.filter((entry) => entry.layerId === layer.id);
+    // Mitred corner patches close the notches left by the butt-capped wall strokes.
+    for (const patch of wallJoinPatches(layerWalls, indexes.verticesById)) {
+      layerMarkup.push(`<polygon class="wall-join" points="${patch.points.map((p) => `${n(p.x)},${n(p.y)}`).join(' ')}"/>`);
+    }
+    for (const wall of layerWalls) {
       const start = indexes.verticesById.get(wall.startVertexId); const end = indexes.verticesById.get(wall.endVertexId);
       if (!start || !end) continue;
       const openings = indexes.openingsByWallId.get(wall.id) ?? [];
@@ -353,7 +359,7 @@ export async function generatePlanSvg(document: ProjectDocument, options: PlanEx
   const margin = Math.max(.25, Math.max(maxX - minX, maxY - minY) * .04); const viewBox: [number, number, number, number] = [minX - margin, minY - margin, Math.max(.5, maxX - minX + margin * 2), Math.max(.5, maxY - minY + margin * 2)];
   const width = Math.ceil(viewBox[2] * 100); const height = Math.ceil(viewBox[3] * 100);
   const regionStyle = `${document.settings.site.flatPads.length ? '.site-pad{fill:rgba(157,174,139,.35);stroke:#718066;stroke-width:.02}.site-pad-invalid{fill:none}' : ''}${document.zones.some((zone) => zone.geometry && layerIds.has(zone.geometry.layerId)) ? '.zone{fill-opacity:.2;stroke-width:.02}' : ''}`;
-  const style = `${regionStyle}.wall{stroke:#263d34;stroke-linecap:square}.opening{fill:none;stroke:#375449;stroke-width:.025}.door path{stroke-dasharray:.08 .05}.furniture rect,.furniture circle{fill:#e1e7e2;stroke:#557064;stroke-width:.02}.furniture line{stroke:#71887d;stroke-width:.018}.label{fill:#24312c;font-family:serif}.dimension{fill:none;stroke:#46715e;stroke-width:.015}.dimension text{fill:#345245;stroke:none;font-family:sans-serif;font-size:.16px;text-anchor:middle}.column{fill:#b8c4bc;stroke:#6b7d73;stroke-width:.02}.beam{stroke:#8a9a90;fill:none;stroke-linecap:square}.beam-overhead{stroke:#6b7d73;fill:none;stroke-dasharray:.1 .1}.wiring{stroke:#a07050;stroke-width:.04}.slab{fill:rgba(200,200,200,0.5);stroke:#999;stroke-width:.02}.roof{fill:rgba(200,200,200,0.35);stroke:#888;stroke-width:.02;stroke-dasharray:0}.stair{fill:#e8e0d0;stroke:#8a7a60;stroke-width:.02}.railing{stroke:#8a7a60;stroke-width:.06;fill:none}.phase-demolition{stroke:#d4a017;stroke-dasharray:.15 .08}.phase-new{stroke:#1a7a3a}.leader-line{stroke:#5a7a6a;stroke-width:.015;fill:none}.leader-text{fill:#24312c;font-family:sans-serif;font-size:.16px}.marker{stroke:#263d34}.revision-cloud{stroke:#c0392b;stroke-width:.02;fill:none;stroke-dasharray:0}.revision-cloud-text{fill:#c0392b;font-family:sans-serif;font-size:.14px;text-anchor:middle}`;
+  const style = `${regionStyle}.wall{stroke:#263d34;stroke-linecap:butt}.wall-join{fill:#263d34;stroke:#263d34;stroke-width:.002}.opening{fill:none;stroke:#375449;stroke-width:.025}.door path{stroke-dasharray:.08 .05}.furniture rect,.furniture circle{fill:#e1e7e2;stroke:#557064;stroke-width:.02}.furniture line{stroke:#71887d;stroke-width:.018}.label{fill:#24312c;font-family:serif}.dimension{fill:none;stroke:#46715e;stroke-width:.015}.dimension text{fill:#345245;stroke:none;font-family:sans-serif;font-size:.16px;text-anchor:middle}.column{fill:#b8c4bc;stroke:#6b7d73;stroke-width:.02}.beam{stroke:#8a9a90;fill:none;stroke-linecap:square}.beam-overhead{stroke:#6b7d73;fill:none;stroke-dasharray:.1 .1}.wiring{stroke:#a07050;stroke-width:.04}.slab{fill:rgba(200,200,200,0.5);stroke:#999;stroke-width:.02}.roof{fill:rgba(200,200,200,0.35);stroke:#888;stroke-width:.02;stroke-dasharray:0}.stair{fill:#e8e0d0;stroke:#8a7a60;stroke-width:.02}.railing{stroke:#8a7a60;stroke-width:.06;fill:none}.phase-demolition{stroke:#d4a017;stroke-dasharray:.15 .08}.phase-new{stroke:#1a7a3a}.leader-line{stroke:#5a7a6a;stroke-width:.015;fill:none}.leader-text{fill:#24312c;font-family:sans-serif;font-size:.16px}.marker{stroke:#263d34}.revision-cloud{stroke:#c0392b;stroke-width:.02;fill:none;stroke-dasharray:0}.revision-cloud-text{fill:#c0392b;font-family:sans-serif;font-size:.14px;text-anchor:middle}`;
   const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewBox.map(n).join(' ')}"><title>${escapeXml(document.metadata.name)}</title><style>${style}</style>${markup.join('')}</svg>`;
   return { svg, width, height, viewBox };
 }

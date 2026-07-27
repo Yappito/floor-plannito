@@ -1967,3 +1967,105 @@ describe('elevation-marker placement and inspection', () => {
     expect(store.getState().document.elevations[0].name).toBe('Elevation B');
   });
 });
+
+describe('two-click door and window placement', () => {
+  async function drawHorizontalWall(store: ReturnType<typeof createDocumentStore>) {
+    const wallButton = await screen.findByRole('button', { name: 'Wall' });
+    await waitFor(() => expect(wallButton).toBeEnabled());
+    fireEvent.click(wallButton);
+    const editor = screen.getByRole('application', { name: '2D floor plan editor' });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 40, clientX: 400, clientY: 280 });
+    fireEvent.pointerMove(editor, { pointerId: 40, clientX: 600, clientY: 280 });
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 40, clientX: 600, clientY: 280 });
+    expect(store.getState().document.walls).toHaveLength(1);
+    const wall = store.getState().document.walls[0];
+    const vertices = new Map(store.getState().document.vertices.map((vertex) => [vertex.id, vertex]));
+    const start = vertices.get(wall.startVertexId)!;
+    const end = vertices.get(wall.endVertexId)!;
+    return { editor, wall, wallLength: Math.hypot(end.x - start.x, end.y - start.y) };
+  }
+
+  async function activateOpeningTool(name: 'Door' | 'Window') {
+    const button = await screen.findByRole('button', { name });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+  }
+
+  it('spans exactly the two clicked points on the wall', async () => {
+    const document = createDefaultProject();
+    document.settings.snap.enabled = false;
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const { editor, wall, wallLength } = await drawHorizontalWall(store);
+    await activateOpeningTool('Window');
+
+    const hit = editor.querySelector(`g[data-eid="${wall.id}"] .entity-hit`)!;
+    // The wall spans clientX 400…600, so these clicks are a quarter of the way in.
+    fireEvent.pointerDown(hit, { button: 0, pointerId: 41, clientX: 450, clientY: 280 });
+    expect(store.getState().document.openings).toHaveLength(0);
+    expect(screen.getByRole('status')).toHaveTextContent('Window start set');
+    fireEvent.pointerMove(editor, { pointerId: 41, clientX: 500, clientY: 280 });
+    expect(editor.querySelector('.opening-placement-preview')).not.toBeNull();
+
+    fireEvent.pointerDown(hit, { button: 0, pointerId: 41, clientX: 500, clientY: 280 });
+    const openings = store.getState().document.openings;
+    expect(openings).toHaveLength(1);
+    expect(openings[0].kind).toBe('window');
+    expect(openings[0].offset).toBeCloseTo(wallLength * 0.25, 6);
+    expect(openings[0].width).toBeCloseTo(wallLength * 0.25, 6);
+    expect(editor.querySelector('.opening-placement-preview')).toBeNull();
+  });
+
+  it('accepts the clicks in either order and finishes off the wall body', async () => {
+    const document = createDefaultProject();
+    document.settings.snap.enabled = false;
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const { editor, wall, wallLength } = await drawHorizontalWall(store);
+    await activateOpeningTool('Door');
+
+    const hit = editor.querySelector(`g[data-eid="${wall.id}"] .entity-hit`)!;
+    fireEvent.pointerDown(hit, { button: 0, pointerId: 42, clientX: 550, clientY: 280 });
+    // Second click misses the wall's hit line; it still resolves onto the drafted wall.
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 42, clientX: 450, clientY: 300 });
+    const openings = store.getState().document.openings;
+    expect(openings).toHaveLength(1);
+    expect(openings[0].kind).toBe('door');
+    expect(openings[0].offset).toBeCloseTo(wallLength * 0.25, 6);
+    expect(openings[0].width).toBeCloseTo(wallLength * 0.5, 6);
+  });
+
+  it('rejects a second click too close to the first and keeps the draft alive', async () => {
+    const document = createDefaultProject();
+    document.settings.snap.enabled = false;
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const { editor, wall } = await drawHorizontalWall(store);
+    await activateOpeningTool('Window');
+
+    const hit = editor.querySelector(`g[data-eid="${wall.id}"] .entity-hit`)!;
+    fireEvent.pointerDown(hit, { button: 0, pointerId: 43, clientX: 450, clientY: 280 });
+    fireEvent.pointerDown(hit, { button: 0, pointerId: 43, clientX: 450, clientY: 280 });
+    expect(store.getState().document.openings).toHaveLength(0);
+    expect(screen.getByRole('status')).toHaveTextContent('at least');
+
+    fireEvent.pointerDown(hit, { button: 0, pointerId: 43, clientX: 520, clientY: 280 });
+    expect(store.getState().document.openings).toHaveLength(1);
+  });
+
+  it('cancels the draft on Escape', async () => {
+    const document = createDefaultProject();
+    document.settings.snap.enabled = false;
+    const store = createDocumentStore(document);
+    render(<CommandProvider><PlanEditor db={{} as FloorPlanDatabase} store={store} /></CommandProvider>);
+    const { editor, wall } = await drawHorizontalWall(store);
+    await activateOpeningTool('Window');
+
+    const hit = editor.querySelector(`g[data-eid="${wall.id}"] .entity-hit`)!;
+    fireEvent.pointerDown(hit, { button: 0, pointerId: 44, clientX: 450, clientY: 280 });
+    fireEvent.keyDown(editor, { key: 'Escape' });
+    expect(editor.querySelector('.opening-placement-preview')).toBeNull();
+    fireEvent.pointerDown(editor, { button: 0, pointerId: 44, clientX: 500, clientY: 280 });
+    expect(store.getState().document.openings).toHaveLength(0);
+  });
+});

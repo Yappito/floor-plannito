@@ -5,6 +5,7 @@ import { doorSubtypeGeometry, doorSwingClearance, doorWalkwayClearance, windowSu
 import { formatArea, formatLength } from '../geometry/units';
 import { distance, normalize, type Vec2 } from '../geometry/vector';
 import { pointAtWallOffset, wallPlanSegments } from './wallGeometry';
+import { wallJoinColor, wallJoinPatches } from './wallJoins';
 import { isCurvedWall, signedArcLength, arcTangentAtT } from '../geometry/arc';
 import { validateSimpleNonzeroRing } from '../geometry/regionGeometry';
 import { cameraViewBox, type ViewportCamera, type ViewportSize } from './viewport';
@@ -173,8 +174,32 @@ export function CanvasViewport(props: CanvasViewportProps): React.JSX.Element {
         if (selectedSet.has(room.id)) ctx.stroke();
       }
 
+      // Mitred corner patches first, so wall bodies draw over them.
+      const layerWalls = document.walls.filter((w) => w.layerId === layer.id);
+      if (layerWalls.length > 1) {
+        const wallPhaseById = new Map(layerWalls.map((w) => [w.id, w.phase]));
+        for (const patch of wallJoinPatches(layerWalls, indexes.verticesById)) {
+          const phases = patch.wallIds.map((id) => wallPhaseById.get(id));
+          const color = wallJoinColor({
+            selected: patch.wallIds.every((id) => selectedSet.has(id)),
+            phase: phases[0] === phases[1] ? phases[0] : undefined,
+            plotPreview: document.settings.plotPreview,
+          });
+          ctx.fillStyle = color;
+          ctx.strokeStyle = color;
+          // Hairline stroke hides the anti-aliasing seam against the wall body.
+          ctx.lineWidth = 1 / scale;
+          ctx.beginPath();
+          ctx.moveTo(patch.points[0].x, patch.points[0].y);
+          for (let i = 1; i < patch.points.length; i += 1) ctx.lineTo(patch.points[i].x, patch.points[i].y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+
       // Walls + openings.
-      for (const wall of document.walls.filter((w) => w.layerId === layer.id)) {
+      for (const wall of layerWalls) {
         const start = indexes.verticesById.get(wall.startVertexId);
         const end = indexes.verticesById.get(wall.endVertexId);
         if (!start || !end) continue;

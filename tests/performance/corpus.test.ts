@@ -137,8 +137,10 @@ describe('P0.2 deterministic performance corpus', () => {
     const bytes = new TextEncoder().encode(first.svg);
     expect(second).toEqual(first);
     expect({ bytes: bytes.length, crc32: crc32(bytes).toString(16).padStart(8, '0'), width: first.width, height: first.height }).toEqual({
-      bytes: 16_745,
-      crc32: 'ed870dea',
+      // Re-baselined when wall ends became butt-capped and mitred corner patches
+      // were added to the export (`.wall-join` polygons).
+      bytes: 20_324,
+      crc32: '95a51075',
       width: 884,
       height: 596,
     });

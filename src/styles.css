@@ -248,7 +248,12 @@ kbd { border: 1px solid #cbc7bc; border-bottom-width: 2px; border-radius: 3px; p
 .minimap canvas {
   display: block;
 }
-.wall-line { stroke: #314a40; stroke-linecap: square; }
+/* Butt caps keep a wall exactly as long as it was drawn; `.wall-join` fills the
+   corner notches that butt caps leave where walls meet. Its colour is set inline
+   so wall-phase rules cannot reach it; the hairline stroke hides the
+   anti-aliasing seam where the patch abuts the wall body. */
+.wall-line { stroke: #314a40; stroke-linecap: butt; }
+.wall-join { stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .entity-hit { stroke: transparent; stroke-width: 14px; vector-effect: non-scaling-stroke; cursor: pointer; }
 .is-selected > .wall-line, .opening-symbol.is-selected .opening-line { stroke: #c15e3e; }
 .entity-handle { fill: #fff; stroke: #bd5d40; stroke-width: 2px; vector-effect: non-scaling-stroke; }
@@ -267,6 +272,8 @@ kbd { border: 1px solid #cbc7bc; border-bottom-width: 2px; border-radius: 3px; p
 .is-selected .wall-line { stroke-dasharray: 6 3; }
 .is-selected .plan-item .furniture-symbol > rect,
 .is-selected .plan-item .furniture-symbol > circle { stroke-dasharray: 4 2; }
+.opening-placement-preview line { stroke: rgb(193 94 62 / 55%); }
+.opening-placement-preview circle { fill: #fff; stroke: #c05d3e; stroke-width: 2px; vector-effect: non-scaling-stroke; }
 .placement-preview { opacity: .48; }
 .placement-preview .furniture-symbol > rect, .placement-preview .furniture-symbol > circle { fill: #74a88e; stroke: #285b48; stroke-dasharray: 4 3; }
 .polygon-placement-preview polyline, .polygon-placement-preview polygon { fill: rgb(193 94 62 / 8%); stroke: #c05d3e; stroke-width: 2px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
