@@ -189,7 +189,7 @@ export function generatePerformanceFixture(name: PerformanceFixtureName): Perfor
     markers: [],
     revisionClouds: [],
     sheets: [],
-    levels: [],
+    levels: [{ id: levelId, name: 'Ground floor', datumElevation: 0, type: 'floor', aboveLevelId: null, backgroundColor: null, underlayOpacity: 0.2 }],
     sectionLines: [],
     elevations: [],
     designOptionSets: [],

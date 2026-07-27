@@ -26,13 +26,16 @@ import {
   PERFORMANCE_FIXTURE_NAMES,
 } from '../../src/performance/corpus';
 
-// Pre-P6 (pre-cdf602a) expected serialized bytes and CRC32, captured from the
-// failing corpus.test.ts before the M1 rebaseline. These are the values that
-// P2.10/P3.1/P3.3/P3.5/P4.1/P4.5/P4.6/P4.7/P4.8/W13 established and left green.
+// Pre-P6 (pre-cdf602a) expected serialized bytes and CRC32, computed by
+// reversing P6's two schema changes on the current (post-level-fix) corpus.
+// M1 originally captured these from the pre-level-fix corpus; the 2026-07-27
+// orphan-levelId migration fix added the level to document.levels, so these
+// values were recomputed by reversing P6 on the level-fixed corpus. They still
+// prove the P6 delta is explained entirely by cdf602a + 7dce758.
 const PRE_P6_EXPECTED_JSON = {
-  small: { bytes: 33_540, crc32: '1e4a70bd' },
-  large: { bytes: 2_696_027, crc32: '81f2f7da' },
-  pro: { bytes: 5_398_418, crc32: '6a6b101c' },
+  small: { bytes: 33_706, crc32: '14565bf1' },
+  large: { bytes: 2_696_193, crc32: 'cca8074c' },
+  pro: { bytes: 5_398_584, crc32: '9c5ba9d7' },
 } as const;
 
 // The six dimension fields added by cdf602a.
@@ -79,9 +82,9 @@ describe('M1 — P0.2 corpus rebaseline is explained entirely by P6', () => {
     // Confirm the new EXPECTED_JSON (post-rebaseline) differs from the pre-P6
     // values for every fixture — i.e. the rebaseline actually changed something.
     const NEW_EXPECTED_JSON = {
-      small: { bytes: 34_289, crc32: '205c44e5' },
-      large: { bytes: 2_757_044, crc32: '7c02c5bc' },
-      pro: { bytes: 5_520_679, crc32: 'e271179a' },
+      small: { bytes: 34_455, crc32: 'f98978c4' },
+      large: { bytes: 2_757_210, crc32: '07f80657' },
+      pro: { bytes: 5_520_845, crc32: '3e86cf8a' },
     } as const;
     for (const name of PERFORMANCE_FIXTURE_NAMES) {
       const actual = generatePerformanceFixture(name).manifest;

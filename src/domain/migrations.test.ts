@@ -169,4 +169,65 @@ describe('project document migrations', () => {
       expect(migrated.items[0]).toMatchObject({ locked: false, color: null, materialTag: null });
     });
   });
+
+  describe('orphan levelId normalization (P5.12 fix-forward)', () => {
+    it('reassigns orphan layer levelIds to the first existing level', () => {
+      const doc = createDefaultProject('Orphan test');
+      const realLevelId = doc.levels[0].id;
+      const orphanLevelId = createId(); // a level that does not exist in document.levels
+      doc.layers.push({
+        id: createId(), levelId: orphanLevelId, name: 'Imported page 2',
+        elevation: 2.7, height: 2.7, visible: true, locked: false,
+      });
+      const before = structuredClone(doc);
+
+      const migrated = migrateProjectDocument(doc);
+
+      // The orphan layer's levelId is now the real level's id.
+      expect(migrated.layers[1].levelId).toBe(realLevelId);
+      // The non-orphan layer is unchanged.
+      expect(migrated.layers[0].levelId).toBe(realLevelId);
+      // No new levels were created.
+      expect(migrated.levels).toHaveLength(1);
+      // Idempotent: re-migrating the result is unchanged.
+      expect(migrateProjectDocument(migrated)).toEqual(migrated);
+      // Source not mutated.
+      expect(doc).toEqual(before);
+    });
+
+    it('creates a default level when all layer levelIds are orphaned and document.levels is empty', () => {
+      const doc = createDefaultProject('All orphan test');
+      const orphanLevelId = createId();
+      // Replace all layers with orphan-levelId layers and clear levels.
+      doc.layers = [{
+        id: createId(), levelId: orphanLevelId, name: 'Lonely layer',
+        elevation: 0, height: 2.7, visible: true, locked: false,
+      }];
+      doc.levels = [];
+
+      const migrated = migrateProjectDocument(doc);
+
+      expect(migrated.levels).toHaveLength(1);
+      expect(migrated.layers[0].levelId).toBe(migrated.levels[0].id);
+      expect(migrated.levels[0].name).toBe('Lonely layer');
+      expect(migrated.levels[0].datumElevation).toBe(0);
+    });
+
+    it('leaves documents with no orphan levelIds unchanged', () => {
+      const doc = createDefaultProject('Healthy doc');
+      const before = structuredClone(doc);
+      const migrated = migrateProjectDocument(doc);
+      expect(migrated).toEqual(before);
+    });
+
+    it('is value-idempotent on a migrated orphan document', () => {
+      const doc = createDefaultProject('Idempotent orphan');
+      doc.layers.push({
+        id: createId(), levelId: createId(), name: 'Orphan',
+        elevation: 2.7, height: 2.7, visible: true, locked: false,
+      });
+      const migrated = migrateProjectDocument(doc);
+      expect(migrateProjectDocument(migrated)).toEqual(migrated);
+    });
+  });
 });

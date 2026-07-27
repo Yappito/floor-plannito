@@ -17,9 +17,9 @@ import {
 } from '../../src/performance/corpus';
 
 const EXPECTED_COUNTS = {
-  small: { layers: 1, vertices: 48, walls: 48, openings: 24, doors: 12, windows: 12, items: 12, customFurnitureDefinitions: 0, labels: 12, dimensions: 12, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, columns: 0, beams: 0, wiringPolylines: 0, slabs: 0, stairs: 0, railings: 0, roofs: 0, zones: 0, dimensionStyles: 0, leaders: 0, markers: 0, revisionClouds: 0, sheets: 0, levels: 0, designOptionSets: 0, designOptionEntities: 0, snapshots: 0, totalEntities: 157 },
-  large: { layers: 1, vertices: 4_000, walls: 4_000, openings: 2_000, doors: 1_000, windows: 1_000, items: 1_000, customFurnitureDefinitions: 0, labels: 1_000, dimensions: 1_000, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, columns: 0, beams: 0, wiringPolylines: 0, slabs: 0, stairs: 0, railings: 0, roofs: 0, zones: 0, dimensionStyles: 0, leaders: 0, markers: 0, revisionClouds: 0, sheets: 0, levels: 0, designOptionSets: 0, designOptionEntities: 0, snapshots: 0, totalEntities: 13_001 },
-  pro: { layers: 1, vertices: 8_016, walls: 8_016, openings: 4_008, doors: 2_004, windows: 2_004, items: 2_004, customFurnitureDefinitions: 0, labels: 2_004, dimensions: 2_004, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, columns: 0, beams: 0, wiringPolylines: 0, slabs: 0, stairs: 0, railings: 0, roofs: 0, zones: 0, dimensionStyles: 0, leaders: 0, markers: 0, revisionClouds: 0, sheets: 0, levels: 0, designOptionSets: 0, designOptionEntities: 0, snapshots: 0, totalEntities: 26_053 },
+  small: { layers: 1, vertices: 48, walls: 48, openings: 24, doors: 12, windows: 12, items: 12, customFurnitureDefinitions: 0, labels: 12, dimensions: 12, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, columns: 0, beams: 0, wiringPolylines: 0, slabs: 0, stairs: 0, railings: 0, roofs: 0, zones: 0, dimensionStyles: 0, leaders: 0, markers: 0, revisionClouds: 0, sheets: 0, levels: 1, designOptionSets: 0, designOptionEntities: 0, snapshots: 0, totalEntities: 158 },
+  large: { layers: 1, vertices: 4_000, walls: 4_000, openings: 2_000, doors: 1_000, windows: 1_000, items: 1_000, customFurnitureDefinitions: 0, labels: 1_000, dimensions: 1_000, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, columns: 0, beams: 0, wiringPolylines: 0, slabs: 0, stairs: 0, railings: 0, roofs: 0, zones: 0, dimensionStyles: 0, leaders: 0, markers: 0, revisionClouds: 0, sheets: 0, levels: 1, designOptionSets: 0, designOptionEntities: 0, snapshots: 0, totalEntities: 13_002 },
+  pro: { layers: 1, vertices: 8_016, walls: 8_016, openings: 4_008, doors: 2_004, windows: 2_004, items: 2_004, customFurnitureDefinitions: 0, labels: 2_004, dimensions: 2_004, backgrounds: 0, assets: 0, rooms: 0, wallTypes: 0, guideLines: 0, guidePoints: 0, columns: 0, beams: 0, wiringPolylines: 0, slabs: 0, stairs: 0, railings: 0, roofs: 0, zones: 0, dimensionStyles: 0, leaders: 0, markers: 0, revisionClouds: 0, sheets: 0, levels: 1, designOptionSets: 0, designOptionEntities: 0, snapshots: 0, totalEntities: 26_054 },
 } as const;
 
 // M1 (2026-07-26) rebaselined these for P6's dimension association fields
@@ -29,10 +29,17 @@ const EXPECTED_COUNTS = {
 //   small: 33_540 / '1e4a70bd' → 34_289 / '205c44e5'
 //   large: 2_696_027 / '81f2f7da' → 2_757_044 / '7c02c5bc'
 //   pro:   5_398_418 / '6a6b101c' → 5_520_679 / 'e271179a'
+// Fix-forward (2026-07-27): the corpus fixture's layer levelId was orphaned
+// (levels: [] with a layer referencing a non-existent level). The orphan-
+// levelId migration fix added the level to document.levels, changing counts
+// (levels: 0→1, totalEntities +1) and checksums again:
+//   small: 34_289 / '205c44e5' → 34_455 / 'f98978c4'
+//   large: 2_757_044 / '7c02c5bc' → 2_757_210 / '07f80657'
+//   pro:   5_520_679 / 'e271179a' → 5_520_845 / '3e86cf8a'
 const EXPECTED_JSON = {
-  small: { bytes: 34_289, crc32: '205c44e5' },
-  large: { bytes: 2_757_044, crc32: '7c02c5bc' },
-  pro: { bytes: 5_520_679, crc32: 'e271179a' },
+  small: { bytes: 34_455, crc32: 'f98978c4' },
+  large: { bytes: 2_757_210, crc32: '07f80657' },
+  pro: { bytes: 5_520_845, crc32: '3e86cf8a' },
 } as const;
 
 const fixtures = new Map<PerformanceFixtureName, PerformanceFixture>();

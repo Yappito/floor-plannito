@@ -1,4 +1,45 @@
-import { CURRENT_PROJECT_SCHEMA_VERSION, validateProjectDocument, validateProjectDocumentV1, type ProjectDocument } from './model';
+import { CURRENT_PROJECT_SCHEMA_VERSION, validateProjectDocument, validateProjectDocumentV1, type ProjectDocument, type Layer, type Level } from './model';
+
+/**
+ * Reassign layer levelIds that reference non-existent levels.
+ *
+ * Pre-P5.12 multi-page PDF imports created layers with `levelId: createId()` for a
+ * level never added to `document.levels`. The schema has no referential-integrity
+ * check on `levelId`, so such documents validate but the P3.4 level manager never
+ * shows those layers. This normalization reassigns orphan layer levelIds to the
+ * first existing level, or creates a default level if `document.levels` is empty.
+ * Idempotent: documents with no orphans are returned unchanged.
+ */
+function normalizeLayerLevelIds(document: ProjectDocument): ProjectDocument {
+  if (document.layers.length === 0) return document;
+  const levelIds = new Set(document.levels.map((level) => level.id));
+  const hasOrphan = document.layers.some((layer) => !levelIds.has(layer.levelId));
+  if (!hasOrphan) return document;
+  let fallbackLevel: Level;
+  if (document.levels.length > 0) {
+    fallbackLevel = document.levels[0];
+  } else {
+    const defaultLevelId = crypto.randomUUID();
+    fallbackLevel = {
+      id: defaultLevelId,
+      name: document.layers[0]?.name ?? 'Ground floor',
+      datumElevation: document.layers[0]?.elevation ?? 0,
+      type: 'floor' as const,
+      aboveLevelId: null,
+      backgroundColor: null,
+      underlayOpacity: 0.2,
+    };
+    return {
+      ...document,
+      levels: [fallbackLevel],
+      layers: document.layers.map((layer): Layer => levelIds.has(layer.levelId) ? layer : { ...layer, levelId: fallbackLevel.id }),
+    };
+  }
+  return {
+    ...document,
+    layers: document.layers.map((layer): Layer => levelIds.has(layer.levelId) ? layer : { ...layer, levelId: fallbackLevel.id }),
+  };
+}
 
 export function migrateProjectDocument(input: unknown): ProjectDocument {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
@@ -9,7 +50,7 @@ export function migrateProjectDocument(input: unknown): ProjectDocument {
     throw new Error('Project schemaVersion must be an integer.');
   }
   if (schemaVersion === CURRENT_PROJECT_SCHEMA_VERSION) {
-    return validateProjectDocument(input);
+    return normalizeLayerLevelIds(validateProjectDocument(input));
   }
   if (schemaVersion !== 1) throw new Error(`Project schema version ${schemaVersion} is not supported.`);
 
@@ -62,5 +103,5 @@ export function migrateProjectDocument(input: unknown): ProjectDocument {
     sheets: [], sectionLines: [], elevations: [], roofs: [],
     designOptionSets: [], designOptionEntities: [], snapshots: [], constraints: [],
   };
-  return validateProjectDocument(migrated);
+  return normalizeLayerLevelIds(validateProjectDocument(migrated));
 }
